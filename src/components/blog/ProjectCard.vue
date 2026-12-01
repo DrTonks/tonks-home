@@ -6,7 +6,7 @@ defineProps<{ project: FeaturedProject }>()
 </script>
 
 <template>
-  <article class="space-y-3">
+  <article class="group/project relative isolate space-y-3 rounded-md">
     <!-- 左图右文 -->
     <div class="flex gap-3">
       <!-- 缩略图 -->
@@ -17,7 +17,7 @@ defineProps<{ project: FeaturedProject }>()
           v-if="project.image"
           :src="getImageUrl(project.image)"
           :alt="project.title"
-          class="w-full h-full object-cover transition-transform duration-normal hover:scale-105"
+          class="w-full h-full object-cover transition-transform duration-normal group-hover/project:scale-105"
           loading="lazy"
         />
         <div
@@ -30,7 +30,14 @@ defineProps<{ project: FeaturedProject }>()
       <!-- 文字 -->
       <div class="flex-1 min-w-0">
         <h3 class="text-sm font-semibold text-foreground line-clamp-2 leading-tight">
-          {{ project.title }}
+          <a
+            href="https://blog.tonks.top/projects/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          >
+            {{ project.title }}
+          </a>
         </h3>
         <p
           v-if="project.startDate"
@@ -73,7 +80,7 @@ defineProps<{ project: FeaturedProject }>()
         :href="link.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex items-center gap-1 text-[11px] text-primary hover:text-primary/70 transition-colors"
+        class="relative z-10 inline-flex items-center gap-1 text-[11px] text-primary hover:text-primary/70 transition-colors"
       >
         <ExternalLink class="h-3 w-3" />
         {{ link.name }}

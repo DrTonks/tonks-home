@@ -179,7 +179,7 @@ onMounted(async () => {
         <!-- 滑动玻璃指示器（仅亮色显示）-->
         <div
           v-if="!theme.isDark"
-          class="absolute bottom-0 h-0.5 bg-primary/80 rounded-full transition-all duration-300 ease-out"
+          class="pointer-events-none absolute bottom-0 h-0.5 bg-primary/80 rounded-full transition-all duration-300 ease-out"
           :style="indicatorStyle"
         />
       </div>

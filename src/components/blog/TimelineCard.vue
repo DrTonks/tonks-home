@@ -9,12 +9,19 @@ const accentColor = props.timeline.color || 'hsl(var(--secondary))'
 
 <template>
   <article
-    class="relative rounded-md p-3 pl-4 bg-muted overflow-hidden transition-colors hover:bg-muted"
+    class="relative isolate rounded-md p-3 pl-4 bg-muted overflow-hidden transition-colors hover:bg-muted"
     :style="{ borderLeft: `3px solid ${accentColor}` }"
   >
     <!-- 标题 -->
     <h3 class="text-sm font-semibold text-foreground leading-tight pr-1">
-      {{ timeline.title }}
+      <a
+        href="https://blog.tonks.top/timeline/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+      >
+        {{ timeline.title }}
+      </a>
     </h3>
 
     <!-- 日期 + 地点 -->
@@ -68,7 +75,7 @@ const accentColor = props.timeline.color || 'hsl(var(--secondary))'
         :href="link.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex items-center gap-1 text-[11px] text-primary hover:text-primary/70 transition-colors"
+        class="relative z-10 inline-flex items-center gap-1 text-[11px] text-primary hover:text-primary/70 transition-colors"
       >
         <ExternalLink class="h-3 w-3" />
         {{ link.name }}
