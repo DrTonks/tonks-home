@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch } from 'vue'
 import publicProfile from '@/config/public-profile.json'
 import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
@@ -8,6 +8,7 @@ import GalaxyBackground from '@/components/layout/GalaxyBackground.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
 import PetSwitcher from '@/components/layout/PetSwitcher.vue'
 import CRTShutdown from '@/components/layout/CRTShutdown.vue'
+import { Dialog } from '@/components/ui/dialog'
 import { AdminAuth } from '@/components/auth'
 import { GestureToggle } from '@/components/gesture'
 import { DeviceStatus } from '@/components/device'
@@ -25,6 +26,24 @@ import {
   getDeferredBackgroundPaths,
 } from '@/config/backgroundImages'
 import { getImageUrl } from '@/config/cdn'
+
+const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
+const diaryOpen = ref(false)
+const desktopAvatar = ref<HTMLElement>()
+const diaryNotebook = ref<{ canClose: () => boolean }>()
+function changeDiaryOpen(value: boolean) {
+  if (value || diaryNotebook.value?.canClose() !== false) diaryOpen.value = value
+}
+
+function restoreDiaryFocus(event: Event) {
+  // The mobile diary trigger can disappear on rotation into the collapsed desktop layout.
+  if (isMobile.value || (isExpanded.value && !isCollapsing.value)) return
+  const button = desktopAvatar.value?.querySelector('button')
+  if (button) {
+    event.preventDefault()
+    button.focus({ preventScroll: true })
+  }
+}
 
 // --- 移动端 ---
 const isMobile = ref(window.matchMedia('(max-width: 768px)').matches)
@@ -291,6 +310,7 @@ onBeforeUnmount(() => {
     <PetSwitcher ref="petRef" v-if="isExpanded || isCollapsing" @rage="onPetRage" @rage-start="onRageStart" />
     <CRTShutdown :show="showCRT" />
 
+    <Dialog :open="diaryOpen" @update:open="changeDiaryOpen">
     <!-- 桌面端：5 区域环绕 -->
     <template v-if="!isMobile">
       <!-- 音频可视化：环形频谱，环住头像 -->
@@ -304,7 +324,7 @@ onBeforeUnmount(() => {
           class="absolute top-0 left-0 -translate-x-1/2 -translate-y-1/2 avatar-eye-fade"
           :class="{ 'is-faded': showEye }"
         >
-          <div :class="['avatar-spin-layer', avatarSpinClass]">
+          <div ref="desktopAvatar" :class="['avatar-spin-layer', avatarSpinClass]">
             <AvatarCore :size="110" @click="toggle(true)" />
           </div>
         </div>
@@ -349,7 +369,7 @@ onBeforeUnmount(() => {
           style="--shutdown-delay: 150ms"
         >
           <div class="flex gap-3 items-stretch">
-            <CalendarMonth />
+            <CalendarMonth :show-diary="isCompact" />
             <div v-if="!isCompact" class="flex flex-col gap-2 flex-1">
               <TodayCard class="flex-1" />
               <UpcomingHolidays class="flex-1" />
@@ -412,10 +432,14 @@ onBeforeUnmount(() => {
         <AvatarCore :size="80" />
         <div class="w-[calc(100%-2rem)] flex flex-col gap-4 mt-2 [&>*]:!w-full">
           <DeviceStatus />
+          <TodayCard />
           <BlogUpdates :auto-open-community="communityDeepLink" />
         </div>
       </template>
     </div>
+
+      <DiaryNotebook v-if="diaryOpen" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
+    </Dialog>
 
     <!-- 提示文字 -->
     <Transition name="fade">

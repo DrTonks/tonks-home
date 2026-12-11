@@ -7,6 +7,9 @@ import { Button } from '@/components/ui/button'
 import CalendarGrid from './CalendarGrid.vue'
 import CalendarDayDialog from './CalendarDayDialog.vue'
 
+import TodayCard from './TodayCard.vue'
+
+defineProps<{ showDiary?: boolean }>()
 const store = useCalendarStore()
 
 const today = new Date()
@@ -82,6 +85,7 @@ onMounted(() => {
     <div class="flex items-center justify-between mb-2">
       <p class="text-xs font-medium text-foreground tabular-nums">{{ monthLabel }}</p>
       <div class="flex items-center gap-0.5">
+        <TodayCard v-if="showDiary" compact />
         <Button
           variant="ghost"
           size="icon-sm"

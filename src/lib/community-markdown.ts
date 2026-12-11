@@ -13,7 +13,7 @@ export function safeCommentUrl(value: string): string | undefined {
   } catch { return }
 }
 
-export function renderCommunityMarkdown(element: HTMLElement, content: string, compact = false) {
+export function renderCommunityMarkdown(element: HTMLElement, content: string, compact = false, inlineOnly = false) {
   element.classList.add('community-markdown')
   element.classList.toggle('community-markdown--compact', compact)
   const text = (value: string, emojis = true): Node => {
@@ -49,6 +49,7 @@ export function renderCommunityMarkdown(element: HTMLElement, content: string, c
           code.textContent = token.text; pre.append(code); return [pre]
         }
         case 'link': case 'image': {
+          if (inlineOnly) return [text(token.raw, false)]
           // Decode exactly once before validation; code, HTML and escaped tokens
           // above deliberately remain literal Markdown source.
           const href = safeCommentUrl(decodeHTMLStrict(token.href))
@@ -99,7 +100,11 @@ export function renderCommunityMarkdown(element: HTMLElement, content: string, c
       }
     })
   }
-  try { element.replaceChildren(...render(marked.lexer(content, { gfm: true, breaks: true }))) }
+  try {
+    const options = { gfm: true, breaks: true }
+    const tokens = inlineOnly ? marked.Lexer.lexInline(content, options) : marked.lexer(content, options)
+    element.replaceChildren(...render(tokens))
+  }
   catch { element.replaceChildren(text(content)) }
 }
 
