@@ -11,6 +11,11 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } fr
 import { Button } from '@/components/ui/button'
 
 const open = ref(false)
+const header = ref<HTMLElement>()
+function focusWelcome(event: Event) {
+  event.preventDefault()
+  header.value?.focus({ preventScroll: true })
+}
 onMounted(() => {
   try {
     open.value = localStorage.getItem(WELCOME_LS_KEY) !== WELCOME_VERSION
@@ -28,8 +33,8 @@ function onOpenChange(value: boolean) {
 
 <template>
   <Dialog v-model:open="open" @update:open="onOpenChange">
-    <DialogContent class="welcome-note w-[calc(100%-2rem)] max-w-[660px] max-h-[85dvh] overflow-y-auto rounded-2xl p-0 gap-0">
-      <header class="note-header">
+    <DialogContent @open-auto-focus="focusWelcome" class="welcome-note w-[calc(100%-2rem)] max-w-[660px] max-h-[85dvh] overflow-y-auto rounded-2xl p-0 gap-0">
+      <header ref="header" tabindex="-1" class="note-header">
         <div class="note-intro">
           <img class="note-avatar" src="/assets/avatar.jpg" alt="Tonks 的头像" width="64" height="64" />
           <div>
@@ -75,6 +80,7 @@ function onOpenChange(value: boolean) {
 </template>
 
 <style scoped>
+.note-header:focus { outline: none; }
 .welcome-note { background: hsl(var(--background)); color: hsl(var(--foreground)); }
 .note-header { padding: 26px 30px 23px; border-bottom: 1px solid hsl(var(--border)); }
 .note-intro { display: flex; align-items: center; gap: 18px; }
