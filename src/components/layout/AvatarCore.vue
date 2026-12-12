@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { getImageUrl, setCdnFailed } from '@/config/cdn'
+import { computed, ref } from 'vue'
+import { getImageUrl, markImageFailed } from '@/config/cdn'
 
 withDefaults(
   defineProps<{
@@ -14,16 +14,8 @@ const emit = defineEmits<{ click: [] }>()
 const gifReady = ref(false)
 
 // CDN 优先，本地回退
-const gifSrc = ref(getImageUrl('/assets/avatar.gif'))
-const gifFailed = ref(false)
-
-function onGifError() {
-  if (!gifFailed.value) {
-    gifFailed.value = true
-    setCdnFailed(true)
-    gifSrc.value = '/assets/avatar.gif' // 回退本地
-  }
-}
+const avatar = '/assets/avatar.gif'
+const gifSrc = computed(() => getImageUrl(avatar))
 </script>
 
 <template>
@@ -56,7 +48,7 @@ function onGifError() {
         style="transition: opacity 0.5s"
         draggable="false"
         @load="gifReady = true"
-        @error="onGifError"
+        @error="markImageFailed(avatar)"
       />
       <!-- 装饰光环（亮色柔光保持；暗色关闭，改由外层呼吸发光替代）-->
       <div

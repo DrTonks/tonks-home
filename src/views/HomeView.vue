@@ -23,8 +23,9 @@ import AudioVisualizer from '@/components/music/AudioVisualizer.vue'
 import {
   BACKGROUND_IMAGE_COUNT,
   getDeferredBackgroundPaths,
+  getInitialBackgroundPaths,
 } from '@/config/backgroundImages'
-import { getImageUrl } from '@/config/cdn'
+import { preloadSiteImage, wasPreloaded } from '@/config/cdn'
 
 const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.HeatmapPanel))
 const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
@@ -212,6 +213,7 @@ function regionCollapseClass(idx: number): string {
 
 function onResize() {
   detectMobile()
+  if (!isMobile.value) preloadDesktopBackgrounds()
   if (isMobile.value) {
     if (!showCRT.value) clearRageEffects()
     if (musicStore.isPlaying) musicStore.isPlaying = false
@@ -256,12 +258,12 @@ function advanceBackground() {
   }, BACKGROUND_TRANSITION_MS)
 }
 
-function preloadDeferredBackgrounds() {
-  getDeferredBackgroundPaths(theme.isDark).forEach((localSrc) => {
-    const image = new Image()
-    image.src = getImageUrl(localSrc) // CDN 优先，不可达时返回本地路径
-    deferredBackgroundPreloads.push(image)
-  })
+function preloadDesktopBackgrounds() {
+  if (deferredBackgroundPreloads.length) return
+  // 开屏可能在窄屏开始、宽屏结束。只补齐开屏未加载的图片。
+  const initial = getInitialBackgroundPaths(theme.isDark).filter(path => !wasPreloaded(path))
+  const paths = [...initial, ...getDeferredBackgroundPaths(theme.isDark)]
+  for (const path of paths) deferredBackgroundPreloads.push(preloadSiteImage(path))
 }
 
 onMounted(() => {
@@ -269,7 +271,7 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
   document.addEventListener('visibilitychange', syncCarousel)
   if (!isMobile.value) {
-    preloadDeferredBackgrounds()
+    preloadDesktopBackgrounds()
     scheduleBackgroundAdvance()
   }
   const url = new URL(window.location.href)

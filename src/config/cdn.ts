@@ -5,67 +5,64 @@
  * 当 CDN 不可达时自动回退到本地 /assets/ 路径。
  */
 
+import { shallowReactive } from 'vue'
+
 export const CDN_BASE = 'https://img.tonks.top/tonkstop'
 
 /**
  * 本地路径 → CDN 路径映射表
  * 只包含已上传到 OSS 的文件。未在此表中的路径视为仅本地。
- * l3 和 d3 合并为同一张 CDN 图（l3-d3.png），各自的本地回退路径不同。
+ * l3 和 d3 合并为同一张 CDN 图（l3-d3.webp），各自的本地回退路径不同。
  */
 const LOCAL_TO_CDN: Record<string, string> = {
   // 亮色背景
-  '/assets/lightbg/l1.png': `${CDN_BASE}/l1.png`,
-  '/assets/lightbg/l2.png': `${CDN_BASE}/l2.png`,
-  '/assets/lightbg/l3.png': `${CDN_BASE}/l3-d3.png`, // 合并图
-  '/assets/lightbg/l4.png': `${CDN_BASE}/l4.png`,
+  '/assets/lightbg/l1.png': `${CDN_BASE}/l1.webp`,
+  '/assets/lightbg/l2.png': `${CDN_BASE}/l2.webp`,
+  '/assets/lightbg/l3.png': `${CDN_BASE}/l3-d3.webp`, // 合并图
+  '/assets/lightbg/l4.png': `${CDN_BASE}/l4.webp`,
   // 暗色背景
-  '/assets/darkbg/d1.png': `${CDN_BASE}/d1.png`,
-  '/assets/darkbg/d2.png': `${CDN_BASE}/d2.png`,
-  '/assets/darkbg/d3.png': `${CDN_BASE}/l3-d3.png`, // 合并图（同一文件）
-  '/assets/darkbg/d4.png': `${CDN_BASE}/d4.png`,
+  '/assets/darkbg/d1.png': `${CDN_BASE}/d1.webp`,
+  '/assets/darkbg/d2.png': `${CDN_BASE}/d2.webp`,
+  '/assets/darkbg/d3.png': `${CDN_BASE}/l3-d3.webp`, // 合并图（同一文件）
+  '/assets/darkbg/d4.png': `${CDN_BASE}/d4.webp`,
   // 头像
   '/assets/avatar.gif': `${CDN_BASE}/avatar.gif`,
 }
 
-/** CDN → 本地回退路径（由 LOCAL_TO_CDN 自动生成） */
-const CDN_TO_LOCAL: Record<string, string> = Object.fromEntries(
-  Object.entries(LOCAL_TO_CDN).map(([local, cdn]) => [cdn, local]),
-)
+// 亮暗第 3 张共用一个 CDN 地址，失败记录按 URL 共享，回退路径仍按主题分别处理。
+const failedAssets = shallowReactive(new Set<string>())
+const preloaded = new Set<string>()
 
-// --- CDN 不可达标记 ---
-let _cdnFailed = false
-
-/** 标记 CDN 不可达（加载失败时调用）。幂等：重复设置相同值无副作用。 */
-export function setCdnFailed(failed: boolean): void {
-  if (_cdnFailed === failed) return
-  _cdnFailed = failed
+export function markImageFailed(localPath: string) {
+  const url = LOCAL_TO_CDN[localPath]
+  if (url) failedAssets.add(url)
 }
 
-/** CDN 当前是否不可达 */
-export function isCdnFailed(): boolean {
-  return _cdnFailed
-}
-
-/**
- * 获取图片的最佳 URL
- * - CDN 可达时返回 CDN URL（若已配置映射），否则返回本地路径
- * - CDN 不可达时始终返回本地路径
- */
 export function getImageUrl(localPath: string): string {
-  if (_cdnFailed) return localPath
-  return LOCAL_TO_CDN[localPath] ?? localPath
+  const url = LOCAL_TO_CDN[localPath]
+  return url && !failedAssets.has(url) ? url : localPath
 }
 
-/**
- * 查询本地路径对应的 CDN URL
- * 无映射或 CDN 不可达时返回 null
- */
-export function getCdnUrl(localPath: string): string | null {
-  if (_cdnFailed) return null
-  return LOCAL_TO_CDN[localPath] ?? null
+export function wasPreloaded(localPath: string) {
+  return preloaded.has(localPath)
 }
 
-/** 获取 CDN URL 对应的本地回退路径 */
-export function getLocalFallback(cdnUrl: string): string | null {
-  return CDN_TO_LOCAL[cdnUrl] ?? null
+/** 开屏和后续轮播共用。每个地址最多重试一次本地图，两次失败也要结束等待。 */
+export function preloadSiteImage(localPath: string, done?: () => void) {
+  const image = new Image()
+  preloaded.add(localPath)
+  const url = getImageUrl(localPath)
+  function settle() {
+    image.onload = image.onerror = null
+    done?.()
+  }
+  image.onload = settle
+  image.onerror = () => {
+    if (url === localPath) return settle()
+    image.onerror = settle
+    markImageFailed(localPath)
+    image.src = localPath
+  }
+  image.src = url
+  return image
 }
