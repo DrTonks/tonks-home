@@ -22,10 +22,12 @@ import { MusicVinyl, MusicControls } from '@/components/music'
 import AudioVisualizer from '@/components/music/AudioVisualizer.vue'
 import {
   BACKGROUND_IMAGE_COUNT,
+  LIGHT_BG_PATHS,
+  DARK_BG_PATHS,
   getDeferredBackgroundPaths,
   getInitialBackgroundPaths,
 } from '@/config/backgroundImages'
-import { preloadSiteImage, wasPreloaded } from '@/config/cdn'
+import { nextWallpaper, PHONE_WALLPAPER, preloadWallpaper, vWallpaper, wallpaper } from '@/config/wallpaper'
 
 const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.HeatmapPanel))
 const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
@@ -213,7 +215,8 @@ function regionCollapseClass(idx: number): string {
 
 function onResize() {
   detectMobile()
-  if (!isMobile.value) preloadDesktopBackgrounds()
+  if (isMobile.value) void preloadWallpaper(PHONE_WALLPAPER)
+  else preloadDesktopBackgrounds()
   if (isMobile.value) {
     if (!showCRT.value) clearRageEffects()
     if (musicStore.isPlaying) musicStore.isPlaying = false
@@ -221,7 +224,7 @@ function onResize() {
 }
 
 // 背景轮播
-const deferredBackgroundPreloads: HTMLImageElement[] = []
+let desktopRequested = false
 const backgroundIndex = ref(0)
 const outgoingBackgroundIndex = ref<number | null>(null)
 
@@ -249,8 +252,14 @@ function syncCarousel() {
 function advanceBackground() {
   backgroundCarouselTimer = null
   if (document.hidden || isMobile.value) return
+  const next = nextWallpaper(backgroundIndex.value)
+  if (next === backgroundIndex.value) {
+    preloadDesktopBackgrounds(true)
+    scheduleBackgroundAdvance()
+    return
+  }
   outgoingBackgroundIndex.value = backgroundIndex.value
-  backgroundIndex.value = (backgroundIndex.value + 1) % BACKGROUND_IMAGE_COUNT
+  backgroundIndex.value = next
   backgroundTransitionTimer = setTimeout(() => {
     backgroundTransitionTimer = null
     outgoingBackgroundIndex.value = null
@@ -258,12 +267,17 @@ function advanceBackground() {
   }, BACKGROUND_TRANSITION_MS)
 }
 
-function preloadDesktopBackgrounds() {
-  if (deferredBackgroundPreloads.length) return
-  // 开屏可能在窄屏开始、宽屏结束。只补齐开屏未加载的图片。
-  const initial = getInitialBackgroundPaths(theme.isDark).filter(path => !wasPreloaded(path))
-  const paths = [...initial, ...getDeferredBackgroundPaths(theme.isDark)]
-  for (const path of paths) deferredBackgroundPreloads.push(preloadSiteImage(path))
+function preloadDesktopBackgrounds(retry = false) {
+  if (desktopRequested && !retry) return
+  desktopRequested = true
+  const initial = getInitialBackgroundPaths(theme.isDark).map(preloadWallpaper)
+  getDeferredBackgroundPaths(theme.isDark).forEach(preloadWallpaper)
+  void Promise.all(initial).then(() => {
+    if (backgroundIndex.value === 0 && outgoingBackgroundIndex.value === null &&
+        (!wallpaper(LIGHT_BG_PATHS[0]) || !wallpaper(DARK_BG_PATHS[0]))) {
+      backgroundIndex.value = nextWallpaper(0)
+    }
+  })
 }
 
 onMounted(() => {
@@ -273,7 +287,7 @@ onMounted(() => {
   if (!isMobile.value) {
     preloadDesktopBackgrounds()
     scheduleBackgroundAdvance()
-  }
+  } else void preloadWallpaper(PHONE_WALLPAPER)
   const url = new URL(window.location.href)
   const shouldOpenCommunity = url.searchParams.get('open') === 'community'
   if (shouldOpenCommunity) {
@@ -452,8 +466,9 @@ onBeforeUnmount(() => {
     <div
       v-else
       class="relative min-h-dvh flex flex-col items-center gap-4 px-4 py-8 sm:py-12"
-      :style="theme.isDark ? undefined : { background: `url('/assets/ph-bg.jpg') center/cover no-repeat` }"
     >
+      <div v-if="!theme.isDark" v-wallpaper="wallpaper(PHONE_WALLPAPER)"
+        class="absolute inset-0 -z-10 pointer-events-none" aria-hidden="true" />
       <template v-if="!rageShutdown">
         <AvatarCore :size="80" />
         <div class="w-[calc(100%-2rem)] flex flex-col gap-4 mt-2 [&>*]:!w-full">

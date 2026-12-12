@@ -31,7 +31,6 @@ const LOCAL_TO_CDN: Record<string, string> = {
 
 // 亮暗第 3 张共用一个 CDN 地址，失败记录按 URL 共享，回退路径仍按主题分别处理。
 const failedAssets = shallowReactive(new Set<string>())
-const preloaded = new Set<string>()
 
 export function markImageFailed(localPath: string) {
   const url = LOCAL_TO_CDN[localPath]
@@ -43,14 +42,9 @@ export function getImageUrl(localPath: string): string {
   return url && !failedAssets.has(url) ? url : localPath
 }
 
-export function wasPreloaded(localPath: string) {
-  return preloaded.has(localPath)
-}
-
-/** 开屏和后续轮播共用。每个地址最多重试一次本地图，两次失败也要结束等待。 */
+/** 普通开屏资源。每个地址最多重试一次本地图，两次失败也要结束等待。 */
 export function preloadSiteImage(localPath: string, done?: () => void) {
   const image = new Image()
-  preloaded.add(localPath)
   const url = getImageUrl(localPath)
   function settle() {
     image.onload = image.onerror = null

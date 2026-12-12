@@ -12,7 +12,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Galaxy from './Galaxy.vue'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
-import { getDarkBackgroundUrl } from '@/config/backgroundImages'
+import { DARK_BG_PATHS } from '@/config/backgroundImages'
+import { wallpaper, vWallpaper } from '@/config/wallpaper'
 
 withDefaults(
   defineProps<{
@@ -50,9 +51,6 @@ const glowIntensity = computed(() => (active.value ? 0.3 : 0.1))
 const hueShift = computed(() => (active.value ? 224 : 210))
 const twinkleIntensity = computed(() => (active.value ? 0.3 : 0.15))
 
-function backgroundStyle(index: number) {
-  return { backgroundImage: `url('${getDarkBackgroundUrl(index)}')` }
-}
 </script>
 
 <template>
@@ -63,13 +61,13 @@ function backgroundStyle(index: number) {
         v-if="outgoingIndex !== null"
         :key="`dark-outgoing-${outgoingIndex}`"
         class="dark-art dark-art-outgoing absolute inset-0"
-        :style="backgroundStyle(outgoingIndex)"
+        v-wallpaper="wallpaper(DARK_BG_PATHS[outgoingIndex])"
       />
       <div
         :key="`dark-current-${currentIndex}`"
         class="dark-art dark-art-current absolute inset-0"
         :class="{ 'is-entering': outgoingIndex !== null }"
-        :style="backgroundStyle(currentIndex)"
+        v-wallpaper="wallpaper(DARK_BG_PATHS[currentIndex])"
       />
     </div>
     <Galaxy
@@ -106,9 +104,6 @@ function backgroundStyle(index: number) {
 }
 
 .dark-art {
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
   filter: blur(var(--dark-bg-blur));
 }
 

@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CDN_BASE, getImageUrl, markImageFailed, preloadSiteImage, wasPreloaded } from './cdn'
+import { CDN_BASE, getImageUrl, markImageFailed, preloadSiteImage } from './cdn'
 
 describe('wallpaper preloads', () => {
   beforeEach(() => {
@@ -15,8 +15,6 @@ describe('wallpaper preloads', () => {
   it('keeps successful desktop preloads on the CDN', () => {
     const done = vi.fn()
     const image = preloadSiteImage('/assets/lightbg/l1.png', done)
-    expect(wasPreloaded('/assets/lightbg/l1.png')).toBe(true)
-    expect(wasPreloaded('/assets/darkbg/d1.png')).toBe(false)
     expect(image.src).toBe(`${CDN_BASE}/l1.webp`)
     image.onload?.(new Event('load'))
     expect(done).toHaveBeenCalledOnce()

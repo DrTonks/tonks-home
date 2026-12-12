@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { getLightBackgroundUrl } from '@/config/backgroundImages'
+import { LIGHT_BG_PATHS } from '@/config/backgroundImages'
+import { wallpaper, vWallpaper } from '@/config/wallpaper'
 import RippleBackground from './RippleBackground.vue'
 
 const MagicRings = defineAsyncComponent(() => import('./MagicRings.vue'))
@@ -33,9 +34,6 @@ const rippleRef = ref<InstanceType<typeof RippleBackground> | null>(null)
 let ringsUnmountTimer: ReturnType<typeof setTimeout> | null = null
 let ringsVisibilityFrame: number | null = null
 
-function backgroundStyle(index: number) {
-  return { backgroundImage: `url('${getLightBackgroundUrl(index)}')` }
-}
 
 function triggerCenterRipple() {
   rippleRef.value?.triggerCenter()
@@ -87,13 +85,13 @@ onBeforeUnmount(() => {
         v-if="outgoingIndex !== null"
         :key="`outgoing-${outgoingIndex}`"
         class="bg-art bg-art-outgoing absolute inset-0"
-        :style="backgroundStyle(outgoingIndex)"
+        v-wallpaper="wallpaper(LIGHT_BG_PATHS[outgoingIndex])"
       />
       <div
         :key="`current-${currentIndex}`"
         class="bg-art bg-art-current absolute inset-0"
         :class="{ 'is-entering': outgoingIndex !== null }"
-        :style="backgroundStyle(currentIndex)"
+        v-wallpaper="wallpaper(LIGHT_BG_PATHS[currentIndex])"
       />
     </div>
 
@@ -144,9 +142,6 @@ onBeforeUnmount(() => {
 }
 
 .bg-art {
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
   filter: blur(var(--light-bg-blur));
 }
 

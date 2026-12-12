@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { getInitialBackgroundPaths } from '@/config/backgroundImages'
+import { PHONE_WALLPAPER, preloadWallpaper } from '@/config/wallpaper'
 import { preloadSiteImage } from '@/config/cdn'
 
 const ROWS = 18
@@ -26,10 +27,9 @@ const emit = defineEmits<{ done: [] }>()
 const isMobile = window.matchMedia('(max-width: 768px)').matches
 
 const PRELOAD_IMAGES = [
-  ...(isMobile ? [] : getInitialBackgroundPaths(isDark)),
   '/assets/avatar.jpg',
   ...(isMobile
-    ? ['/assets/ph-bg.jpg']
+    ? []
     : [
         '/assets/pet/idle.png',
         '/assets/pet/happy.png',
@@ -43,9 +43,11 @@ const PRELOAD_IMAGES = [
 ]
 
 async function preloadImages() {
-  await Promise.all(PRELOAD_IMAGES.map(path => new Promise<void>(resolve => {
-    preloadSiteImage(path, resolve)
-  })))
+  const paths = isMobile ? [PHONE_WALLPAPER] : getInitialBackgroundPaths(isDark)
+  await Promise.all([
+    ...paths.map(preloadWallpaper),
+    ...PRELOAD_IMAGES.map(path => new Promise<void>(resolve => preloadSiteImage(path, resolve))),
+  ])
 }
 
 /**
