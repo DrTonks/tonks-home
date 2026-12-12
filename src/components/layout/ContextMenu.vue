@@ -4,7 +4,7 @@
  * - 点击菜单项 / 外部 / Escape → 消失
  * - 3 秒无操作自动消失
  */
-import { onBeforeUnmount, ref, watch, nextTick, type Component } from 'vue'
+import { ref, watch, type Component } from 'vue'
 
 export interface ContextMenuItem {
   label: string
@@ -44,31 +44,33 @@ function handleEscape(e: KeyboardEvent) {
 }
 
 function adjustPosition() {
-  if (!menuRef.value) return
-  const rect = menuRef.value.getBoundingClientRect()
-  adjX.value = Math.min(props.x, window.innerWidth - rect.width - 8)
-  adjY.value = Math.min(props.y, window.innerHeight - rect.height - 8)
+  const menu = menuRef.value
+  if (!menu) return
+  // Measure the final box, independent of the entrance scale(0.92).
+  const viewport = document.documentElement
+  adjX.value = Math.max(8, Math.min(props.x, viewport.clientWidth - menu.offsetWidth - 8))
+  adjY.value = Math.max(8, Math.min(props.y, viewport.clientHeight - menu.offsetHeight - 8))
 }
 
-// B11: 同时监听 show/x/y，二次右键时重定位+重置计时器
-watch([() => props.show, () => props.x, () => props.y], ([s]) => {
-  if (s) {
-    resetDismissTimer()
-    nextTick(adjustPosition)
-    document.addEventListener('click', handleClickOutside, true)
-    document.addEventListener('keydown', handleEscape)
-  } else {
-    if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null }
+// Reposition on another right-click and when labels or viewport size change.
+watch([() => props.show, () => props.x, () => props.y], ([show], _, onCleanup) => {
+  if (!show || !menuRef.value) return
+  resetDismissTimer()
+  adjustPosition()
+  const observer = new ResizeObserver(adjustPosition)
+  observer.observe(menuRef.value)
+  window.addEventListener('resize', adjustPosition)
+  document.addEventListener('click', handleClickOutside, true)
+  document.addEventListener('keydown', handleEscape)
+  onCleanup(() => {
+    observer.disconnect()
+    window.removeEventListener('resize', adjustPosition)
     document.removeEventListener('click', handleClickOutside, true)
     document.removeEventListener('keydown', handleEscape)
-  }
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside, true)
-  document.removeEventListener('keydown', handleEscape)
-  if (dismissTimer) clearTimeout(dismissTimer)
-})
+    if (dismissTimer) clearTimeout(dismissTimer)
+    dismissTimer = null
+  })
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -80,6 +82,7 @@ onBeforeUnmount(() => {
         class="ctx-menu fixed z-[100] min-w-[140px] rounded-lg border border-border bg-popover shadow-xl py-1 select-none"
         :style="{ left: `${adjX}px`, top: `${adjY}px` }"
         @mousemove="resetDismissTimer"
+        @scroll="resetDismissTimer"
         @contextmenu.prevent
       >
         <button
@@ -103,6 +106,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ctx-menu {
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform-origin: top left;
 }
 .ctx-fade-enter-active {
