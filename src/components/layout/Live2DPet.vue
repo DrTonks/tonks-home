@@ -3,6 +3,7 @@
  * Live2D 桌宠组件 — 独立体系，含唱歌/道具控制/介绍引导。
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
 import { usePetReactions } from '@/composables/usePetReactions'
@@ -477,6 +478,13 @@ function handleClick(e: MouseEvent) {
   emotion.handleClick()
 }
 
+const offerNews = useIdleNews('live2d', bubble, () =>
+  disposed || petEnv.isCollapsing || !model.value || introPlaying || interaction.isDragging() ||
+  state.mood.value !== 'idle' || singing.isSinging.value || petEnv.isMusicPlaying ||
+  questions.isActive.value || weatherBubbleVisible.value || ctxMenuShow.value ||
+  showNotebook.value || showDevPanel.value || showRecommendations.value || specialDate.isCelebrating.value,
+)
+
 let idleTalkTimer: ReturnType<typeof setInterval> | null = null
 let greetTimer: ReturnType<typeof setTimeout> | null = null
 let questionTimer: ReturnType<typeof setInterval> | null = null
@@ -556,7 +564,7 @@ onMounted(async () => {
     }
   }
 
-  idleTalkTimer = setInterval(() => {
+  idleTalkTimer = setInterval(async () => {
     if (document.hidden) return
     // B12: 唱歌或其它气泡显示时跳过闲聊
     if (
@@ -568,6 +576,7 @@ onMounted(async () => {
     )
       return
 
+    if (await offerNews()) return
     // 30% 概率尝试触发记忆句
     if (Math.random() < 0.3) {
       const memLine = memory.pickMemoryLine(dl.memory)

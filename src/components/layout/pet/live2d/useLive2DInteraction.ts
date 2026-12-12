@@ -290,16 +290,14 @@ export function useLive2DInteraction(
     startTracking()
 
     // 安装睡眠闭眼钩子（mount 后仅一次；唱歌 pauseTracking 不触碰钩子，唱歌 rAF 与钩子独立并行）
-    const im = modelRef.value?.internalModel as Record<string, unknown> | null
-    ;(im as any)?.on?.('beforeModelUpdate', onBeforeModelUpdate)
+    modelRef.value?.internalModel?.on?.('beforeModelUpdate', onBeforeModelUpdate)
   }
 
   function stopMouseTracking() {
     window.removeEventListener('mousemove', onGlobalMouseMove)
     stopTracking()
     // 对称：卸载睡眠闭眼钩子
-    const im = modelRef.value?.internalModel as Record<string, unknown> | null
-    ;(im as any)?.off?.('beforeModelUpdate', onBeforeModelUpdate)
+    modelRef.value?.internalModel?.off?.('beforeModelUpdate', onBeforeModelUpdate)
   }
 
   /** B9: 唱歌时暂停鼠标跟踪的 ParamAngle 写入，避免与唱歌摇头冲突 */
@@ -313,6 +311,7 @@ export function useLive2DInteraction(
   }
 
   return {
+    isDragging: () => dragging,
     startMouseTracking,
     stopMouseTracking,
     pauseTracking,

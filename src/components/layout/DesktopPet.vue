@@ -8,6 +8,7 @@ import { usePetCore } from './pet/usePetCore'
 import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
 import SpeechBubble from './pet/SpeechBubble.vue'
+import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
 import { usePetReactions } from '@/composables/usePetReactions'
@@ -271,6 +272,11 @@ const walk = usePetWalk(
 const autonomy = usePetAutonomy(state, walk, lyrics,
   () => walkBlocked() || ctxMenuShow.value || bubble.visible.value,
 )
+const offerNews = useIdleNews('static', bubble, () =>
+  disposed || state.mood.value !== 'idle' || !canDailyTalk() || state.dragging.value ||
+  walkBlocked() || walk.pending.value || ctxMenuShow.value || petEnv.isMusicPlaying,
+)
+
 const { root: walkRoot, canvas: walkCanvas } = walk
 
 function grab(e: PointerEvent) {
@@ -567,9 +573,10 @@ onMounted(async () => {
   }
 
   // 空闲随机冒泡（仅真正 idle 时）
-  idleTalkTimer = setInterval(() => {
+  idleTalkTimer = setInterval(async () => {
     if (document.hidden) return
     if (state.mood.value === 'idle' && canDailyTalk() && !bubble.visible.value) {
+      if (await offerNews()) return
       // 30% 概率尝试触发记忆句
       if (Math.random() < 0.3) {
         const memLine = memory.pickMemoryLine(dialogue.memory)
