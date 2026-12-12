@@ -272,9 +272,16 @@ onMounted(() => {
     renderer!.render(scene, camera)
   }
 
-  frameId = requestAnimationFrame(animate)
+  const syncVisibility = () => {
+    cancelAnimationFrame(frameId)
+    lastT = 0
+    if (!document.hidden) frameId = requestAnimationFrame(animate)
+  }
+  document.addEventListener('visibilitychange', syncVisibility)
+  syncVisibility()
 
   cleanupFns.push(() => {
+    document.removeEventListener('visibilitychange', syncVisibility)
     cancelAnimationFrame(frameId)
     window.removeEventListener('resize', resize)
     ro?.disconnect()

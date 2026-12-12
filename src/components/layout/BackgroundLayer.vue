@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { getLightBackgroundUrl } from '@/config/backgroundImages'
-import MagicRings from './MagicRings.vue'
 import RippleBackground from './RippleBackground.vue'
+
+const MagicRings = defineAsyncComponent(() => import('./MagicRings.vue'))
 
 const props = withDefaults(
   defineProps<{

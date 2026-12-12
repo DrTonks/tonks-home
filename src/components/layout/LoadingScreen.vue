@@ -96,7 +96,14 @@ function preloadImages(): Promise<void> {
  * 失败不阻塞：router 懒加载会重试。
  */
 async function preloadHomeChunk() {
-  try { await import('@/views/HomeView.vue') } catch { /* will retry on navigation */ }
+  try {
+    await Promise.all([
+      import('@/views/HomeView.vue'),
+      // Desktop keeps both chart components ready before the reveal.
+      !isMobile && import('@/components/heatmap'),
+      !isMobile && import('@/components/layout/MagicRings.vue'),
+    ])
+  } catch { /* will retry on navigation */ }
 }
 
 // WAAPI 动画

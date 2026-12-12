@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Library } from 'lucide-vue-next'
 import { useMusicStore } from '@/stores/music'
 import { Card } from '@/components/ui/card'
@@ -16,10 +16,6 @@ const coverUrl = computed(() =>
     ? `${store.getCoverUrl(store.currentSong.filename)}?v=${store.currentSong.coverVersion || 0}`
     : null,
 )
-
-onMounted(() => {
-  store.fetchList()
-})
 
 watch(
   () => store.isPlaying,

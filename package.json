@@ -9,7 +9,7 @@
     "deploy": "node scripts/deploy.js",
     "ship": "pnpm build && pnpm run check:build && pnpm run deploy",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --exclude '.tmp/**'",
     "reactions:sync": "node scripts/sync-pet-reactions.mjs",
     "reactions:check": "node scripts/sync-pet-reactions.mjs --check",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix",

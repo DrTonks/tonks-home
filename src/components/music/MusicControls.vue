@@ -133,39 +133,28 @@ const progressPercent = computed(() =>
   duration.value > 0 ? (currentTime.value / duration.value) * 100 : 0,
 )
 
+// Keep media control independent from animation frames (suspended in background tabs).
+let playbackRevision = 0
 watch(
-  () => store.currentSong?.filename,
-  (newName, oldName) => {
-    if (!newName || newName === oldName) return
-    currentTime.value = 0
-    duration.value = 0
-    store.currentTime = 0
-    store.duration = 0
-    requestAnimationFrame(() => {
-      if (audio.value) {
-        audio.value.load()
-        if (store.isPlaying) {
-          audio.value.play().catch(() => {
-            store.isPlaying = false
-          })
-        }
-      }
-    })
-  },
-)
-
-watch(
-  () => store.isPlaying,
-  (playing) => {
-    if (!audio.value || !store.currentSong) return
-    if (playing) {
-      audio.value.play().catch(() => {
-        store.isPlaying = false
+  [() => store.currentSong?.filename, () => store.isPlaying],
+  ([filename, playing], [oldFilename]) => {
+    const element = audio.value
+    const revision = ++playbackRevision
+    if (!element) return
+    if (filename !== oldFilename) {
+      currentTime.value = store.currentTime = 0
+      duration.value = store.duration = 0
+      element.load()
+    }
+    if (playing && filename) {
+      element.play().catch(() => {
+        if (revision === playbackRevision && audio.value === element) store.isPlaying = false
       })
     } else {
-      audio.value.pause()
+      element.pause()
     }
   },
+  { flush: 'post' }, // Vue has applied the new src before load().
 )
 
 function onTimeUpdate() {
@@ -209,13 +198,15 @@ function seek(e: Event) {
 // 音频可视化：连接 AudioContext + 播放时自动恢复
 const { connect, disconnect, resume: resumeCtx } = useAudioAnalyzer()
 onMounted(() => {
-  store.fetchList() // 音乐列表（MusicVinyl 在紧凑模式不挂载，必须在播放器里兜底）
+  store.fetchList() // 播放器统一加载列表，唱片组件只读同一 store
   if (audio.value) {
     audio.value.volume = volume.value
     connect(audio.value)
   }
 })
 onBeforeUnmount(() => {
+  ++playbackRevision
+  audio.value?.pause()
   disconnect()
   // 清理可能残留的音量拖拽监听器
   if (isDragging.value) {

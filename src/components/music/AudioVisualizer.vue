@@ -24,13 +24,32 @@ const { getFrequencyData } = useAudioAnalyzer()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let animId = 0
-let smoothedData: Float32Array | null = null
+let smoothedData = new Float32Array(0)
+let samples = new Float32Array(0)
+let boosted = new Float32Array(0)
+let cosines = new Float64Array(0)
+let sines = new Float64Array(0)
+
+function prepareBars(count: number) {
+  if (smoothedData.length === count) return
+  smoothedData = new Float32Array(count)
+  samples = new Float32Array(count)
+  boosted = new Float32Array(count)
+  cosines = new Float64Array(count)
+  sines = new Float64Array(count)
+  const step = (2 * Math.PI) / count
+  for (let i = 0; i < count; i++) {
+    const angle = i * step - Math.PI / 2
+    cosines[i] = Math.cos(angle)
+    sines[i] = Math.sin(angle)
+  }
+}
 
 /**
  * 降采样 + 高频 EQ 补偿（1.0x → 2.0x）
  */
-function downsampleWithEQ(raw: Uint8Array, count: number): Float32Array {
-  const out = new Float32Array(count)
+function downsampleWithEQ(raw: Uint8Array, out: Float32Array) {
+  const count = out.length
   const step = raw.length / count
   for (let i = 0; i < count; i++) {
     const start = Math.floor(i * step)
@@ -40,7 +59,6 @@ function downsampleWithEQ(raw: Uint8Array, count: number): Float32Array {
     const avg = (sum / (end - start)) / 255
     out[i] = Math.min(1, avg * (1.0 + (i / (count - 1)) * 1.2))
   }
-  return out
 }
 
 /**
@@ -49,8 +67,7 @@ function downsampleWithEQ(raw: Uint8Array, count: number): Float32Array {
  */
 function neighborBoost(data: Float32Array): Float32Array {
   const count = data.length
-  const boosted = new Float32Array(count)
-  for (let i = 0; i < count; i++) boosted[i] = data[i]
+  boosted.set(data)
 
   const influence = 0.15
   for (let i = 0; i < count; i++) {
@@ -92,19 +109,17 @@ function draw() {
 
   const dpr = Math.min(window.devicePixelRatio, 2)
   const size = props.size
-  canvas.width = size * dpr
-  canvas.height = size * dpr
+  const pixels = Math.floor(size * dpr)
+  if (canvas.width !== pixels) canvas.width = pixels
+  if (canvas.height !== pixels) canvas.height = pixels
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
   const cx = size / 2
   const cy = size / 2
   const count = props.barCount
   const raw = getFrequencyData()
-  const samples = downsampleWithEQ(raw, count)
-
-  if (!smoothedData || smoothedData.length !== count) {
-    smoothedData = new Float32Array(count)
-  }
+  prepareBars(count)
+  downsampleWithEQ(raw, samples)
 
   const smoothing = store.isPlaying ? 0.4 : 0.06
   let maxVal = 0
@@ -124,16 +139,14 @@ function draw() {
   const innerR = props.innerRadius
   const maxH = props.barMaxHeight
   const barW = props.barWidth
-  const angleStep = (2 * Math.PI) / count
 
   // ── 音柱 ──
   for (let i = 0; i < count; i++) {
     const value = Math.max(0.005, data[i])
-    const angle = i * angleStep - Math.PI / 2
     const h = value * maxH
 
-    const cos = Math.cos(angle)
-    const sin = Math.sin(angle)
+    const cos = cosines[i]
+    const sin = sines[i]
 
     const x1 = innerR * cos + cx
     const y1 = innerR * sin + cy
@@ -159,16 +172,23 @@ function draw() {
   animId = requestAnimationFrame(draw)
 }
 
-function startLoop() { if (animId) return; animId = requestAnimationFrame(draw) }
+function startLoop() { if (animId || document.hidden) return; animId = requestAnimationFrame(draw) }
 function stopLoop() { if (animId) { cancelAnimationFrame(animId); animId = 0 } }
 
-watch(() => store.isPlaying, (playing) => {
-  if (playing) startLoop()
-  else { if (!animId) animId = requestAnimationFrame(draw) }
-})
+function syncVisibility() {
+  if (document.hidden) stopLoop()
+  else startLoop()
+}
 
-onMounted(() => { startLoop() })
-onBeforeUnmount(() => { stopLoop() })
+watch(() => store.isPlaying, startLoop)
+onMounted(() => {
+  document.addEventListener('visibilitychange', syncVisibility)
+  startLoop()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncVisibility)
+  stopLoop()
+})
 </script>
 
 <template>

@@ -13,7 +13,6 @@ import { AdminAuth } from '@/components/auth'
 import { GestureToggle } from '@/components/gesture'
 import { DeviceStatus } from '@/components/device'
 import { BlogUpdates } from '@/components/blog'
-import { HeatmapPanel, LanguagePanel } from '@/components/heatmap'
 import { useMusicStore } from '@/stores/music'
 import { useThemeStore } from '@/stores/theme'
 import { usePetEnvStore } from '@/stores/petEnv'
@@ -27,6 +26,8 @@ import {
 } from '@/config/backgroundImages'
 import { getImageUrl } from '@/config/cdn'
 
+const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.HeatmapPanel))
+const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
 const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
 const diaryOpen = ref(false)
 const desktopAvatar = ref<HTMLElement>()
@@ -51,6 +52,7 @@ const isCompact = ref(window.matchMedia('(max-width: 1200px)').matches) // 小�
 function detectMobile() {
   isMobile.value = window.matchMedia('(max-width: 768px)').matches
   isCompact.value = window.matchMedia('(max-width: 1200px)').matches
+  syncCarousel()
 }
 
 // --- 展开/收起状态 ---
@@ -130,7 +132,7 @@ function onRageStart() {
   )
 }
 
-const ringsOpacity = computed(() => isExpanded.value && !rageShutdown.value ? 0.5 : 0)
+const ringsOpacity = computed(() => !isMobile.value && isExpanded.value && !rageShutdown.value ? 0.5 : 0)
 
 // 魔法环参数 — 有实际音频信号才变化（与桌宠唱歌、音频可视化共用 hasSignal）
 const { hasSignal, startSignalCheck, stopSignalCheck } = useAudioAnalyzer()
@@ -179,6 +181,8 @@ function toggle(fromAvatar = false) {
     isCollapsing.value = true
     petEnv.isCollapsing = true
     setTimeout(() => {
+      // Unmounting the pet cancels its rage animation and therefore its completion event.
+      if (!showCRT.value) clearRageEffects()
       isExpanded.value = false
       isCollapsing.value = false
       petEnv.isCollapsing = false
@@ -208,6 +212,10 @@ function regionCollapseClass(idx: number): string {
 
 function onResize() {
   detectMobile()
+  if (isMobile.value) {
+    if (!showCRT.value) clearRageEffects()
+    if (musicStore.isPlaying) musicStore.isPlaying = false
+  }
 }
 
 // 背景轮播
@@ -221,14 +229,28 @@ let backgroundCarouselTimer: ReturnType<typeof setTimeout> | null = null
 let backgroundTransitionTimer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleBackgroundAdvance() {
-  if (BACKGROUND_IMAGE_COUNT < 2) return
+  if (BACKGROUND_IMAGE_COUNT < 2 || document.hidden || isMobile.value ||
+      backgroundCarouselTimer !== null || backgroundTransitionTimer !== null) return
   backgroundCarouselTimer = setTimeout(advanceBackground, BACKGROUND_HOLD_MS)
 }
 
+// Let an in-progress crossfade settle. Only pause the idle countdown.
+function syncCarousel() {
+  if (document.hidden || isMobile.value) {
+    if (backgroundCarouselTimer !== null) clearTimeout(backgroundCarouselTimer)
+    backgroundCarouselTimer = null
+  } else {
+    scheduleBackgroundAdvance()
+  }
+}
+
 function advanceBackground() {
+  backgroundCarouselTimer = null
+  if (document.hidden || isMobile.value) return
   outgoingBackgroundIndex.value = backgroundIndex.value
   backgroundIndex.value = (backgroundIndex.value + 1) % BACKGROUND_IMAGE_COUNT
   backgroundTransitionTimer = setTimeout(() => {
+    backgroundTransitionTimer = null
     outgoingBackgroundIndex.value = null
     scheduleBackgroundAdvance()
   }, BACKGROUND_TRANSITION_MS)
@@ -245,6 +267,7 @@ function preloadDeferredBackgrounds() {
 onMounted(() => {
   detectMobile()
   window.addEventListener('resize', onResize)
+  document.addEventListener('visibilitychange', syncCarousel)
   if (!isMobile.value) {
     preloadDeferredBackgrounds()
     scheduleBackgroundAdvance()
@@ -268,6 +291,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('visibilitychange', syncCarousel)
   if (backgroundCarouselTimer) clearTimeout(backgroundCarouselTimer)
   if (backgroundTransitionTimer) clearTimeout(backgroundTransitionTimer)
   if (ringsSmoothId) cancelAnimationFrame(ringsSmoothId)
@@ -307,7 +331,7 @@ onBeforeUnmount(() => {
       @swipe="onSwipe"
     />
     <!-- 折叠期间保持挂载（isExpanded || isCollapsing），卡片坍塌动画结束后一起移除 -->
-    <PetSwitcher ref="petRef" v-if="isExpanded || isCollapsing" @rage="onPetRage" @rage-start="onRageStart" />
+    <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
     <CRTShutdown :show="showCRT" />
 
     <Dialog :open="diaryOpen" @update:open="changeDiaryOpen">

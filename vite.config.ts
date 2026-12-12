@@ -52,6 +52,8 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks: {
+            // A shared CJS interop helper otherwise pulls Pixi into every home visit.
+            'shared-helpers': ['\0commonjsHelpers.js'],
             'vue-vendor': ['vue', 'vue-router', 'pinia'],
             'echarts-vendor': ['echarts', 'vue-echarts'],
             'mediapipe-vendor': ['@mediapipe/tasks-vision'],

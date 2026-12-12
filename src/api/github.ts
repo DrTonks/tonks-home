@@ -23,7 +23,11 @@ export interface GitHubStatsResponse {
   error?: string
 }
 
-/** 获取 GitHub 贡献统计 */
+// The language chart and the heatmap mount together. Share only the in-flight read.
+let pending: Promise<GitHubStatsResponse> | undefined
 export function getGitHubStats() {
-  return api.get<GitHubStatsResponse>('/github/stats').then((r) => r.data)
+  pending ??= api.get<GitHubStatsResponse>('/github/stats')
+    .then((r) => r.data)
+    .finally(() => { pending = undefined })
+  return pending
 }
