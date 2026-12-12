@@ -1,30 +1,98 @@
-// Rig for the original right-facing 124 × 223 profile. Sample real costume
-// pieces, keeping hard pixel edges and using the front pose for the trousers.
-import { SIDE_SCALE, FRAME_H, FRAME_W, type Foot, type Pose } from './gait'
+// Keep the three-quarter view of turnside.png, including both eyes.
+// All paths are in its original 150 × 228 space, with the sole near y=224.
+import { ankleOffset, SIDE_SCALE, FRAME_H, FRAME_W, type Foot, type Pose } from './gait'
+import { turnHairPath } from './petHair'
+
+const hairMask = new Path2D(turnHairPath())
 
 type Pen = CanvasRenderingContext2D
-type Image = HTMLImageElement
-function clipped(c: Pen, image: Image, path: Path2D) {
-  c.save()
-  c.clip(path)
-  c.drawImage(image, 0, 0)
-  c.restore()
+type Image = HTMLImageElement | HTMLCanvasElement
+const shadow = new WeakMap<Image, HTMLCanvasElement>()
+function shaded(img: Image) {
+  const cached = shadow.get(img)
+  if (cached) return cached
+  const temp = document.createElement('canvas')
+  temp.width = img.width
+  temp.height = img.height
+  const pen = temp.getContext('2d')!
+  pen.drawImage(img, 0, 0)
+  pen.globalCompositeOperation = 'source-atop'
+  pen.fillStyle = 'rgba(14, 9, 29, .36)'
+  pen.fillRect(0, 0, temp.width, temp.height)
+  shadow.set(img, temp)
+  return temp
 }
-// Peak angle in radians on either side of each arm's resting pose.
-const ARM_SWING = 0.32
-const sleeve = new Path2D('M59 118 L70 123 L70 134 L63 152 L58 162 L53 174 L38 172 L39 151 L49 142 L51 133 Z')
-const coat = new Path2D('M54 144 L76 150 L76 180 L70 200 L60 202 L47 198 L33 191 L33 179 L39 178 L55 178 L60 159 Z')
-const lining = new Path2D('M58 118 L72 119 L73 180 L36 183 L42 158 L47 146 Z')
-const trunk = new Path2D('M53 108 L90 108 L96 151 L96 171 L94 177 L68 179 L62 151 Z')
-const seam = new Path2D('M58 118 L47 146 L42 158 L36 183')
-const head = new Path2D('M0 0 H124 V107 L96 108 L86 110 L72 108 L69 126 L58 121 L48 149 L0 151 Z')
 
-function arm(c: Pen, side: Image, x: number, angle: number) {
+const ARM_SWING = .10
+const sleeve = new Path2D('M51 129 L60 132 L60 141 L54 157 L49 164 L47 177 L39 178 L32 171 L32 160 L43 148 Z')
+const cuff = new Path2D('M105 129 L113 129 L119 151 L133 157 L132 178 L119 179 L111 157 Z')
+// The collar, bow and lapels belong to the torso, including during the
+// half-turn when the head and body come from different source images.
+// Keep the hem seam below the bow, inside the dark waistband.
+const coat = new Path2D('M53 143 H111 L113 162 L117 167 L117 198 L109 207 H105 L105 181 H69 L69 211 L42 195 L43 181 L51 173 Z')
+const shirt = new Path2D('M51 134 L58 116 L68 106 H104 L113 122 L116 144 L111 148 H52 Z')
+const head = new Path2D('M0 0 H150 V152 L122 153 L114 134 L108 117 L101 110 L94 107 H66 L60 112 L60 136 L50 133 L39 155 L33 155 L35 91 L35 67 H0 Z')
+// Rear lock overlaps the solid hair above the ear. The face stays level.
+const lock = new Path2D('M0 66 H36 L35 120 L49 131 L39 155 H0 Z')
+// The hair and the rotating shoulders separate by a few pixels during
+// a pivot. Keep a continuous inner layer behind the neckline.
+const lining = new Path2D('M42 101 H116 L120 141 L93 134 H53 L39 154 Z')
+const frontBody = new Path2D('M26 155 L39 130 L46 118 L55 106 H98 L108 119 L116 133 L120 148 L128 153 L134 163 V226 H18 V163 Z')
+
+// The chin used to be the bottom of a translated face cutout. That cut
+// both side locks in two. Keep the face rigid between the temples and
+// carry its motion down each lock, fading it out before the shoulders.
+const turns = new WeakMap<Image, Map<number, HTMLCanvasElement>>()
+function turnHead(image: Image, dx: number, profile: boolean): Image {
+  if (!dx) return image
+  let poses = turns.get(image)
+  if (!poses) {
+    poses = new Map()
+    turns.set(image, poses)
+  }
+  const cached = poses.get(dx)
+  if (cached) return cached
+
+  // Compose at native resolution before the walk rig mirrors or translates
+  // by fractional pixels. Only the seven intermediate poses need a canvas.
+  const frame = document.createElement('canvas')
+  frame.width = FRAME_W
+  frame.height = FRAME_H
+  const pen = frame.getContext('2d')!
+  const [start, left, neckL, neckR, right, end] = profile
+    ? [36, 57, 67, 106, 123, 137]
+    : [14, 40, 56, 96, 109, 135]
+  const chin = 107
+  const shoulder = 127
+  function band(x: number, to: number, y: number, height: number, a: number, b: number) {
+    pen.drawImage(image, x, y, to - x, height, x + a, y, to - x + b - a, height)
+  }
+  band(0, start, 0, shoulder, 0, 0)
+  band(start, left, 0, chin, 0, dx)
+  band(left, right, 0, chin, dx, dx)
+  band(right, end, 0, chin, dx, 0)
+  band(end, FRAME_W, 0, shoulder, 0, 0)
+  band(neckL, neckR, chin, shoulder - chin, 0, 0)
+  for (let y = chin; y < shoulder; y += 2) {
+    const d = Math.round(dx * (shoulder - y) / (shoulder - chin))
+    band(start, left, y, 2, 0, d)
+    band(left, neckL, y, 2, d, 0)
+    band(neckR, right, y, 2, 0, d)
+    band(right, end, y, 2, d, 0)
+  }
+  band(0, FRAME_W, shoulder, FRAME_H - shoulder, 0, 0)
+  poses.set(dx, frame)
+  return frame
+}
+
+function layer(c: Pen, image: Image, path: Path2D, x: number, y: number, angle: number) {
   c.save()
-  c.translate(x, 123)
+  c.translate(x, y)
   c.rotate(angle)
-  c.translate(-64, -123)
-  clipped(c, side, sleeve)
+  c.translate(-x, -y)
+  c.clip(path)
+  if (path === lock || path === head) c.clip(hairMask, 'evenodd')
+  c.drawImage(image, 0, 0)
   c.restore()
 }
 
@@ -36,15 +104,18 @@ function segment(c: Pen, front: Image, y: number, x1: number, y1: number, x2: nu
   c.restore()
 }
 
-// Two-link leg. Keep each planted boot level, flex the knee on the swing
-// and rotate the shoe around the ankle instead of rotating a straight leg.
-function leg(c: Pen, front: Image, side: Image, foot: Foot, hip: number, y: number) {
-  const ax = hip + foot.x
-  const ay = 215 - foot.lift
-  const len = Math.hypot(foot.x, ay - y)
-  const bend = Math.sqrt(Math.max(0, 20 ** 2 - len ** 2 / 4)) * (.24 + foot.lift / 23)
-  const kx = hip + foot.x / 2 + bend * (ay - y) / len
-  const ky = (ay + y) / 2 - bend * foot.x / len
+// Bend the supporting knee after contact and lead the swinging leg with its knee.
+function leg(c: Pen, front: Image, side: Image, foot: Foot, near: boolean, y: number, shift: number, load: number, pivotStep: number) {
+  const hip = (near ? 76 + 5 * foot.travel : 95 - 6 * foot.travel) + shift
+  const ankle = ankleOffset(foot)
+  const ax = (near ? 76 + 5 * foot.travel : 95 - 9 * foot.travel) +
+    foot.x * SIDE_SCALE + ankle.x - (near ? 12 : 8) * pivotStep
+  const ay = 215 - foot.lift + ankle.y - (near ? 0 : 2 * foot.travel) -
+    (near ? 2 : 0) * Math.sin(Math.PI * pivotStep)
+  const len = Math.hypot(ax - hip, ay - y)
+  const bend = .6 * foot.travel + .98 * foot.lift + 3.4 * load + 7 * Math.max(0, foot.pitch)
+  const kx = (hip + ax) / 2 + bend * (ay - y) / len
+  const ky = (ay + y) / 2 - bend * (ax - hip) / len
   c.beginPath()
   c.arc(kx, ky, 8.7, 0, 2 * Math.PI)
   c.fillStyle = '#2b202b'
@@ -54,53 +125,81 @@ function leg(c: Pen, front: Image, side: Image, foot: Foot, hip: number, y: numb
   c.save()
   c.translate(ax, ay)
   c.rotate(foot.pitch)
-  c.drawImage(side, 59, 207, 32, 16, -11, -8, 32, 16)
+  c.drawImage(side, 59, 207, 32, 16, -10, -8, 20 + 8 * foot.travel, 16)
   c.restore()
 }
 
-export function drawProfile(c: Pen, front: Image, side: Image, pose: Pose) {
+export function drawProfile(c: Pen, front: Image, side: Image, pose: Pose, turn: Image, yaw = 1) {
   c.clearRect(0, 0, FRAME_W, FRAME_H)
   c.save()
-  // Match crown, eye line and sole to idle.png. The side profile includes
-  // less hair behind the head, so the back needs a little extra width.
-  c.translate(3, 2)
-  c.scale(SIDE_SCALE, 1)
   c.imageSmoothingEnabled = true
-  const { near, far, rise, sway } = pose
+  // Head leads, then the shoulders rotate and the near boot takes a
+  // small pivot step. Never alpha-blend two sets of eyes.
+  if (Math.abs(yaw) < .5) {
+    c.drawImage(turnHead(front, Math.round(17 * yaw), false), 0, 0)
+    c.restore()
+    return
+  }
+  if (Math.abs(yaw) === .5) {
+    // Transfer weight about the ankles; the front shirt moves as one piece.
+    c.fillStyle = '#25212d'
+    c.fill(lining)
+    c.save()
+    c.translate(75, 220)
+    c.rotate(Math.sign(yaw) * .045)
+    c.translate(-75, -220)
+    c.clip(frontBody)
+    c.drawImage(front, 0, 0)
+    c.restore()
+    if (yaw < 0) { c.translate(FRAME_W, 0); c.scale(-1, 1) }
+    // Leave one pixel at the outer edge of the rear lock during the pivot.
+    layer(c, turn, lock, 32, 68, .014)
+    layer(c, turnHead(turn, -7, true), head, 83, 110, 0)
+    c.restore()
+    return
+  }
+  const pivotStep = (1 - Math.abs(yaw)) * 2
+  const { near, far, rise, sway, load, lean, hair, hem } = pose
+  const shoulderLead = 11 * pivotStep
+  const shift = pose.shift - shoulderLead
   const dy = 2 - rise
-  const hip = 178 + dy
-  c.save()
-  c.translate(0, dy)
-  arm(c, side, 81, -.36 - ARM_SWING * sway)
-  c.restore()
-  leg(c, front, side, far, 77, hip)
-  leg(c, front, side, near, 71, hip)
-  c.translate(0, dy)
-  c.save()
-  c.translate(66, 151)
-  c.rotate(.03 * sway + .04 * (near.lift + far.lift) / 9)
-  c.translate(-66, -151)
-  // The hand is painted onto the coat in the source. Continue the adjacent
-  // fabric behind the sleeve so that a swing reveals the pocket only.
-  c.save()
-  c.clip(lining)
-  c.drawImage(side, 66, 137, 10, 22, 36, 117, 38, 69)
-  c.drawImage(side, 54, 162, 20, 25, 48, 155, 25, 31)
-  c.restore()
-  c.strokeStyle = '#1d1820'
-  c.lineWidth = 2
-  c.stroke(seam)
-  clipped(c, side, coat)
-  c.restore()
-  clipped(c, side, trunk)
-  arm(c, side, 64, -.30 + ARM_SWING * sway)
-  // The profile eye line sits higher than turnside.png. Keep the crown
-  // above the collar without moving the shoulder, ankle or planted shoe.
-  c.translate(2.5, 0)
-  c.scale(1.05, 1.04)
-  c.translate(67, 104)
-  c.rotate(.011 * sway)
-  c.translate(-67, -104)
-  clipped(c, side, head)
+  // Inner lining stays behind both legs as the hem swings open.
+  c.fillStyle = '#27222d'
+  c.beginPath()
+  c.ellipse(84 + shift, 181 + dy, 33, 24, 0, 0, Math.PI * 2)
+  c.fill()
+  // Mirror the whole rig in the caller. Legs and elbows swing in opposition.
+  leg(c, shaded(front), shaded(side), far, false, 175 + dy, shift, load, pivotStep)
+  leg(c, front, side, near, true, 175 + dy, shift, load, pivotStep)
+  c.translate(83 + shift, 175 + dy)
+  c.rotate(lean)
+  c.translate(-83, -175)
+  c.fillStyle = '#25212d'
+  c.fill(lining)
+  c.fillStyle = '#9a989b'
+  c.fillRect(52, 129, 12, 27)
+  c.fillRect(104, 128, 10, 23)
+  // Keep the far shoulder connected underneath the hair on a backswing.
+  c.fillStyle = '#25212d'
+  c.beginPath()
+  c.moveTo(108, 132)
+  c.lineTo(119 + shoulderLead, 126)
+  c.lineTo(125 + shoulderLead, 149)
+  c.lineTo(120, 151)
+  c.lineTo(116, 157)
+  c.lineTo(107, 141)
+  c.fill()
+  c.fillStyle = '#2b2630'
+  c.fillRect(106, 154, 7, 33)
+  layer(c, turn, cuff, 111, 137, -.72 * ARM_SWING * sway)
+  layer(c, turn, coat, 83, 143, hem - .25 * lean)
+  layer(c, turn, sleeve, 55, 137, -.055 + ARM_SWING * sway)
+  layer(c, turn, shirt, 83, 125, 0)
+  // Turn the neck back by the torso angle so the eyes remain level.
+  c.translate(83, 110)
+  c.rotate(-lean)
+  c.translate(-83 + shoulderLead, -110)
+  layer(c, turn, lock, 32, 68, hair + .025 * pivotStep)
+  layer(c, turnHead(turn, -Math.round(7 * pivotStep), true), head, 83, 110, 0)
   c.restore()
 }

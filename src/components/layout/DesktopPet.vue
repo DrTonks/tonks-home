@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { createPetState, W, H, TURN_FRAME_PATH, FRAMES } from './pet/state'
 import { usePetAutonomy } from './pet/usePetAutonomy'
 import { usePetWalk } from './pet/usePetWalk'
+import { hairClip } from './pet/petHair'
 import { usePetCore } from './pet/usePetCore'
 import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
@@ -15,7 +16,7 @@ import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import {
   RefreshRight,
-  Right,
+  Switch,
   InfoFilled,
   Notebook,
   Setting,
@@ -50,6 +51,9 @@ const allQs = questionsData as PetQuestion[]
 // Canvas 预渲染 turnside 镜像 → 静态图，避免 CSS scaleX(-1) 的纹理闪帧
 const mirroredTurnSrc = ref(TURN_FRAME_PATH)
 const mirrorReady = ref(false)
+const mirrorTurn = computed(() => state.showFrame.value === TURN_FRAME_PATH &&
+  state.turnDirection.value === 'left' && mirrorReady.value)
+const frameClip = computed(() => hairClip(state.showFrame.value, mirrorTurn.value))
 let turnImage: HTMLImageElement | undefined
 onMounted(() => {
   const img = new Image()
@@ -288,8 +292,8 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
     })
   }
   items.push({
-    label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '往左拖一点再散步',
-    icon: Right,
+    label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
+    icon: Switch,
     action: () => void walk.start(),
     disabled: walk.pending.value || walk.busy.value || !walk.steps.value || state.walking.value,
   })
@@ -740,16 +744,10 @@ onBeforeUnmount(() => {
             />
             <img
               v-show="!state.walking.value"
-              :src="
-                state.turnDirection.value === 'left' &&
-                mirrorReady &&
-                state.showFrame.value === TURN_FRAME_PATH
-                  ? mirroredTurnSrc
-                  : state.showFrame.value
-              "
+              :src="mirrorTurn ? mirroredTurnSrc : state.showFrame.value"
               alt="桌宠"
               class="pointer-events-none select-none"
-              :style="{ width: `${W}px`, height: `${H}px`, objectFit: 'contain' }"
+              :style="{ width: `${W}px`, height: `${H}px`, objectFit: 'contain', clipPath: frameClip }"
               draggable="false"
             />
           </span>

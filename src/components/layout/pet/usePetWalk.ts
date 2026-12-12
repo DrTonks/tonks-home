@@ -1,7 +1,7 @@
 import { computed, shallowRef, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { type PetState, W, H, FRAMES, TURN_FRAME_PATH } from './state'
 import { clampPetPosition } from './usePetPlacement'
-import { duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, TURN_MS, type Pose } from './gait'
+import { planStroll, type Stroll, type Heading, duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, turnAt, CROSS_MS, TURN_MS, REST_MS, type Pose } from './gait'
 
 const scaleX = W * SIDE_SCALE / FRAME_W
 export const stride = STEP * scaleX
@@ -12,6 +12,8 @@ export type AutoWalk = {
   valid: () => boolean
 }
 const limit = 7
+const frameInterval = 1000 / 60
+const stance = gait(0, 1)
 
 async function decode(src: string) {
   const image = new Image()
@@ -43,7 +45,9 @@ export function usePetWalk(
   const root: Ref<HTMLElement | null> = ref(null)
   const pending = ref(false)
   const width = ref(window.innerWidth)
-  const steps = computed(() => Math.max(0, Math.min(limit, Math.floor((width.value - W - state.pos.value.x) / stride))))
+  const left = computed(() => Math.max(0, Math.floor(state.pos.value.x / stride)))
+  const right = computed(() => Math.max(0, Math.floor((width.value - W - state.pos.value.x) / stride)))
+  const steps = computed(() => Math.min(limit, Math.max(left.value, right.value)))
   const automatic = shallowRef<AutoWalk>()
   function isBusy(request?: AutoWalk) {
     return blocked() || state.mood.value !== 'idle' || state.rageActive.value ||
@@ -54,15 +58,18 @@ export function usePetWalk(
   let rig: Awaited<ReturnType<typeof loadRig>> | undefined
   let generation = 0
   let raf = 0
+  let startX = 0
   let offset = 0
   let lastPose: Pose | null = null
-  let interrupt: { at: number; pose: Pose | null } | undefined
+  let facing = 0
+  let interrupt: { at: number; pose: Pose | null; facing: number } | undefined
 
   function commitPosition() {
     if (root.value) root.value.style.translate = ''
     if (!offset) return
-    const { x, y } = state.pos.value
-    state.pos.value = clampPetPosition(x + offset, y, W, H)
+    // Placement may have clamped state.pos already on resize. Apply the
+    // translation to its original base, then clamp the visible position.
+    state.pos.value = clampPetPosition(startX + offset, state.pos.value.y, W, H)
     offset = 0
   }
 
@@ -91,12 +98,11 @@ export function usePetWalk(
     if (pending.value) finish()
     if (!state.walking.value || interrupt) return
     commitPosition()
-    interrupt = { at: performance.now(), pose: lastPose }
+    interrupt = { at: performance.now(), pose: lastPose, facing }
   }
 
   async function start(request?: AutoWalk) {
-    const direction = request?.direction ?? 1
-    const room = () => direction === 1 ? steps.value : Math.floor(state.pos.value.x / stride)
+    const room = () => request ? (request.direction === 1 ? right.value : left.value) : steps.value
     if (pending.value || state.walking.value || isBusy(request) || room() < 1 || document.hidden) return
     const token = ++generation
     automatic.value = request
@@ -107,76 +113,105 @@ export function usePetWalk(
       rig = assets
       const ctx = canvas.value?.getContext('2d')
       if (!ctx) throw new Error('Missing pet canvas')
-      const count = Math.min(room(), request?.count ?? limit)
-      if (count < 1 || isBusy(request) || document.hidden || !root.value) return
+      if (room() < 1 || isBusy(request) || document.hidden || !root.value) return
       const element = root.value
-      const end = duration(count)
+      startX = state.pos.value.x
+      const route: Stroll = request
+        ? { direction: request.direction, count: Math.min(room(), request.count) }
+        : planStroll(left.value, right.value)
+      let { direction, count, next } = route
+      let origin = 0
+      let resting: { at: number; until: number; gaze: Heading | 0 } | undefined
       const now = performance.now()
-      const opposite = direction === 1 ? 'left' : 'right'
-      // Cross front before reversing a glance or putting the mic away.
-      const begin = now + (state.turnDirection.value === opposite || request?.kind === 'interlude' ? 90 : 0)
+      const glance = state.turnDirection.value
+      let initial = glance === 'left' ? -1 : glance === 'right' ? 1 : 0
+      let startAt = now + (request?.kind === 'interlude' ? 90 : 0)
+      let begin = startAt + (initial === -direction ? CROSS_MS : 0)
       pauseIdle(request?.kind)
       state.walking.value = true
-      let drawn = -Infinity
-      let turned = false
+      let nextFrame = 0
+      let painted = false
 
-      // Reflect the complete profile in one draw pass, including its
-      // planted foot. The front pose never flips, even on interruption.
-      function paint(draw: () => void) {
-        if (direction === 1) return draw()
-        ctx!.save()
-        ctx!.translate(FRAME_W, 0)
-        ctx!.scale(-1, 1)
-        draw()
-        ctx!.restore()
+      function paint(yaw: number, pose: Pose | null = null) {
+        // Six stops per side. Only draw when a new pose is actually visible.
+        const angle = Math.round(yaw * 6) / 6
+        if (painted && !pose && !lastPose && angle === facing) return
+        painted = true
+        facing = angle
+        lastPose = pose
+        if (!angle) {
+          ctx!.clearRect(0, 0, FRAME_W, FRAME_H)
+          ctx!.drawImage(assets.front, 0, 0, FRAME_W, FRAME_H)
+          return
+        }
+        // Keep the front outfit unmirrored until the shoulders turn.
+        if (angle < -.5) {
+          ctx!.save()
+          ctx!.translate(FRAME_W, 0)
+          ctx!.scale(-1, 1)
+        }
+        assets.drawProfile(ctx!, assets.front, assets.side, pose ?? stance, assets.turn, angle)
+        if (angle < -.5) ctx!.restore()
+      }
+
+      function move(x: number) {
+        if (offset === x) return
+        offset = x
+        element.style.translate = `${x}px 0`
+      }
+
+      function sampleGaze(): Heading | 0 {
+        // Sample once when the last boot lands, never chase a moving pointer.
+        const x = startX + offset
+        const { hasPointer, mouseX } = state.c
+        return !hasPointer ? direction : mouseX < x ? -1 : mouseX > x + W ? 1 : 0
       }
 
       function tick(now: number) {
         if (!state.walking.value || !ctx) return
-        const elapsed = now - begin
-        if (elapsed < 0 || (interrupt && interrupt.at < begin)) {
-          if (interrupt) { finish(); return }
-          if (drawn === -Infinity) {
-            ctx.clearRect(0, 0, FRAME_W, FRAME_H)
-            ctx.drawImage(assets.front, 0, 0, FRAME_W, FRAME_H)
-            drawn = now
+        if (interrupt) {
+          // Drag and playback own the position already. Only finish the pose.
+          const { at, pose, facing: from } = interrupt
+          const close = now - at
+          const planted = pose ? 145 : 0
+          if (!from || close >= planted + 95) { finish(); return }
+          if (pose && close < planted) paint(from, settle(pose, close))
+          else paint(turnAt(from, 0, close - planted, 95))
+        } else if (resting && next) {
+          paint(turnAt(direction, resting.gaze, now - resting.at))
+          if (now >= resting.until) {
+            initial = resting.gaze
+            origin = offset
+            direction = next.direction
+            count = next.count
+            startAt = now
+            begin = now + (initial === -direction ? CROSS_MS : 0)
+            resting = undefined
+            next = undefined
+            nextFrame = 0
           }
-          raf = requestAnimationFrame(tick)
-          return
-        }
-        const closing = interrupt ? now - interrupt.at : 0
-        const done = interrupt ? closing >= (interrupt.pose ? 240 : 95) : elapsed >= end
-        if (done) {
-          if (!interrupt) offset = direction * stride * count
-          finish()
-          return
-        }
-        const half = interrupt ? !interrupt.pose || closing >= 145 : elapsed < TURN_MS || elapsed >= end - TURN_MS
-        if (half) {
-          if (!interrupt && elapsed >= end - TURN_MS) {
-            offset = direction * stride * count
-            element.style.translate = `${offset}px 0`
-          }
-          if (!turned) {
-            turned = true
-            ctx.clearRect(0, 0, FRAME_W, FRAME_H)
-            paint(() => ctx.drawImage(assets.turn, 0, 0, FRAME_W, FRAME_H))
-            lastPose = null
-          }
-        } else if (now - drawn >= 1000 / 30 - 1 || !lastPose) {
-          const pose = interrupt?.pose ? settle(interrupt.pose, closing) : gait(elapsed, count)
-          if (!interrupt) {
-            offset = direction * pose.distance * scaleX
-            element.style.translate = `${offset}px 0`
-          }
-          turned = false
-          lastPose = pose
-          paint(() => assets.drawProfile(ctx, assets.front, assets.side, pose))
         } else {
-          raf = requestAnimationFrame(tick)
-          return
+          const end = duration(count)
+          const elapsed = (now - begin) * (origin ? .92 : 1)
+          if (elapsed < TURN_MS) {
+            paint(turnAt(initial, direction, now - startAt))
+          } else if (elapsed >= end - TURN_MS - REST_MS) {
+            move(origin + direction * stride * count)
+            // Stay turned if there's a second leg. Otherwise ease back
+            // to the same front pose the DOM will take over at finish().
+            paint(next ? direction : turnAt(direction, 0, elapsed - end + TURN_MS))
+            if (elapsed >= end) {
+              if (!next) { finish(); return }
+              resting = { at: now, until: now + next.wait, gaze: sampleGaze() }
+            }
+          } else if (!lastPose || now + 1 >= nextFrame) {
+            // Sample the current pose; don't replay skipped frames after a stall.
+            nextFrame = (!lastPose || now - nextFrame >= frameInterval ? now : nextFrame) + frameInterval
+            const pose = gait(elapsed, count)
+            move(origin + direction * pose.distance * scaleX)
+            paint(direction, pose)
+          }
         }
-        drawn = now
         raf = requestAnimationFrame(tick)
       }
       tick(now)

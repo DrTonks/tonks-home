@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer } from 'vue'
-import { createPetState, FRAMES, H, TURN_FRAME_PATH, W } from './state'
-import { duration, LEAD_MS, STEP_MS, TURN_MS, type Pose } from './gait'
+import { createPetState, FRAMES, H, W } from './state'
+import { CROSS_MS, duration, LEAD_MS, STEP_MS, TURN_MS, type Pose } from './gait'
 import { usePetPlacement } from './usePetPlacement'
-import { usePetWalk } from './usePetWalk'
+import { stride, usePetWalk } from './usePetWalk'
 
 // Exercise actual Vue mount, synchronous watchers and scope disposal without
 // a DOM. Record the poses sent to the painter, not a second copy of the gait.
@@ -12,7 +12,7 @@ const host = createRenderer<object, object>({
   parentNode: () => null, nextSibling: () => null,
   patchProp() {}, insert() {}, remove() {}, setText() {}, setElementText() {},
 })
-const profile = vi.hoisted(() => vi.fn<(...args: [unknown, unknown, unknown, Pose]) => void>())
+const profile = vi.hoisted(() => vi.fn<(...args: [unknown, unknown, unknown, Pose, unknown, number]) => void>())
 vi.mock('./drawWalk', () => ({ drawProfile: profile }))
 
 let unmount: (() => void) | undefined
@@ -49,11 +49,12 @@ function mountWalk(blocked = () => false) {
 
   const pause = vi.fn(), resume = vi.fn(), report = vi.fn()
   const style = { translate: '' }
-  const turn = vi.fn(), front = vi.fn()
+  const front = vi.fn()
+  const mirror = vi.fn()
   const ctx = {
+    save() {}, restore() {}, translate() {}, scale: mirror,
     clearRect() {},
     drawImage(image: HTMLImageElement) {
-      if (image.src === TURN_FRAME_PATH) turn()
       if (image.src === FRAMES.idle) front()
     },
   }
@@ -70,6 +71,8 @@ function mountWalk(blocked = () => false) {
     },
   })
   app.mount({})
+  // Stable, uninterrupted rightward route unless the test chooses otherwise.
+  const random = vi.spyOn(Math, 'random').mockReturnValue(.49)
   let mounted = true
   function dispose() {
     if (mounted) app.unmount()
@@ -85,7 +88,7 @@ function mountWalk(blocked = () => false) {
     doc.dispatchEvent(new Event('visibilitychange'))
   }
   const visibleX = () => state.pos.value.x + (parseFloat(style.translate) || 0)
-  return { state, walk, frame, frames, turn, front, pause, resume, report,
+  return { state, walk, frame, frames, mirror, random, front, pause, resume, report,
     decode, resize, hide, dispose, visibleX }
 }
 
@@ -154,22 +157,26 @@ describe('desktop pet walk lifecycle', () => {
   })
 
   it('looks ahead before turning right from a left glance, then turns back after walking', async () => {
-    const { walk, state, frame, turn, front, visibleX } = mountWalk()
+    const { walk, state, frame, front, visibleX } = mountWalk()
     state.turnDirection.value = 'left'
     const x = visibleX()
-    const count = walk.steps.value
+    const count = 3 // initial position has 100px on the right
     await walk.start()
+    const angle = () => profile.mock.calls.at(-1)![5]
+    expect(angle()).toBe(-1)
+    frame(TURN_MS / 2)
+    expect(angle()).toBe(-.5)
+    frame(TURN_MS / 2)
     expect(front).toHaveBeenCalledOnce()
-    frame(89)
-    expect(turn).not.toHaveBeenCalled()
-    frame(1)
-    expect(turn).toHaveBeenCalledOnce()
-    expect(profile).not.toHaveBeenCalled()
+    frame(CROSS_MS - TURN_MS + TURN_MS / 2)
+    expect(angle()).toBe(.5)
+    frame(TURN_MS / 2)
+    expect(angle()).toBe(1)
     expect(visibleX()).toBe(x)
-    frame(LEAD_MS)
-    expect(profile).toHaveBeenCalledOnce()
+    frame(LEAD_MS - TURN_MS)
+    expect(profile.mock.calls.at(-1)![3].lean).toBeGreaterThan(0)
     frame(duration(count) - LEAD_MS - TURN_MS)
-    expect(turn).toHaveBeenCalledTimes(2)
+    expect(profile.mock.calls.at(-1)![3]).toEqual(profile.mock.calls[0]![3])
     const finalX = visibleX()
     expect(finalX).toBeGreaterThan(x)
     frame(TURN_MS)
@@ -177,23 +184,44 @@ describe('desktop pet walk lifecycle', () => {
     expect(visibleX()).toBeCloseTo(finalX)
   })
 
+  it('lands at the target even if the browser skips all the moving frames', async () => {
+    const { walk, frame, visibleX } = mountWalk()
+    const x = visibleX()
+    await walk.start()
+    frame(duration(3) - TURN_MS)
+    expect(visibleX()).toBeCloseTo(x + 3 * stride)
+    frame(TURN_MS)
+    expect(visibleX()).toBeCloseTo(x + 3 * stride)
+  })
+
+  it('keeps its drawing cadence on fast displays and skips the stationary holds', async () => {
+    const { walk, frame } = mountWalk()
+    await walk.start()
+    frame(LEAD_MS)
+    expect(profile).toHaveBeenCalledOnce()
+    const before = profile.mock.calls.length
+    for (let i = 0; i < 90; i++) frame(1000 / 90)
+    expect(profile.mock.calls.length - before).toBe(60)
+  })
+
   it('does not start turning right if interrupted while facing front between frames', async () => {
-    const { state, walk, frame, turn, front } = mountWalk()
+    const { state, walk, frame, front } = mountWalk()
     state.turnDirection.value = 'left'
     await walk.start()
-    frame(85)
+    frame(TURN_MS)
     expect(front).toHaveBeenCalledOnce()
     walk.stop()
     frame(16)
-    expect(turn).not.toHaveBeenCalled()
+    expect(profile).toHaveBeenCalledOnce()
     expect(state.walking.value).toBe(false)
   })
 
   it('finishes the step in place and turns through half profile before singing', async () => {
-    const { state, walk, turn, frame, frames, visibleX, resume } = mountWalk()
+    const { state, walk, frame, frames, visibleX, resume } = mountWalk()
     await walk.start()
-    expect(turn).toHaveBeenCalledOnce()
-    frame(midStep)
+    frame(TURN_MS)
+    expect(profile).toHaveBeenCalledOnce()
+    frame(midStep - TURN_MS)
     const x = visibleX()
     expect(x).toBeGreaterThan(state.pos.value.x)
     const moving = profile.mock.calls.at(-1)![3]
@@ -207,11 +235,11 @@ describe('desktop pet walk lifecycle', () => {
     expect(lift(lowering)).toBeGreaterThan(0)
     frame(70)
     expect(lift(profile.mock.calls.at(-1)![3])).toBeCloseTo(0)
-    expect(turn).toHaveBeenCalledOnce()
-    frame(40)
-    expect(turn).toHaveBeenCalledTimes(2)
+    frame(60)
+    expect(profile.mock.calls.at(-1)![5]).toBe(.5)
+    expect(profile.mock.calls.at(-1)![3]).toEqual(profile.mock.calls[0]![3])
     expect(state.walking.value).toBe(true)
-    frame(130)
+    frame(110)
     expect(state.walking.value).toBe(false)
     expect(state.singingState.value).toBe('singing-1')
     expect(visibleX()).toBeCloseTo(x)
@@ -237,21 +265,105 @@ describe('desktop pet walk lifecycle', () => {
     expect(state.walking.value).toBe(false)
   })
 
-  it('limits travel to whole steps and skips loading when there is no space', async () => {
-    const { state, walk, frame, decode, frames, resume } = mountWalk()
-    state.pos.value.x = 1600 - W
+  it('walks away from the right edge and never decodes if neither side fits', async () => {
+    const { state, walk, frame, decode, frames, resume, resize, mirror } = mountWalk()
+    resize(W + 10)
     await walk.start()
     expect(decode).not.toHaveBeenCalled()
-    state.pos.value.x -= 50
-    const startX = state.pos.value.x
-    expect(walk.steps.value).toBe(1)
+    resize(1600)
+    state.pos.value.x = 1600 - W
+    expect(walk.steps.value).toBe(7)
     await walk.start()
-    frame(duration(1))
-    expect(state.pos.value.x).toBeGreaterThan(startX)
-    expect(state.pos.value.x).toBeLessThanOrEqual(1600 - W)
-    expect(walk.steps.value).toBe(0)
+    frame(TURN_MS)
+    expect(mirror).toHaveBeenCalledWith(-1, 1)
+    frame(duration(5) - TURN_MS)
+    expect(state.pos.value.x).toBeCloseTo(1600 - W - 5 * stride)
     expect(resume).toHaveBeenCalledOnce()
     expect(frames.size).toBe(0)
+  })
+
+  it.each(['grab', 'hide', 'resize', 'sing', 'unmount', 'continue'] as const)(
+    'pauses to look at the cursor with both feet planted, then handles %s', async action => {
+      const { state, walk, frame, frames, random, visibleX, front, mirror, resize, hide, dispose } = mountWalk()
+      state.pos.value.x = 600
+      // Right two, pause, then reverse two.
+      random.mockReturnValue(0)
+      await walk.start()
+      state.c.hasPointer = true
+      state.c.mouseX = 200
+      frame(duration(2))
+      expect(visibleX()).toBeCloseTo(600 + 2 * stride)
+      expect(front).toHaveBeenCalledOnce() // initial front pose
+      frame(TURN_MS)
+      expect(front).toHaveBeenCalledTimes(2) // through front when reversing
+      frame(CROSS_MS)
+      expect(mirror).toHaveBeenCalledWith(-1, 1)
+      const stopped = visibleX()
+      if (action === 'continue') {
+        const paints = profile.mock.calls.length
+        for (let i = 0; i < 9; i++) frame(50)
+        expect(profile).toHaveBeenCalledTimes(paints)
+        frame(50)
+        frame(midStep)
+        expect(visibleX()).toBeLessThan(stopped)
+        frame(duration(2))
+        expect(visibleX()).toBeCloseTo(600)
+      } else {
+        if (action === 'hide') hide()
+        if (action === 'resize') resize(1350)
+        if (action === 'unmount') dispose()
+        if (action === 'sing') state.singingState.value = 'singing-1'
+        if (action === 'grab') walk.stop()
+        frame(1500)
+        expect(visibleX()).toBeCloseTo(stopped)
+      }
+      expect(state.walking.value).toBe(false)
+      expect(frames.size).toBe(0)
+    },
+  )
+
+  it('unwinds only the visible angle when interrupted during a turn', async () => {
+    const { walk, frame, visibleX, state } = mountWalk()
+    const x = visibleX()
+    await walk.start()
+    frame(TURN_MS / 2)
+    expect(profile.mock.calls.at(-1)![5]).toBe(.5)
+    walk.stop()
+    frame(55)
+    expect(profile.mock.calls.at(-1)![5]).toBeLessThan(.5)
+    frame(50)
+    expect(state.walking.value).toBe(false)
+    expect(visibleX()).toBe(x)
+  })
+
+  it('does not move back to the first stop when the second leg is interrupted', async () => {
+    const { state, walk, frame, random, visibleX } = mountWalk()
+    state.pos.value.x = 600
+    random.mockReturnValue(0)
+    await walk.start()
+    frame(duration(2))
+    frame(800)
+    frame(midStep + 110)
+    const x = visibleX()
+    expect(x).toBeGreaterThan(600)
+    expect(x).toBeLessThan(600 + 2 * stride)
+    walk.stop()
+    frame(250)
+    expect(visibleX()).toBeCloseTo(x)
+  })
+
+  it.each([960, 1480])('clamps the visible leftward position once when shrinking to %i', async width => {
+    const { walk, state, resize, frame, random, visibleX } = mountWalk()
+    state.pos.value.x = 1370
+    random.mockReturnValue(.95)
+    await walk.start()
+    frame(midStep)
+    const before = visibleX()
+    expect(before).toBeLessThan(1370)
+    resize(width)
+    expect(visibleX()).toBeCloseTo(Math.min(before, width - W))
+    expect(walk.offsetX()).toBe(0)
+    expect(state.walking.value).toBe(false)
   })
 
   it('clamps on resize and detaches listeners and animation when unmounted', async () => {
@@ -261,7 +373,7 @@ describe('desktop pet walk lifecycle', () => {
     resize(960)
     expect(state.walking.value).toBe(false)
     expect(visibleX()).toBe(960 - W)
-    expect(walk.steps.value).toBe(0)
+    expect(walk.steps.value).toBe(7)
     expect(frames.size).toBe(0)
     resize(1600)
     await walk.start()
