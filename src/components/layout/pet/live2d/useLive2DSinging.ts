@@ -39,7 +39,8 @@ export function useLive2DSinging(
   let cancelTrack: (() => void) | undefined
   let unbindMouth: (() => void) | undefined
   let trackGeneration = 0
-  let loadedVersion: string | null | undefined
+  let loadedVersion: string | null = null
+  let loadedWithLyrics = false
   let ticking = false
   let hasLyric = false
   let singingRafId: number | null = null
@@ -149,12 +150,15 @@ export function useLive2DSinging(
     lyrics = []
     hasLyric = false
     loadedFor = ''
-    loadedVersion = undefined
+    loadedVersion = null
+    loadedWithLyrics = false
   }
 
   function loadMouth(song: MusicFile) {
     cancelTrack?.()
-    loadedVersion = song.lipSyncVersion
+    // A refreshed listing can replace the track without changing the filename.
+    frames = undefined
+    loadedVersion = song.lipSyncVersion ?? null
     cancelTrack = requestMouthTrack(song, data => { frames = data })
   }
 
@@ -163,6 +167,7 @@ export function useLive2DSinging(
     const generation = trackGeneration
     if (song?.hasLyrics) loadMouth(song)
     loadedFor = song?.filename ?? ''
+    loadedWithLyrics = !!song?.hasLyrics
     if (song?.hasLyrics) {
       const text = await getLyrics(song.filename)
       if (generation === trackGeneration && ticking) {
@@ -173,15 +178,19 @@ export function useLive2DSinging(
   }
 
   watch(
-    () => [store.currentSong?.filename, store.currentSong?.lipSyncVersion] as const,
-    ([fname, version]) => {
+    [
+      () => store.currentSong?.filename ?? '',
+      () => !!store.currentSong?.hasLyrics,
+      () => store.currentSong?.lipSyncVersion ?? null,
+    ],
+    ([fname, withLyrics, version]) => {
       if (!ticking) return
-      if (fname !== loadedFor) {
+      if (fname !== loadedFor || withLyrics !== loadedWithLyrics) {
         clearIntro()
         bubble.hide()
         lastKey = ''
         void loadTrack(store.currentSong)
-      } else if (version && loadedVersion !== version && store.currentSong?.hasLyrics) {
+      } else if (loadedVersion !== version && store.currentSong?.hasLyrics) {
         loadMouth(store.currentSong)
       }
     },

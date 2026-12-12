@@ -173,6 +173,7 @@ function onEnded() {
   if (store.repeatMode === 'one') {
     if (audio.value) {
       audio.value.currentTime = 0
+      onTimeUpdate()
       audio.value.play()
     }
   } else if (
@@ -191,7 +192,8 @@ function seek(e: Event) {
   const value = Number(target.value)
   if (audio.value && isFinite(value)) {
     audio.value.currentTime = value
-    currentTime.value = value
+    // Keep the lyric gate in sync before the next native timeupdate.
+    currentTime.value = store.currentTime = value
   }
 }
 
@@ -417,6 +419,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
       :src="currentSrc"
       preload="none"
       @timeupdate="onTimeUpdate"
+      @seeked="onTimeUpdate"
       @loadedmetadata="onLoadedMetadata"
       @ended="onEnded"
       @error="() => { store.isPlaying = false }"
