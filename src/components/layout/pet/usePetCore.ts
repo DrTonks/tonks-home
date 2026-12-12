@@ -105,15 +105,15 @@ export function usePetCore(
     }, 4500 + Math.random() * 6500)
   }
 
-  function pauseForWalk() {
+  function pauseForWalk(keepGaze = false) {
     if (t.blinkStepId) clearTimeout(t.blinkStepId)
     if (t.blinkTimer) clearTimeout(t.blinkTimer)
     if (t.actionTimer) clearTimeout(t.actionTimer)
     if (t.actionRafId !== null) cancelAnimationFrame(t.actionRafId)
-    t.blinking = false
+    t.blinking = keepGaze
     state.action.value = 'idle'
     state.actionProgress.value = 0
-    state.showFrame.value = FRAMES.idle
+    if (!keepGaze) state.showFrame.value = FRAMES.idle
   }
 
   // ===== 闲置计时 =====
@@ -207,7 +207,7 @@ export function usePetCore(
     if (t.sleepTimer) { clearTimeout(t.sleepTimer); t.sleepTimer = null }
     stopSleepZs()
     state.rageScale.value = 1
-    let start = performance.now()
+    const start = performance.now()
     const dur = 2500
     function animRage(now: number) {
       const tt = Math.min(1, (now - start) / dur)

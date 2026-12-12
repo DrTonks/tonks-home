@@ -6,7 +6,7 @@ import { type PetState, W, FRAMES, TURN_FRAME_PATH } from './state'
 
 export function usePetTurn(
   state: PetState, onTrackingExit: (resetIdle?: boolean) => void,
-  tryStroll: (now: number, cooling: boolean) => boolean,
+  tryStroll: (now: number, cooling: boolean, approach: boolean) => boolean,
   pointerMoved: () => void,
 ) {
   const { t, c } = state
@@ -17,6 +17,16 @@ export function usePetTurn(
   const TRACKING_MAX_MS = 10000
 
   let mouseCheckTimer: ReturnType<typeof setInterval> | null = null
+
+  // Reuse the 500ms idle check. Wait again after both feet have landed.
+  let approachAt = Infinity
+  function waitForApproach(now: number) {
+    // The next check adds up to 500 ms, including after a mid-tick landing.
+    approachAt = now + 3000 + Math.random() * 1500
+  }
+  watch(state.walking, walking => {
+    if (!walking && t.turnOneShot) waitForApproach(performance.now())
+  })
 
   function clearTurnOneShot() {
     if (t.turnOneShot) {
@@ -151,8 +161,10 @@ export function usePetTurn(
         state.dragging.value || state.mood.value !== 'idle') return
     const now = performance.now()
     const cooling = c.lastTrackingEnd > 0 && now - c.lastTrackingEnd < TURN_COOLDOWN_MS
-    if (tryStroll(now, cooling) || state.singingState.value || cooling || !c.hasPointer) return
     const idleTime = now - c.mouseLastMove
+    const approach = !!t.turnOneShot && !cooling && idleTime < MOUSE_MAX_IDLE_MS && now >= approachAt
+    if (approach) waitForApproach(now)
+    if (tryStroll(now, cooling, approach) || state.singingState.value || cooling || !c.hasPointer) return
     if (idleTime < MOUSE_IDLE_MS) return
 
     if (idleTime >= MOUSE_MAX_IDLE_MS) {
@@ -164,6 +176,7 @@ export function usePetTurn(
     if (dir === 'over' || t.turnOneShot || t.blinking) return
 
     doTurn(dir)
+    waitForApproach(now)
 
     clearTurnOneShot()
     t.turnOneShot = (e: MouseEvent) => {

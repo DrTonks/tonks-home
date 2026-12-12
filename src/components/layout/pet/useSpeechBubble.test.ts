@@ -6,6 +6,18 @@ import { isEmoji, useSpeechBubble } from './useSpeechBubble'
 beforeEach(() => { vi.useFakeTimers(); env.isQuestionActive = false })
 afterEach(() => vi.useRealTimers())
 describe('speech bubble image replies', () => {
+  it('finishes the short thought cue before the earliest approach', () => {
+    const b = useSpeechBubble()
+    vi.advanceTimersByTime(10_000) // initial mouse-idle delay
+    expect(b.sayReply({ text: '', image: { src: '/emojis/v1/laopu/think.jpg', label: '思考' }, imageOnlyMs: 1800 })).toBe(true)
+    expect(b.mode.value).toBe('thinking')
+    vi.advanceTimersByTime(600)
+    expect(b.mode.value).toBe('emoji')
+    vi.advanceTimersByTime(1799)
+    expect(b.visible.value).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(b.visible.value).toBe(false)
+  })
   it('finishes reading the text before showing a separate three-second image', () => {
     const b = useSpeechBubble()
     const shown = vi.fn()

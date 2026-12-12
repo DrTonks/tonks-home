@@ -1,19 +1,21 @@
 import { computed, shallowRef, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { type PetState, W, H, FRAMES, TURN_FRAME_PATH } from './state'
 import { clampPetPosition } from './usePetPlacement'
-import { planStroll, type Stroll, type Heading, duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, turnAt, CROSS_MS, TURN_MS, REST_MS, type Pose } from './gait'
+import { planStroll, type Stroll, duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, turnAt, CROSS_MS, TURN_MS, REST_MS, type Pose } from './gait'
 
 const scaleX = W * SIDE_SCALE / FRAME_W
 export const stride = STEP * scaleX
-export type AutoWalk = {
+export type AutoWalk = Stroll & {
   kind: 'cursor' | 'idle' | 'interlude'
-  direction: -1 | 1
-  count: number
   valid: () => boolean
 }
 const limit = 7
 const frameInterval = 1000 / 60
 const stance = gait(0, 1)
+const glanceAngle = .5
+const gazeDwell = 135
+const minLook = 340
+const leaveTime = CROSS_MS + TURN_MS + 150
 
 async function decode(src: string) {
   const image = new Image()
@@ -89,7 +91,8 @@ export function usePetWalk(
     automatic.value = undefined
     if (!reason || reason === 'idle') state.c.mouseLastMove = performance.now()
     if (reason === 'interlude' && state.singingState.value) resumeSong?.()
-    if (!state.singingState.value && !state.rageActive.value && state.mood.value === 'idle') resumeIdle()
+    if (!state.singingState.value && !state.rageActive.value && !state.tracking.value &&
+        !state.turnDirection.value && state.mood.value === 'idle') resumeIdle()
   }
 
   // Commit before pointer capture so the grab origin is the visible position.
@@ -117,16 +120,19 @@ export function usePetWalk(
       const element = root.value
       startX = state.pos.value.x
       const route: Stroll = request
-        ? { direction: request.direction, count: Math.min(room(), request.count) }
+        ? { ...request, count: Math.min(room(), request.count) }
         : planStroll(left.value, right.value)
       let { direction, count, next } = route
       let origin = 0
-      let resting: { at: number; until: number; gaze: Heading | 0 } | undefined
+      let resting: {
+        at: number; until: number; from: number; gaze: number
+        candidate: number; since: number; followed: boolean
+      } | undefined
       const now = performance.now()
       const glance = state.turnDirection.value
       let initial = glance === 'left' ? -1 : glance === 'right' ? 1 : 0
       let startAt = now + (request?.kind === 'interlude' ? 90 : 0)
-      let begin = startAt + (initial === -direction ? CROSS_MS : 0)
+      let begin = startAt + (initial * direction < 0 ? CROSS_MS : 0)
       pauseIdle(request?.kind)
       state.walking.value = true
       let nextFrame = 0
@@ -160,11 +166,11 @@ export function usePetWalk(
         element.style.translate = `${x}px 0`
       }
 
-      function sampleGaze(): Heading | 0 {
-        // Sample once when the last boot lands, never chase a moving pointer.
-        const x = startX + offset
+      function sampleGaze() {
         const { hasPointer, mouseX } = state.c
-        return !hasPointer ? direction : mouseX < x ? -1 : mouseX > x + W ? 1 : 0
+        const dx = mouseX - (startX + offset + W / 2)
+        if (!hasPointer || Math.abs(dx) < W * .2) return 0
+        return Math.sign(dx) * glanceAngle
       }
 
       function tick(now: number) {
@@ -174,18 +180,37 @@ export function usePetWalk(
           const { at, pose, facing: from } = interrupt
           const close = now - at
           const planted = pose ? 145 : 0
-          if (!from || close >= planted + 95) { finish(); return }
+          const target = request?.kind === 'cursor' && !state.dragging.value
+            ? state.turnDirection.value === 'left' ? -1 : state.turnDirection.value === 'right' ? 1 : 0
+            : 0
+          const pivot = from * target < 0 ? CROSS_MS : 0
+          if ((!from && !target) || close >= planted + pivot + 95) { finish(); return }
           if (pose && close < planted) paint(from, settle(pose, close))
-          else paint(turnAt(from, 0, close - planted, 95))
+          else paint(turnAt(from, target, close - planted, 95))
         } else if (resting && next) {
-          paint(turnAt(direction, resting.gaze, now - resting.at))
-          if (now >= resting.until) {
-            initial = resting.gaze
+          // Let the first glance settle. Follow at most one deliberate change,
+          // leaving time to finish the pivot before taking another step.
+          const rest = resting
+          if (!rest.followed && now < rest.until - leaveTime) {
+            const target = sampleGaze()
+            if (target !== rest.candidate) {
+              rest.candidate = target
+              rest.since = now
+            } else if (target !== rest.gaze && now - rest.since >= gazeDwell && now - rest.at >= minLook) {
+              rest.from = rest.gaze
+              rest.gaze = target
+              rest.at = now
+              rest.followed = true
+            }
+          }
+          paint(turnAt(rest.from, rest.gaze, now - rest.at))
+          if (now >= rest.until) {
+            initial = rest.gaze
             origin = offset
             direction = next.direction
             count = next.count
             startAt = now
-            begin = now + (initial === -direction ? CROSS_MS : 0)
+            begin = now + (initial * direction < 0 ? CROSS_MS : 0)
             resting = undefined
             next = undefined
             nextFrame = 0
@@ -197,12 +222,14 @@ export function usePetWalk(
             paint(turnAt(initial, direction, now - startAt))
           } else if (elapsed >= end - TURN_MS - REST_MS) {
             move(origin + direction * stride * count)
-            // Stay turned if there's a second leg. Otherwise ease back
-            // to the same front pose the DOM will take over at finish().
-            paint(next ? direction : turnAt(direction, 0, elapsed - end + TURN_MS))
+            // Cursor steps hand back to the standing side frame, not the front.
+            const keepSide = next || (request?.kind === 'cursor' && state.turnDirection.value)
+            paint(keepSide ? direction : turnAt(direction, 0, elapsed - end + TURN_MS))
             if (elapsed >= end) {
               if (!next) { finish(); return }
-              resting = { at: now, until: now + next.wait, gaze: sampleGaze() }
+              const gaze = sampleGaze()
+              resting = { at: now, until: now + next.wait, from: direction, gaze,
+                candidate: gaze, since: now, followed: false }
             }
           } else if (!lastPose || now + 1 >= nextFrame) {
             // Sample the current pose; don't replay skipped frames after a stall.

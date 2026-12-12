@@ -2,18 +2,24 @@ import { onMounted, onScopeDispose, watch, type Ref } from 'vue'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { H, W, type PetState } from './state'
+import { planStroll, type Stroll } from './gait'
 import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
 
 export const WALK_COOLDOWN = 180_000
 const safeGap = 64
-export function planShortWalk(kind: AutoWalk['kind'], x: number, cursor: number | null,
-  width: number, random = Math.random): Pick<AutoWalk, 'direction' | 'count'> | null {
+export function planAutoWalk(kind: AutoWalk['kind'], x: number, cursor: number | null,
+  width: number, random = Math.random): Stroll | null {
   // Leave enough space to avoid taking a hover or click from the user.
   let left = x, right = width - W - x
   if (cursor !== null) {
     if (cursor >= x && cursor <= x + W) return null
     if (cursor < x) left = Math.min(left, x - cursor - safeGap)
     else right = Math.min(right, cursor - x - W - safeGap)
+  }
+  if (kind === 'idle') {
+    const l = Math.max(0, Math.floor(left / stride))
+    const r = Math.max(0, Math.floor(right / stride))
+    return Math.max(l, r) >= 2 ? planStroll(l, r, random) : null
   }
   let direction: 1 | -1
   if (kind === 'cursor') {
@@ -40,7 +46,6 @@ export function usePetAutonomy(
   let lastInput = performance.now()
   let idleAfter = 65_000 + Math.random() * 25_000
   let idleTried = false
-  let lastApproach = 0
   let lastGap: string | null = null
   watch(lyrics.interlude, gap => { if (!gap) lastGap = null })
 
@@ -49,6 +54,14 @@ export function usePetAutonomy(
       !!document.querySelector(
         '[role="dialog"][data-state="open"],dialog[open],textarea:focus,input:focus:not([type="range"]),input[type="range"]:active,[contenteditable="true"]:focus',
       )
+  }
+
+  function canApproach() {
+    const { c, t, pos } = state
+    if (!t.turnOneShot || !c.hasPointer || !state.turnDirection.value || music.isPlaying ||
+        state.singingState.value || state.dragging.value || state.mood.value !== 'idle' || occupiedNow()) return false
+    // Check space without rolling the actual step count before the pet sets off.
+    return !!planAutoWalk('cursor', pos.value.x, c.mouseX, window.innerWidth, () => 0)
   }
 
   function userInput() {
@@ -67,11 +80,11 @@ export function usePetAutonomy(
     if (walk.automatic.value && walk.automatic.value.kind !== 'interlude') walk.stop()
   }
 
-  function check(now: number, cooling: boolean) {
+  function check(now: number, cooling: boolean, approach = false) {
     const { c } = state
     const idle = now - Math.max(c.mouseLastMove, lastInput)
     if (idle < 1000) resetIdle()
-    if (now < env.nextStrollAt || walk.pending.value || state.walking.value || state.tracking.value ||
+    if (walk.pending.value || state.walking.value || state.tracking.value ||
         state.dragging.value || state.mood.value !== 'idle' || state.rageActive.value) return false
 
     let kind: AutoWalk['kind']
@@ -80,14 +93,13 @@ export function usePetAutonomy(
       if (!music.isPlaying || !state.singingState.value || !gap || gap === lastGap ||
           !lyrics.canStartInterlude()) return false
       kind = 'interlude'
-    } else if (cooling) {
-      if (idle < 15_000 || !c.hasPointer || lastApproach === c.lastTrackingEnd ||
-          now - c.lastTrackingEnd < 7000 || now - c.lastTrackingEnd > 55_000) return false
+    } else if (approach && !cooling && c.hasPointer && state.turnDirection.value && state.t.turnOneShot) {
       kind = 'cursor'
     } else {
-      if (idle < idleAfter || idleTried || idle >= 110_000) return false
+      if (cooling || idle < idleAfter || idleTried || idle >= 110_000) return false
       kind = 'idle'
     }
+    if (kind !== 'cursor' && now < env.nextStrollAt) return false
     if ((state.t.blinking && !state.turnDirection.value) || state.action.value !== 'idle' || occupiedNow()) return false
     if (kind === 'idle') {
       idleTried = true
@@ -98,18 +110,19 @@ export function usePetAutonomy(
     // corridor at the pointer's x coordinate when we could actually cover it.
     const sameRow = c.mouseY >= y - 16 && c.mouseY <= y + H + 16
     const cursor = c.hasPointer && (sameRow || kind === 'cursor') ? c.mouseX : null
-    const path = planShortWalk(kind, x, cursor, window.innerWidth)
+    const path = planAutoWalk(kind, x, cursor, window.innerWidth)
     if (!path) return false
+    const glance = state.t.turnOneShot
     const valid = () => !occupiedNow() &&
+      (kind !== 'cursor' || (c.hasPointer && glance === state.t.turnOneShot && !!state.turnDirection.value)) &&
       (state.walking.value || (state.action.value === 'idle' && (!state.t.blinking || !!state.turnDirection.value))) &&
       (kind === 'interlude'
         ? music.isPlaying && lyrics.interlude.value === gap && (state.walking.value || lyrics.canStartInterlude())
         : !music.isPlaying)
     if (!valid()) return false
-    if (kind === 'cursor') lastApproach = c.lastTrackingEnd
     if (kind === 'interlude') lastGap = gap
     // Reserve the slot before decoding: a slow network should never make us retry every tick.
-    env.nextStrollAt = now + WALK_COOLDOWN
+    if (kind !== 'cursor') env.nextStrollAt = now + WALK_COOLDOWN
     void walk.start({ ...path, kind, valid })
     return true
   }
@@ -125,5 +138,5 @@ export function usePetAutonomy(
     document.removeEventListener('visibilitychange', userInput)
     motion.removeEventListener('change', userInput)
   })
-  return { check, pointerMoved }
+  return { check, pointerMoved, canApproach }
 }

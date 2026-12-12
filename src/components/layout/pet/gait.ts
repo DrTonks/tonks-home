@@ -123,7 +123,7 @@ export function turnAt(from: number, to: number, elapsed: number, duration = TUR
 }
 
 // Distances are whole strides available on either side of the pet.
-// Only a user-requested stroll can have a second leg. Keep both within seven steps.
+// Manual and idle strolls can have a second leg. Keep both within seven steps.
 export type Heading = 1 | -1
 export interface Stroll {
   direction: Heading
@@ -145,7 +145,7 @@ export function planStroll(left: number, right: number, random = Math.random): S
     next: {
       direction: reverse ? (direction === 1 ? -1 : 1) : direction,
       count: Math.min(reverse ? count : space - count, random() < .5 ? 2 : 3),
-      wait: 760 + random() * 480,
+      wait: 1080 + random() * 480,
     },
   }
 }

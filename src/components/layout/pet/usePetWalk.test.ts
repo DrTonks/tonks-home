@@ -284,7 +284,7 @@ describe('desktop pet walk lifecycle', () => {
 
   it.each(['grab', 'hide', 'resize', 'sing', 'unmount', 'continue'] as const)(
     'pauses to look at the cursor with both feet planted, then handles %s', async action => {
-      const { state, walk, frame, frames, random, visibleX, front, mirror, resize, hide, dispose } = mountWalk()
+      const { state, walk, frame, frames, random, visibleX, front, resize, hide, dispose } = mountWalk()
       state.pos.value.x = 600
       // Right two, pause, then reverse two.
       random.mockReturnValue(0)
@@ -297,13 +297,13 @@ describe('desktop pet walk lifecycle', () => {
       frame(TURN_MS)
       expect(front).toHaveBeenCalledTimes(2) // through front when reversing
       frame(CROSS_MS)
-      expect(mirror).toHaveBeenCalledWith(-1, 1)
+      expect(profile.mock.calls.at(-1)![5]).toBe(-.5)
       const stopped = visibleX()
       if (action === 'continue') {
         const paints = profile.mock.calls.length
         for (let i = 0; i < 9; i++) frame(50)
         expect(profile).toHaveBeenCalledTimes(paints)
-        frame(50)
+        frame(350)
         frame(midStep)
         expect(visibleX()).toBeLessThan(stopped)
         frame(duration(2))
@@ -321,6 +321,75 @@ describe('desktop pet walk lifecycle', () => {
       expect(frames.size).toBe(0)
     },
   )
+
+  it('relaxes into half profile even with the cursor ahead and follows one sustained crossing', async () => {
+    const { state, walk, frame, random, visibleX, front } = mountWalk()
+    state.pos.value.x = 600
+    state.c.hasPointer = true
+    state.c.mouseX = 1200
+    random.mockReturnValue(0)
+    await walk.start()
+    const yaw = () => profile.mock.calls.at(-1)![5]
+    frame(duration(2))
+    const x = visibleX()
+    frame(TURN_MS)
+    expect(yaw()).toBe(.5)
+    state.c.mouseX = 100
+    frame(220)
+    frame(80)
+    expect(yaw()).toBe(.5)
+    frame(60)
+    frame(TURN_MS)
+    expect(front).toHaveBeenCalledTimes(2)
+    frame(CROSS_MS)
+    expect(yaw()).toBe(-.5)
+    state.c.mouseX = 1200
+    frame(50)
+    frame(190)
+    expect(yaw()).toBe(-.5)
+    expect(visibleX()).toBeCloseTo(x)
+    frame(80)
+    frame(midStep)
+    expect(visibleX()).toBeLessThan(x)
+  })
+
+  it('ignores a fleeting crossing and turns through front before walking back', async () => {
+    const { state, walk, frame, random, visibleX, front } = mountWalk()
+    state.pos.value.x = 600
+    state.c.hasPointer = true
+    state.c.mouseX = 1200
+    random.mockReturnValue(0)
+    await walk.start()
+    frame(duration(2))
+    const x = visibleX()
+    state.c.mouseX = 100
+    frame(350)
+    state.c.mouseX = 1200
+    frame(85)
+    frame(645)
+    expect(profile.mock.calls.at(-1)![5]).toBe(.5)
+    frame(TURN_MS)
+    expect(front).toHaveBeenCalledTimes(2)
+    expect(visibleX()).toBeCloseTo(x)
+    frame(CROSS_MS)
+    expect(profile.mock.calls.at(-1)![5]).toBe(-1)
+    frame(midStep)
+    expect(visibleX()).toBeLessThan(x)
+  })
+
+  it('keeps the standing glance between cursor steps and never flashes front', async () => {
+    const { state, walk, frame, visibleX, front, resume } = mountWalk()
+    const x = visibleX()
+    state.turnDirection.value = 'left'
+    await walk.start({ kind: 'cursor', direction: -1, count: 2, valid: () => true })
+    frame(midStep)
+    frame(duration(2) - midStep - 10)
+    frame(10)
+    expect(visibleX()).toBeCloseTo(x - 2 * stride)
+    expect(front).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(state.walking.value).toBe(false)
+  })
 
   it('unwinds only the visible angle when interrupted during a turn', async () => {
     const { walk, frame, visibleX, state } = mountWalk()
@@ -342,7 +411,7 @@ describe('desktop pet walk lifecycle', () => {
     random.mockReturnValue(0)
     await walk.start()
     frame(duration(2))
-    frame(800)
+    frame(1100)
     frame(midStep + 110)
     const x = visibleX()
     expect(x).toBeGreaterThan(600)

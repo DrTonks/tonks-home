@@ -16,6 +16,7 @@ export interface SpeechReply {
   text: string
   image?: { src: string; label: string }
   onImageShown?: () => void
+  imageOnlyMs?: number
 }
 
 const THINK_MS = 600 // "..." 思考缓冲
@@ -103,7 +104,7 @@ export function useSpeechBubble() {
       hideTimer = setTimeout(hide, duration)
     }
     const show = () => {
-      if (!sentence) { showImage(EMOJI_MS); return }
+      if (!sentence) { showImage(reply.imageOnlyMs ?? EMOJI_MS); return }
       text.value = sentence
       mode.value = 'typing'
       const readingMs = image

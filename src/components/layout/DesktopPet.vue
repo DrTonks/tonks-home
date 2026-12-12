@@ -11,6 +11,7 @@ import SpeechBubble from './pet/SpeechBubble.vue'
 import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
+import { reactionPicker } from '@/lib/petReactions'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
@@ -79,7 +80,7 @@ const turn = usePetTurn(state, (resetIdle = true) => {
   if (resetIdle) core.resetIdleTimers()
   core.scheduleBlink()
   core.scheduleAction()
-}, (now, cooling) => autonomy.check(now, cooling), () => autonomy.pointerMoved())
+}, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved())
 
 // Core — 日常动画 + 情绪 + 拖拽 + 粒子
 const core = usePetCore(
@@ -176,17 +177,23 @@ watch(
 // 一次性转身（转头看鼠标、非跟踪态）时说一句（doTurn 本就是静止 10s 才触发的低频事件）
 watch(
   () => state.turnDirection.value,
-  (dir, prev) => {
-    if (
-      dir &&
-      !prev &&
-      !state.tracking.value &&
-      !bubble.visible.value &&
-      canDailyTalk() &&
-      Math.random() < 0.6
-    ) {
-      reactions.sayLocal('turn', pick(dialogue.turn))
+  (dir, prev, onCleanup) => {
+    if (!dir || prev || state.tracking.value || bubble.visible.value || !canDailyTalk()) return
+    // One cue per stationary glance, not per stride. Leave the 3–5s wait intact.
+    if (autonomy.canApproach()) {
+      const image = reactionPicker.reply('static', 'quiet_think')
+      if (image && bubble.sayReply({
+        text: '', image, imageOnlyMs: 1800,
+        onImageShown: () => reactionPicker.mark(image),
+      })) {
+        const cue = bubble.revision.value
+        onCleanup(() => {
+          if (bubble.revision.value === cue) bubble.hide()
+        })
+      }
+      return
     }
+    if (Math.random() < 0.6) reactions.sayLocal('turn', pick(dialogue.turn))
   },
 )
 
@@ -255,8 +262,10 @@ const walk = usePetWalk(
   walkBlocked,
   (kind) => {
     if (kind === 'interlude') return singing.putAwayMic()
-    turn.resetMouseTracking()
-    core.pauseForWalk()
+    // A cursor step belongs to the current glance. Keep its one-shot listener
+    // so even a movement during a step enters normal tracking immediately.
+    if (kind !== 'cursor') turn.resetMouseTracking()
+    core.pauseForWalk(kind === 'cursor')
     // A spontaneous walk is not user activity. Keep the original cry/sleep deadlines.
     if (!kind) core.resetIdleTimers()
   },
@@ -281,6 +290,7 @@ const { root: walkRoot, canvas: walkCanvas } = walk
 
 function grab(e: PointerEvent) {
   walk.stop()
+  if (state.t.turnOneShot) turn.resetMouseTracking()
   if (e.button === 0) core.onPointerDown(e)
 }
 

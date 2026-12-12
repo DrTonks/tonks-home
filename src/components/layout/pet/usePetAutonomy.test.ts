@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, ref } from 'vue'
-import { usePetAutonomy, planShortWalk, WALK_COOLDOWN } from './usePetAutonomy'
+import { createRenderer, nextTick, ref } from 'vue'
+import { usePetAutonomy, planAutoWalk, WALK_COOLDOWN } from './usePetAutonomy'
+import { usePetTurn } from './usePetTurn'
 import { createPetState, W } from './state'
 import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
 
@@ -40,24 +41,26 @@ function setup() {
   const walk = { start, pending: ref(false), automatic: ref(), stop: vi.fn() }
   const occupied = ref(false)
   let auto!: ReturnType<typeof usePetAutonomy>
+  let turn!: ReturnType<typeof usePetTurn>
   const app = host.createApp({
     setup() {
       state = createPetState()
       auto = usePetAutonomy(state, walk as unknown as ReturnType<typeof usePetWalk>,
         { interlude, canStartInterlude: () => !!interlude.value }, () => occupied.value)
+      turn = usePetTurn(state, vi.fn(), auto.check, auto.pointerMoved)
       return () => null
     },
   })
   app.mount({})
   dispose = () => app.unmount()
-  return { auto, state, start, motion, interlude, occupied, walk }
+  return { auto, state, start, motion, interlude, occupied, walk, turn, viewport }
 }
 
 describe('automatic walks', () => {
   it('keeps the cursor clear and stays inside both horizontal edges', () => {
     for (const x of [0, 180, 700, 1370]) {
       for (const cursor of [0, 350, 680, 1010, 1499]) {
-        const plan = planShortWalk('cursor', x, cursor, 1500)
+        const plan = planAutoWalk('cursor', x, cursor, 1500)
         if (!plan) continue
         const ahead = x + stride * plan.direction * plan.count
         expect(ahead).toBeGreaterThanOrEqual(0)
@@ -65,20 +68,89 @@ describe('automatic walks', () => {
         expect(plan.direction === -1 ? ahead - cursor : cursor - ahead - W).toBeGreaterThanOrEqual(64)
       }
     }
-    expect(planShortWalk('cursor', 40, 240, 1500)).toBeNull()
+    expect(planAutoWalk('cursor', 40, 240, 1500)).toBeNull()
   })
 
-  it('approaches only during the cooldown, then shares the interval with musical walks', () => {
+  it('times approaches from the glance and landing, then hands movement back to tracking', async () => {
+    let tick!: () => void
+    vi.stubGlobal('setInterval', (fn: () => void) => { tick = fn; return 1 })
+    vi.stubGlobal('clearInterval', vi.fn())
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    const { turn, viewport, state, start, walk } = setup()
+    const check = (now: number) => { vi.mocked(performance.now).mockReturnValue(now); tick() }
+    turn.startMouseSystem()
+    const move = () => viewport.dispatchEvent(Object.assign(new Event('mousemove'), { clientX: 120, clientY: 300 }))
+    move()
+    check(10000)
+    expect(state.turnDirection.value).toBe('left')
+    check(13000)
+    expect(start).not.toHaveBeenCalled()
+    check(13500)
+    expect(start).toHaveBeenCalledOnce()
+    state.walking.value = true
+    await nextTick()
+    check(15300)
+    state.walking.value = false
+    await nextTick()
+    check(18500)
+    expect(start).toHaveBeenCalledOnce()
+    check(19000)
+    expect(start).toHaveBeenCalledTimes(2)
+    walk.automatic.value = start.mock.calls[1][0]
+    move()
+    expect(walk.stop).toHaveBeenCalledOnce()
+    expect(state.tracking.value).toBe(true)
+    expect(state.t.turnOneShot).toBeNull()
+    check(24000)
+    expect(start).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers the thought cue only with enough space and no conflicting activity', () => {
+    const { state, auto, occupied, motion } = setup()
+    state.t.turnOneShot = vi.fn()
+    state.turnDirection.value = 'left'
+    Object.assign(state.c, { hasPointer: true, mouseX: state.pos.value.x - 100 })
+    expect(auto.canApproach()).toBe(false)
+    state.c.mouseX = 50
+    expect(auto.canApproach()).toBe(true)
+    occupied.value = true
+    expect(auto.canApproach()).toBe(false)
+    occupied.value = false
+    motion.matches = true
+    expect(auto.canApproach()).toBe(false)
+    motion.matches = false
+    music.isPlaying = true
+    expect(auto.canApproach()).toBe(false)
+  })
+
+  it('repeats only during a stationary glance and stops at a safe distance', () => {
+    const { state, auto, start } = setup()
+    Object.assign(state.c, { hasPointer: true, mouseX: 150, mouseLastMove: 0 })
+    state.t.turnOneShot = vi.fn()
+    state.turnDirection.value = 'left'
+    env.nextStrollAt = 180000
+    expect(auto.check(13000, false)).toBe(false)
+    expect(auto.check(14000, false, true)).toBe(true)
+    expect(start.mock.calls[0][0]).toMatchObject({ direction: -1, kind: 'cursor', count: 2 })
+    expect(auto.check(19000, false, true)).toBe(true)
+    state.pos.value.x = 230
+    expect(auto.check(24000, false, true)).toBe(false)
+    state.t.turnOneShot = null
+    expect(start.mock.calls[0][0].valid()).toBe(false)
+    expect(auto.check(29000, true, true)).toBe(false)
+  })
+
+  it('uses manual routes for idle walks, but keeps the music window short', () => {
     const { state, auto, start, interlude } = setup()
-    Object.assign(state.c, { mouseLastMove: 6000, lastTrackingEnd: 10000, hasPointer: true, mouseX: 150 })
-    expect(auto.check(20000, true)).toBe(false)
-    expect(auto.check(21000, true)).toBe(true)
-    expect(start.mock.calls[0][0]).toMatchObject({ direction: -1, kind: 'cursor' })
+    state.pos.value.x = 600
+    expect(auto.check(75000, false)).toBe(true)
+    expect(start.mock.calls[0][0].next).toMatchObject({ direction: -1, count: 2 })
     state.singingState.value = 'singing-1'
     music.isPlaying = true
     interlude.value = 'track:210'
-    expect(auto.check(21000 + WALK_COOLDOWN - 1, false)).toBe(false)
-    expect(auto.check(21000 + WALK_COOLDOWN, false)).toBe(true)
+    expect(auto.check(75000 + WALK_COOLDOWN - 1, false)).toBe(false)
+    expect(auto.check(75000 + WALK_COOLDOWN, false)).toBe(true)
+    expect(start.mock.calls[1][0].next).toBeUndefined()
     interlude.value = null
     expect(start.mock.calls[1][0].valid()).toBe(false)
   })
