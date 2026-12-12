@@ -4,7 +4,11 @@
 import { watch, onBeforeUnmount } from 'vue'
 import { type PetState, W, FRAMES, TURN_FRAME_PATH } from './state'
 
-export function usePetTurn(state: PetState, onTrackingExit: () => void) {
+export function usePetTurn(
+  state: PetState, onTrackingExit: (resetIdle?: boolean) => void,
+  tryStroll: (now: number, cooling: boolean) => boolean,
+  pointerMoved: () => void,
+) {
   const { t, c } = state
   const MOUSE_IDLE_MS = 10000
   const MOUSE_MAX_IDLE_MS = 120000
@@ -37,7 +41,19 @@ export function usePetTurn(state: PetState, onTrackingExit: () => void) {
   function onMouseMove(e: MouseEvent) {
     c.mouseX = e.clientX
     c.mouseY = e.clientY
+    c.hasPointer = true
+    pointerMoved()
     c.mouseLastMove = performance.now()
+  }
+
+  function forgetPointer() {
+    c.hasPointer = false
+    c.mouseLastMove = performance.now()
+    if (t.turnOneShot) {
+      resetMouseTracking()
+      onTrackingExit(false)
+    }
+    pointerMoved()
   }
 
   function mouseXDir(): 'left' | 'right' | 'over' {
@@ -131,22 +147,21 @@ export function usePetTurn(state: PetState, onTrackingExit: () => void) {
   }
 
   function checkMouseIdle() {
-    if (state.singingState.value || state.rageActive.value || state.tracking.value) return
-    if (state.mood.value !== 'idle') return
-
-    const idleTime = performance.now() - c.mouseLastMove
+    if (document.hidden || state.walking.value || state.rageActive.value || state.tracking.value ||
+        state.dragging.value || state.mood.value !== 'idle') return
+    const now = performance.now()
+    const cooling = c.lastTrackingEnd > 0 && now - c.lastTrackingEnd < TURN_COOLDOWN_MS
+    if (tryStroll(now, cooling) || state.singingState.value || cooling || !c.hasPointer) return
+    const idleTime = now - c.mouseLastMove
     if (idleTime < MOUSE_IDLE_MS) return
 
-    // tracking 结束 1min 冷却期内不触发转身
-    if (c.lastTrackingEnd && performance.now() - c.lastTrackingEnd < TURN_COOLDOWN_MS) return
-
     if (idleTime >= MOUSE_MAX_IDLE_MS) {
-      resetMouseTracking()
+      if (t.turnOneShot) { resetMouseTracking(); onTrackingExit(false) }
       return
     }
 
     const dir = mouseXDir()
-    if (dir === 'over') return
+    if (dir === 'over' || t.turnOneShot || t.blinking) return
 
     doTurn(dir)
 
@@ -162,12 +177,14 @@ export function usePetTurn(state: PetState, onTrackingExit: () => void) {
   }
 
   function startMouseSystem() {
+    document.addEventListener('mouseleave', forgetPointer)
     window.addEventListener('mousemove', onMouseMove)
     c.mouseLastMove = performance.now()
     mouseCheckTimer = setInterval(checkMouseIdle, 500)
   }
 
   function stopMouseSystem() {
+    document.removeEventListener('mouseleave', forgetPointer)
     window.removeEventListener('mousemove', onMouseMove)
     if (mouseCheckTimer) { clearInterval(mouseCheckTimer); mouseCheckTimer = null }
     resetMouseTracking()

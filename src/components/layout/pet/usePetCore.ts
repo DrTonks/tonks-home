@@ -105,6 +105,17 @@ export function usePetCore(
     }, 4500 + Math.random() * 6500)
   }
 
+  function pauseForWalk() {
+    if (t.blinkStepId) clearTimeout(t.blinkStepId)
+    if (t.blinkTimer) clearTimeout(t.blinkTimer)
+    if (t.actionTimer) clearTimeout(t.actionTimer)
+    if (t.actionRafId !== null) cancelAnimationFrame(t.actionRafId)
+    t.blinking = false
+    state.action.value = 'idle'
+    state.actionProgress.value = 0
+    state.showFrame.value = FRAMES.idle
+  }
+
   // ===== 闲置计时 =====
   function resetIdleTimers() {
     if (t.idleTimer) clearTimeout(t.idleTimer)
@@ -395,7 +406,7 @@ export function usePetCore(
   })
 
   return {
-    scheduleBlink, scheduleAction, resetIdleTimers,
+    scheduleBlink, scheduleAction, resetIdleTimers, pauseForWalk,
     spawnParticles, startSleepZs, stopSleepZs,
     startRage, handleClick,
     onPointerDown, onPointerMove, onPointerUp,

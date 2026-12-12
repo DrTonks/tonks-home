@@ -1,0 +1,129 @@
+import { onMounted, onScopeDispose, watch, type Ref } from 'vue'
+import { useMusicStore } from '@/stores/music'
+import { usePetEnvStore } from '@/stores/petEnv'
+import { H, W, type PetState } from './state'
+import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
+
+export const WALK_COOLDOWN = 180_000
+const safeGap = 64
+export function planShortWalk(kind: AutoWalk['kind'], x: number, cursor: number | null,
+  width: number, random = Math.random): Pick<AutoWalk, 'direction' | 'count'> | null {
+  // Leave enough space to avoid taking a hover or click from the user.
+  let left = x, right = width - W - x
+  if (cursor !== null) {
+    if (cursor >= x && cursor <= x + W) return null
+    if (cursor < x) left = Math.min(left, x - cursor - safeGap)
+    else right = Math.min(right, cursor - x - W - safeGap)
+  }
+  let direction: 1 | -1
+  if (kind === 'cursor') {
+    if (cursor === null) return null
+    direction = cursor < x ? -1 : 1
+  } else {
+    direction = (left < stride * 2 || (right >= stride * 2 && random() < .5)) ? 1 : -1
+  }
+  const room = Math.floor((direction === 1 ? right : left) / stride)
+  if (room < 2) return null
+  return { direction, count: Math.min(room, random() < .5 ? 2 : 3) }
+}
+
+// Piggyback on the existing half-second gaze check. No new polling loop and
+// no repeated probability rolls while the user stays idle.
+export function usePetAutonomy(
+  state: PetState, walk: ReturnType<typeof usePetWalk>,
+  lyrics: { interlude: Readonly<Ref<string | null>>; canStartInterlude: () => boolean },
+  occupied: () => boolean,
+) {
+  const music = useMusicStore()
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const env = usePetEnvStore()
+  let lastInput = performance.now()
+  let idleAfter = 65_000 + Math.random() * 25_000
+  let idleTried = false
+  let lastApproach = 0
+  let lastGap: string | null = null
+  watch(lyrics.interlude, gap => { if (!gap) lastGap = null })
+
+  function occupiedNow() {
+    return occupied() || motion.matches || !document.hasFocus() || document.hidden ||
+      !!document.querySelector(
+        '[role="dialog"][data-state="open"],dialog[open],textarea:focus,input:focus:not([type="range"]),input[type="range"]:active,[contenteditable="true"]:focus',
+      )
+  }
+
+  function userInput() {
+    lastInput = performance.now()
+    if (walk.automatic.value) walk.stop()
+  }
+
+  function resetIdle() {
+    if (!idleTried) return
+    idleTried = false
+    idleAfter = 65_000 + Math.random() * 25_000
+  }
+
+  function pointerMoved() {
+    resetIdle()
+    if (walk.automatic.value && walk.automatic.value.kind !== 'interlude') walk.stop()
+  }
+
+  function check(now: number, cooling: boolean) {
+    const { c } = state
+    const idle = now - Math.max(c.mouseLastMove, lastInput)
+    if (idle < 1000) resetIdle()
+    if (now < env.nextStrollAt || walk.pending.value || state.walking.value || state.tracking.value ||
+        state.dragging.value || state.mood.value !== 'idle' || state.rageActive.value) return false
+
+    let kind: AutoWalk['kind']
+    const gap = lyrics.interlude.value
+    if (music.isPlaying || state.singingState.value) {
+      if (!music.isPlaying || !state.singingState.value || !gap || gap === lastGap ||
+          !lyrics.canStartInterlude()) return false
+      kind = 'interlude'
+    } else if (cooling) {
+      if (idle < 15_000 || !c.hasPointer || lastApproach === c.lastTrackingEnd ||
+          now - c.lastTrackingEnd < 7000 || now - c.lastTrackingEnd > 55_000) return false
+      kind = 'cursor'
+    } else {
+      if (idle < idleAfter || idleTried || idle >= 110_000) return false
+      kind = 'idle'
+    }
+    if ((state.t.blinking && !state.turnDirection.value) || state.action.value !== 'idle' || occupiedNow()) return false
+    if (kind === 'idle') {
+      idleTried = true
+      if (Math.random() >= .5) return false
+    }
+    const { x, y } = state.pos.value
+    // The music controls can sit directly below the pet. Only reserve a
+    // corridor at the pointer's x coordinate when we could actually cover it.
+    const sameRow = c.mouseY >= y - 16 && c.mouseY <= y + H + 16
+    const cursor = c.hasPointer && (sameRow || kind === 'cursor') ? c.mouseX : null
+    const path = planShortWalk(kind, x, cursor, window.innerWidth)
+    if (!path) return false
+    const valid = () => !occupiedNow() &&
+      (state.walking.value || (state.action.value === 'idle' && (!state.t.blinking || !!state.turnDirection.value))) &&
+      (kind === 'interlude'
+        ? music.isPlaying && lyrics.interlude.value === gap && (state.walking.value || lyrics.canStartInterlude())
+        : !music.isPlaying)
+    if (!valid()) return false
+    if (kind === 'cursor') lastApproach = c.lastTrackingEnd
+    if (kind === 'interlude') lastGap = gap
+    // Reserve the slot before decoding: a slow network should never make us retry every tick.
+    env.nextStrollAt = now + WALK_COOLDOWN
+    void walk.start({ ...path, kind, valid })
+    return true
+  }
+
+  const events = ['pointerdown', 'keydown', 'wheel', 'blur', 'focus'] as const
+  onMounted(() => {
+    events.forEach(name => window.addEventListener(name, userInput, { passive: true }))
+    document.addEventListener('visibilitychange', userInput)
+    motion.addEventListener('change', userInput)
+  })
+  onScopeDispose(() => {
+    events.forEach(name => window.removeEventListener(name, userInput))
+    document.removeEventListener('visibilitychange', userInput)
+    motion.removeEventListener('change', userInput)
+  })
+  return { check, pointerMoved }
+}

@@ -98,6 +98,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
   }
 
   function beginSinging() {
+    if (!state.singingState.value || !store.isPlaying || state.rageActive.value) return
     state.showFrame.value = FRAMES['singing-1']
     spawnSingingNotes(5)
     state.action.value = 'bounce'
@@ -111,9 +112,37 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     scheduleSingingNext()
   }
 
+  function clearSongMotion() {
+    if (t.singingTimer) clearTimeout(t.singingTimer)
+    if (t.singingRafId !== null) cancelAnimationFrame(t.singingRafId)
+    t.singingTimer = null
+    t.singingRafId = null
+    state.action.value = 'idle'
+    state.actionProgress.value = 0
+  }
+
+  function putAwayMic() {
+    clearSongMotion()
+    // Keep the session alive. Re-entering startSinging would also restart
+    // the lyric request and intro bubble on every instrumental passage.
+    state.showFrame.value = FRAMES.idle
+  }
+
+  function takeMic() {
+    // A pause/resume before the walk's final RAF can already own a new mic timer.
+    if (t.singingTimer !== null || c.musicStopped || !store.isPlaying || !state.singingState.value || state.rageActive.value) return
+    t.singingTimer = setTimeout(() => {
+      if (!state.singingState.value || !store.isPlaying || state.rageActive.value) return
+      state.singingState.value = 'singing-1'
+      state.showFrame.value = FRAMES['singing-1']
+      scheduleSingingNext()
+    }, 90)
+  }
+
   function handleMusicStop() {
     c.musicStopped = true
     if (!state.singingState.value) return
+    clearSongMotion()
     if (state.singingState.value !== 'singing-1') {
       state.singingState.value = 'singing-1'
       state.showFrame.value = FRAMES['singing-1']
@@ -122,8 +151,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
   }
 
   function stopAllSinging() {
-    if (t.singingTimer) { clearTimeout(t.singingTimer); t.singingTimer = null }
-    if (t.singingRafId !== null) { cancelAnimationFrame(t.singingRafId); t.singingRafId = null }
+    clearSongMotion()
     state.singingState.value = null
     state.singingAngry.value = false
     state.singingNotes.value = []
@@ -154,5 +182,5 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     if (t.singingRafId !== null) cancelAnimationFrame(t.singingRafId)
   })
 
-  return { spawnSingingNotes, startSinging, stopAllSinging, tryResumeSinging }
+  return { putAwayMic, takeMic, spawnSingingNotes, startSinging, stopAllSinging, tryResumeSinging }
 }

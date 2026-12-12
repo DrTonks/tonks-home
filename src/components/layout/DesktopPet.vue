@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { createPetState, W, H, TURN_FRAME_PATH, FRAMES } from './pet/state'
+import { usePetAutonomy } from './pet/usePetAutonomy'
+import { usePetWalk } from './pet/usePetWalk'
 import { usePetCore } from './pet/usePetCore'
 import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
@@ -13,6 +15,7 @@ import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import {
   RefreshRight,
+  Right,
   InfoFilled,
   Notebook,
   Setting,
@@ -47,8 +50,10 @@ const allQs = questionsData as PetQuestion[]
 // Canvas 预渲染 turnside 镜像 → 静态图，避免 CSS scaleX(-1) 的纹理闪帧
 const mirroredTurnSrc = ref(TURN_FRAME_PATH)
 const mirrorReady = ref(false)
+let turnImage: HTMLImageElement | undefined
 onMounted(() => {
   const img = new Image()
+  turnImage = img
   img.src = TURN_FRAME_PATH
   img.onload = () => {
     if (disposed) return
@@ -65,11 +70,11 @@ onMounted(() => {
 })
 
 // Turn — 鼠标跟踪系统（退出时恢复日常计时器）
-const turn = usePetTurn(state, () => {
-  core.resetIdleTimers()
+const turn = usePetTurn(state, (resetIdle = true) => {
+  if (resetIdle) core.resetIdleTimers()
   core.scheduleBlink()
   core.scheduleAction()
-})
+}, (now, cooling) => autonomy.check(now, cooling), () => autonomy.pointerMoved())
 
 // Core — 日常动画 + 情绪 + 拖拽 + 粒子
 const core = usePetCore(
@@ -105,7 +110,7 @@ const questionResponder = usePetQuestionResponder('static', dialogue, bubble, ()
 }))
 
 // 唱歌时的歌词/音符模式（按播放进度驱动同一个气泡）
-usePetLyrics(state, bubble)
+const lyrics = usePetLyrics(state, bubble)
 
 const placement = usePetPlacement(state.pos, W, H)
 
@@ -117,6 +122,7 @@ function pick(arr: string[]): string {
 function canDailyTalk(): boolean {
   return (
     !state.singingState.value &&
+    !state.walking.value &&
     !state.rageActive.value &&
     state.mood.value !== 'threat' &&
     !bubble.isMusicMode() &&
@@ -221,7 +227,7 @@ function provoke() {
 }
 defineExpose({
   provoke,
-  getCenter: () => ({ x: state.pos.value.x + W / 2, y: state.pos.value.y + H / 2 }),
+  getCenter: () => ({ x: state.pos.value.x + walk.offsetX() + W / 2, y: state.pos.value.y + H / 2 }),
 })
 
 // ===== 右键菜单 =====
@@ -235,6 +241,39 @@ const weatherCareText = ref('')
 const ctxMenuShow = ref(false)
 const ctxMenuX = ref(0)
 const ctxMenuY = ref(0)
+const introPlaying = ref(false)
+const walkBlocked = () => petEnv.isCollapsing || questions.isActive.value || weatherBubbleVisible.value ||
+  showNotebook.value || showDevPanel.value || showRecommendations.value ||
+  specialDate.isCelebrating.value || introPlaying.value || bubble.isMusicMode()
+const walk = usePetWalk(
+  state,
+  walkBlocked,
+  (kind) => {
+    if (kind === 'interlude') return singing.putAwayMic()
+    turn.resetMouseTracking()
+    core.pauseForWalk()
+    // A spontaneous walk is not user activity. Keep the original cry/sleep deadlines.
+    if (!kind) core.resetIdleTimers()
+  },
+  () => {
+    if (disposed) return
+    core.scheduleBlink()
+    core.scheduleAction()
+  },
+  () => bubble.say('走路的图片还没准备好，稍后再试试吧。'),
+  () => turnImage,
+  () => { if (!disposed) singing.takeMic() },
+)
+const autonomy = usePetAutonomy(state, walk, lyrics,
+  () => walkBlocked() || ctxMenuShow.value || bubble.visible.value,
+)
+const { root: walkRoot, canvas: walkCanvas } = walk
+
+function grab(e: PointerEvent) {
+  walk.stop()
+  if (e.button === 0) core.onPointerDown(e)
+}
+
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = []
   // 唱歌时隐藏切换项，堵死切换路径
@@ -248,6 +287,12 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
       disabled: !petEnv.canSwitch(),
     })
   }
+  items.push({
+    label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '往左拖一点再散步',
+    icon: Right,
+    action: () => void walk.start(),
+    disabled: walk.pending.value || walk.busy.value || !walk.steps.value || state.walking.value,
+  })
   items.push({
     label: '关于我？',
     icon: InfoFilled,
@@ -287,6 +332,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onContextMenu(e: MouseEvent) {
+  walk.stop()
   // Warm only when the switch menu is requested. Actual initialization stays in Live2DPet.
   void import('pixi.js').catch(() => {})
   bubble.cancelPendingReaction()
@@ -295,8 +341,6 @@ function onContextMenu(e: MouseEvent) {
   ctxMenuY.value = e.clientY
   ctxMenuShow.value = true
 }
-
-let introPlaying = false
 
 /** 唤醒桌宠：从 sleep/cry/threat 回到 idle，重置闲置计时器。幂等，idle 时调用无副作用。 */
 function wakeUp() {
@@ -314,15 +358,15 @@ function wakeUp() {
 
 /** 播放介绍句序列（右键"关于桌宠"触发） */
 function playIntro() {
-  if (introPlaying) return // B19: 重入守卫
+  if (introPlaying.value) return // B19: 重入守卫
   const sentences = dialogue.intro
   if (!sentences?.length) return
   wakeUp()
-  introPlaying = true
+  introPlaying.value = true
   let i = 0
   function next() {
     if (i >= sentences.length) {
-      introPlaying = false
+      introPlaying.value = false
       return
     }
     bubble.say(sentences[i], true)
@@ -578,6 +622,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="walkRoot"
     class="fixed z-50 select-none cursor-grab active:cursor-grabbing"
     :class="{ 'pet-collapsing': petEnv.isCollapsing }"
     :style="{
@@ -586,7 +631,7 @@ onBeforeUnmount(() => {
       width: `${W}px`,
       height: `${H}px`,
     }"
-    @pointerdown="core.onPointerDown"
+    @pointerdown="grab"
     @pointermove="core.onPointerMove"
     @pointerup="core.onPointerUp"
     @pointercancel="core.onPointerUp"
@@ -683,19 +728,31 @@ onBeforeUnmount(() => {
         </span>
         <!-- 桌宠本体 -->
         <span :class="state.clickScale.value ? 'click-bounce' : ''" class="inline-block">
-          <img
-            :src="
-              state.turnDirection.value === 'left' &&
-              mirrorReady &&
-              state.showFrame.value === TURN_FRAME_PATH
-                ? mirroredTurnSrc
-                : state.showFrame.value
-            "
-            alt="桌宠"
-            class="pointer-events-none select-none pet-breathe"
-            :style="{ width: `${W}px`, height: `${H}px`, objectFit: 'contain' }"
-            draggable="false"
-          />
+          <span class="pet-breathe block">
+            <canvas
+              ref="walkCanvas"
+              v-show="state.walking.value"
+              width="150"
+              height="226"
+              class="pointer-events-none"
+              :style="{ width: `${W}px`, height: `${H}px` }"
+              aria-label="桌宠"
+            />
+            <img
+              v-show="!state.walking.value"
+              :src="
+                state.turnDirection.value === 'left' &&
+                mirrorReady &&
+                state.showFrame.value === TURN_FRAME_PATH
+                  ? mirroredTurnSrc
+                  : state.showFrame.value
+              "
+              alt="桌宠"
+              class="pointer-events-none select-none"
+              :style="{ width: `${W}px`, height: `${H}px`, objectFit: 'contain' }"
+              draggable="false"
+            />
+          </span>
         </span>
         <!-- 唱歌拖拽生气标记 -->
         <img

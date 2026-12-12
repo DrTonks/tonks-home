@@ -26,6 +26,8 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   watch(activePetType, (type) => {
     try { localStorage.setItem(LS_PET_TYPE, type) } catch { /* ignore */ }
   })
+  // Page-local cooldown survives collapse and pet switching, not a reload.
+  const nextStrollAt = ref(0)
   const isRageActive = ref(false)
   /** 主页折叠中（桌面宠根元素淡出） */
   const isCollapsing = ref(false)
@@ -46,6 +48,7 @@ export const usePetEnvStore = defineStore('petEnv', () => {
 
   return {
     activePetType,
+    nextStrollAt,
     isRageActive,
     isCollapsing,
     isLive2DReady,
