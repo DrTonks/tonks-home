@@ -62,7 +62,7 @@ function onOpenChange(value: boolean) {
           </section>
           <section>
             <Sparkles aria-hidden="true" />
-            <div><h3>小提示</h3><p>可以打开终端、曲库，或在群聊里评论/留言。右下角可启用手势控制。</p></div>
+            <div><h3>小提示</h3><p>可以打开终端、曲库、日记，或在群聊里评论/留言。右下角可启用手势控制。</p></div>
           </section>
         </div>
       </div>
