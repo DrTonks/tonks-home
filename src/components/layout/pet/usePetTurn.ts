@@ -76,7 +76,7 @@ export function usePetTurn(state: PetState, onTrackingExit: () => void) {
       if (turnCount >= TURN_ANGER_THRESHOLD) {
         state.showFrame.value = FRAMES.angry
         state.mood.value = 'angry'
-        setTimeout(() => {
+        state.tasks.later(() => {
           if (state.mood.value === 'angry') {
             state.mood.value = 'idle'
             state.showFrame.value = FRAMES.idle

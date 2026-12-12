@@ -1,7 +1,7 @@
 /**
  * 桌宠唱歌状态机 + 音符特效
  */
-import { watch, onBeforeUnmount } from 'vue'
+import { watch, onBeforeUnmount, onMounted } from 'vue'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { type PetState, type Singing, W, FRAMES, NOTE_SYMBOLS } from './state'
@@ -25,10 +25,11 @@ function pickNextSinging(from: Singing): Singing {
 
 export function usePetSinging(state: PetState, onSingingExit: () => void) {
   const store = useMusicStore()
-  const { hasSignal, startSignalCheck, stopSignalCheck } = useAudioAnalyzer()
+  const { hasSignal } = useAudioAnalyzer()
   const { t, c } = state
 
   function spawnSingingNotes(count: number) {
+    if (document.hidden) return
     const notes = Array.from({ length: count }, () => ({
       id: ++c.singingNoteId,
       x: W * 0.2 + Math.random() * W * 0.7,
@@ -37,10 +38,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
       hue: Math.random() * 360,
       delay: Math.random() * 300,
     }))
-    state.singingNotes.value = [...state.singingNotes.value, ...notes]
-    setTimeout(() => {
-      state.singingNotes.value = state.singingNotes.value.filter((n) => !notes.includes(n))
-    }, 2500)
+    state.tasks.addEffects(state.singingNotes, notes, 2500)
   }
 
   function scheduleSingingNext() {
@@ -73,7 +71,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     }, 700 + Math.random() * 2300)
   }
 
-  async function startSinging() {
+  function startSinging() {
     if (state.mood.value === 'threat') return
     c.musicStopped = false
     if (state.singingState.value) return  // 已在唱歌，防并发
@@ -95,7 +93,11 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     state.singingState.value = 'singing-1'
     state.tracking.value = false
     state.showFrame.value = FRAMES.idle
-    await new Promise((r) => setTimeout(r, 300))
+    // 开唱前的等待也走已有计时器，停歌、暴怒、卸载时可同步取消。
+    t.singingTimer = setTimeout(beginSinging, 300)
+  }
+
+  function beginSinging() {
     state.showFrame.value = FRAMES['singing-1']
     spawnSingingNotes(5)
     state.action.value = 'bounce'
@@ -125,7 +127,6 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     state.singingState.value = null
     state.singingAngry.value = false
     state.singingNotes.value = []
-    stopSignalCheck()
   }
 
   function tryResumeSinging() {
@@ -136,20 +137,21 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
 
   watch(() => store.isPlaying, (playing) => {
     if (state.rageActive.value) return
-    if (playing) startSignalCheck()
-    else { stopSignalCheck(); handleMusicStop() }
+    if (!playing) handleMusicStop()
   }, { immediate: true })
 
   watch(hasSignal, (active) => {
     if (!store.isPlaying || state.rageActive.value) return
     if (active) startSinging()
   })
+  onMounted(() => {
+    if (hasSignal.value) tryResumeSinging()
+  })
 
   // C3: 组件卸载时清理定时器/RAF，防止 pending timer 泄漏
   onBeforeUnmount(() => {
     if (t.singingTimer) clearTimeout(t.singingTimer)
     if (t.singingRafId !== null) cancelAnimationFrame(t.singingRafId)
-    stopSignalCheck()
   })
 
   return { spawnSingingNotes, startSinging, stopAllSinging, tryResumeSinging }

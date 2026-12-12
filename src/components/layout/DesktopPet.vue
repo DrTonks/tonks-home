@@ -6,6 +6,7 @@ import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
+import { usePetPlacement } from './pet/usePetPlacement'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
@@ -37,6 +38,7 @@ import WeatherBubble from './pet/WeatherBubble.vue'
 
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 const state = createPetState()
+let disposed = false
 const petRef = ref<HTMLElement | null>(null)
 const petEnv = usePetEnvStore()
 const adminStore = useAdminStore()
@@ -49,6 +51,7 @@ onMounted(() => {
   const img = new Image()
   img.src = TURN_FRAME_PATH
   img.onload = () => {
+    if (disposed) return
     const c = document.createElement('canvas')
     c.width = img.naturalWidth
     c.height = img.naturalHeight
@@ -104,11 +107,7 @@ const questionResponder = usePetQuestionResponder('static', dialogue, bubble, ()
 // 唱歌时的歌词/音符模式（按播放进度驱动同一个气泡）
 usePetLyrics(state, bubble)
 
-type Placement = 'left' | 'right'
-// 桌宠在视口右半 → 气泡出现在左侧（尾巴指右）；左半 → 气泡在右侧（尾巴指左）
-const placement = computed<Placement>(() =>
-  state.pos.value.x + W / 2 > window.innerWidth / 2 ? 'left' : 'right',
-)
+const placement = usePetPlacement(state.pos, W, H)
 
 function pick(arr: string[]): string {
   return arr.length ? arr[Math.floor(Math.random() * arr.length)] : ''
@@ -193,7 +192,7 @@ function handleClick(e: MouseEvent) {
     return
   }
   state.clickScale.value = true
-  setTimeout(() => {
+  state.tasks.later(() => {
     state.clickScale.value = false
   }, 300)
   if (state.singingState.value) {
@@ -288,6 +287,8 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onContextMenu(e: MouseEvent) {
+  // Warm only when the switch menu is requested. Actual initialization stays in Live2DPet.
+  void import('pixi.js').catch(() => {})
   bubble.cancelPendingReaction()
   e.preventDefault()
   ctxMenuX.value = e.clientX
@@ -329,7 +330,7 @@ function playIntro() {
     const s = sentences[i - 1]
     const typeMs = s.length * 45
     const thinkMs = s.length >= 4 ? 140 * s.length : 0
-    setTimeout(next, thinkMs + typeMs + 2000)
+    state.tasks.later(next, thinkMs + typeMs + 2000)
   }
   next()
 }
@@ -425,6 +426,7 @@ async function showWeatherBubble() {
   if (!weatherVisitor.getWeatherData()) {
     bubble.say('正在查询天气…', true)
     await weatherVisitor.ensureLoaded()
+    if (disposed) return
   }
   const data = weatherVisitor.getWeatherData()
   if (!data) {
@@ -465,7 +467,7 @@ onMounted(async () => {
 
   if (import.meta.env.DEV) {
     const debugQuestionId = new URLSearchParams(window.location.search).get('pet_question')
-    if (debugQuestionId) setTimeout(() => onDevTriggerQuestion(debugQuestionId), 1_000)
+    if (debugQuestionId) state.tasks.later(() => onDevTriggerQuestion(debugQuestionId), 1_000)
   }
 
   // 特殊日期检测（生日等）—— 最高优先级，覆盖一切
@@ -475,6 +477,7 @@ onMounted(async () => {
     // === 每日天气首屏 ===
     if (!weatherVisitor.isDailyWeatherShown()) {
       await weatherVisitor.ensureLoaded()
+      if (disposed) return
       const wData = weatherVisitor.getWeatherData()
       if (wData) {
         weatherBubbleData.value = wData
@@ -497,9 +500,10 @@ onMounted(async () => {
       // === 今天已展示天气 → 正常流程（地址切换 + 按时段问候） ===
       const locPromise = weatherVisitor.ensureLoaded()
       const locationChanged = await Promise.race([
-        locPromise.then(() => weatherVisitor.hasLocationChanged()),
-        new Promise<boolean>((r) => setTimeout(() => r(false), 1400)),
+        locPromise.then(() => !disposed && weatherVisitor.hasLocationChanged()),
+        new Promise<boolean>((r) => state.tasks.later(() => r(false), 1400)),
       ])
+      if (disposed) return
 
       greetTimer = setTimeout(() => {
         if (locationChanged) {
@@ -516,6 +520,7 @@ onMounted(async () => {
 
   // 空闲随机冒泡（仅真正 idle 时）
   idleTalkTimer = setInterval(() => {
+    if (document.hidden) return
     if (state.mood.value === 'idle' && canDailyTalk() && !bubble.visible.value) {
       // 30% 概率尝试触发记忆句
       if (Math.random() < 0.3) {
@@ -545,6 +550,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
+    if (document.hidden) return
     if (!questions.canAskNow()) return
     if (!canDailyTalk()) return
     if (bubble.visible.value) return
@@ -558,6 +564,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   singing.stopAllSinging()
   bubble.hide()
   petEnv.isRageActive = false // B3: 暴怒中折叠时复位，防止永久锁死

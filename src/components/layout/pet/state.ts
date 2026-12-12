@@ -1,7 +1,8 @@
 /**
  * 桌宠共享状态 — 所有 composable 共用
  */
-import { ref, type Ref } from 'vue'
+import { ref, shallowRef, type Ref } from 'vue'
+import { usePetTasks } from './usePetTasks'
 
 export type Mood = 'idle' | 'happy' | 'angry' | 'threat' | 'cry' | 'sleep'
 export type Singing = 'singing-1' | 'singing-2' | 'singing-3' | 'singing-4'
@@ -74,9 +75,9 @@ export function createPetState() {
   const singingState: Ref<Singing | null> = ref(null)
   const turnDirection = ref<'left' | 'right' | null>(null)  // null=正面, left=镜面, right=原图
   const tracking = ref(false)  // 光标跟踪模式
-  const particles = ref<Particle[]>([])
-  const sleepZs = ref<SleepZ[]>([])
-  const singingNotes = ref<SingingNote[]>([])
+  const particles = shallowRef<Particle[]>([])
+  const sleepZs = shallowRef<SleepZ[]>([])
+  const singingNotes = shallowRef<SingingNote[]>([])
 
   // 非响应式（计时器句柄、计数器、一次性值）
   const t = {
@@ -111,7 +112,7 @@ export function createPetState() {
     lastTrackingEnd: 0,  // tracking 结束时间戳，用于 2min 冷却
   }
 
-  return { mood, showFrame, pos, dragging, moved, clickScale, action, actionProgress, singingAngry, rageActive, rageScale, singingState, turnDirection, tracking, particles, sleepZs, singingNotes, t, c }
+  return { mood, showFrame, pos, dragging, moved, clickScale, action, actionProgress, singingAngry, rageActive, rageScale, singingState, turnDirection, tracking, particles, sleepZs, singingNotes, t, c, tasks: usePetTasks() }
 }
 
 export type PetState = ReturnType<typeof createPetState>

@@ -5,20 +5,22 @@
  * - 创建透明 PIXI.Application → 加载模型 → 启动 idle loop + 自然运动
  * - 暴露 model ref 供 interaction/emotion composable 操作参数
  */
-import { ref, type Ref } from 'vue'
+import { ref, shallowRef, type Ref } from 'vue'
 
 /** 容器尺寸（比原桌宠大一圈） */
 export const LIVE2D_W = 280
 export const LIVE2D_H = 280
 
 let cubismCoreScript: HTMLScriptElement | null = null
-let savedMaxFPS: number | null = null // 保存 Ticker.shared 原始 maxFPS，destroy 时恢复
+let savedMaxFPS: number | null = null
+let tickerUsers = 0
 
 export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
+  // Pixi removes ticker listeners by object identity. Never proxy the application or its children.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pixiApp = ref<any>(null)
+  const pixiApp = shallowRef<any>(null)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const model = ref<any>(null)
+  const model = shallowRef<any>(null)
   const loading = ref(false)
   const error = ref('')
 
@@ -68,6 +70,7 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
       // 关键：注册 PIXI Ticker，否则模型 motion/物理/眨眼全部不更新
       Live2DModel.registerTicker(PIXI.Ticker)
 
+      if (!containerRef.value) { loading.value = false; return }
       const app = new PIXI.Application({
         width: LIVE2D_W,
         height: LIVE2D_H,
@@ -78,7 +81,8 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
         sharedTicker: true, // 与模型共用 Ticker.shared，省去独立的 rAF 心跳（GPU 渲染帧率由 maxFPS 单独限制）
       })
       // 桌宠 24fps 减少 GPU 负载；先保存原始值，destroy 时恢复（sharedTicker 为全局单例）
-      if (savedMaxFPS === null) savedMaxFPS = app.ticker.maxFPS
+      pixiApp.value = app // retain for cleanup if model loading fails or is interrupted
+      if (tickerUsers++ === 0) savedMaxFPS = app.ticker.maxFPS
       app.ticker.maxFPS = 24
 
       if (containerRef.value) {
@@ -91,8 +95,14 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
       console.log('[Live2D] Loading model from /assets/live2d/ug/ugofficial.model3.json')
       const live2dModel = await Live2DModel.from(
         '/assets/live2d/ug/ugofficial.model3.json',
-        { autoInteract: false },
+        { autoInteract: false, autoUpdate: false },
       )
+
+      if (!containerRef.value || !pixiApp.value) {
+        live2dModel.destroy()
+        destroy()
+        return
+      }
 
       // 模型坐标系居中 + 缩放到适配容器
       live2dModel.anchor.set(0.5, 0.5)
@@ -101,6 +111,7 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
       live2dModel.y = LIVE2D_H / 2
 
       app.stage.addChild(live2dModel)
+      live2dModel.autoUpdate = true
       console.log('[Live2D] Model added to stage')
 
       // 启动 idle loop motion（使用 IDLE 优先级以保证自动循环）
@@ -113,7 +124,6 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
           typeof (im.coreModel as Record<string, unknown>).setParameterValueById)
       }
 
-      pixiApp.value = app
       model.value = live2dModel
       loading.value = false
     } catch (e: unknown) {
@@ -129,21 +139,17 @@ export function useLive2DModel(containerRef: Ref<HTMLElement | null>) {
       cubismCoreScript.parentNode.removeChild(cubismCoreScript)
       cubismCoreScript = null
     }
-    try { model.value = null } catch { /* ignore */ }
-    try {
-      if (pixiApp.value) {
-        const view = pixiApp.value.view as HTMLCanvasElement
-        if (view?.parentNode) view.parentNode.removeChild(view)
-        // 恢复 sharedTicker 原始 maxFPS，避免全局残留（审查发现：Ticker.shared 受保护，不会随 app 销毁恢复）
-        if (savedMaxFPS !== null && pixiApp.value.ticker) {
-          pixiApp.value.ticker.maxFPS = savedMaxFPS
-          savedMaxFPS = null
-        }
-        pixiApp.value.destroy(false, { children: true })
-        pixiApp.value = null
-      }
-    } catch { /* ignore */ }
+    const app = pixiApp.value
+    pixiApp.value = null
+    model.value = null
     loading.value = false
+    if (!app) return
+    if (--tickerUsers === 0 && savedMaxFPS !== null) {
+      if (app.ticker) app.ticker.maxFPS = savedMaxFPS
+      savedMaxFPS = null
+    }
+    app.view?.remove()
+    app.destroy(false, { children: true })
   }
 
   return { pixiApp, model, loading, error, loadModel, destroy }

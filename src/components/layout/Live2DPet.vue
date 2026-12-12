@@ -4,6 +4,7 @@
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
+import { usePetPlacement } from './pet/usePetPlacement'
 import { usePetReactions } from '@/composables/usePetReactions'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import ContextMenu from './ContextMenu.vue'
@@ -106,10 +107,7 @@ function spawnParticles(count: number, clickX?: number, clickY?: number) {
     dy: (Math.random() - 0.5) * 200 - 50,
     delay: Math.random() * 120,
   }))
-  state.particles.value = [...state.particles.value, ...newP]
-  setTimeout(() => {
-    state.particles.value = state.particles.value.filter((p) => !newP.includes(p))
-  }, 1000)
+  state.tasks.addEffects(state.particles, newP, 800)
 }
 
 function spawnSingingNotes(count: number) {
@@ -121,10 +119,7 @@ function spawnSingingNotes(count: number) {
     hue: Math.random() * 360,
     delay: Math.random() * 300,
   }))
-  state.singingNotes.value = [...state.singingNotes.value, ...notes]
-  setTimeout(() => {
-    state.singingNotes.value = state.singingNotes.value.filter((n) => !notes.includes(n))
-  }, 2500)
+  state.tasks.addEffects(state.singingNotes, notes, 2500)
 }
 
 // ===== 道具状态（用户右键切换） =====
@@ -187,10 +182,7 @@ defineExpose({
   getCenter: () => ({ x: state.pos.value.x + LIVE2D_W / 2, y: state.pos.value.y + LIVE2D_H / 2 }),
 })
 
-type Placement = 'left' | 'right'
-const placement = computed<Placement>(() =>
-  state.pos.value.x + LIVE2D_W / 2 > window.innerWidth / 2 ? 'left' : 'right',
-)
+const placement = usePetPlacement(state.pos, LIVE2D_W, LIVE2D_H)
 
 function pick(arr: string[]): string {
   return arr.length ? arr[Math.floor(Math.random() * arr.length)] : ''
@@ -333,7 +325,7 @@ function playIntro() {
     const s = sentences[i - 1]
     const typeMs = s.length * 45
     const thinkMs = s.length >= 4 ? 140 * s.length : 0
-    setTimeout(next, thinkMs + typeMs + 2000)
+    state.tasks.later(next, thinkMs + typeMs + 2000)
   }
   next()
 }
@@ -427,6 +419,7 @@ async function showWeatherBubble() {
   if (!weatherVisitor.getWeatherData()) {
     bubble.say('正在查询天气…', true)
     await weatherVisitor.ensureLoaded()
+    if (disposed) return
   }
   const data = weatherVisitor.getWeatherData()
   if (!data) {
@@ -466,7 +459,7 @@ function handleClick(e: MouseEvent) {
     return
   }
   state.clickScale.value = true
-  setTimeout(() => {
+  state.tasks.later(() => {
     state.clickScale.value = false
   }, 300)
   // 唱歌时点击出音符，否则走情绪升级
@@ -491,7 +484,7 @@ let questionTimer: ReturnType<typeof setInterval> | null = null
 onMounted(async () => {
   if (import.meta.env.DEV) {
     const debugQuestionId = new URLSearchParams(window.location.search).get('pet_question')
-    if (debugQuestionId) setTimeout(() => onDevTriggerQuestion(debugQuestionId), 1_000)
+    if (debugQuestionId) state.tasks.later(() => onDevTriggerQuestion(debugQuestionId), 1_000)
   }
 
   await loadModel()
@@ -527,6 +520,7 @@ onMounted(async () => {
     // === 每日天气首屏 ===
     if (!weatherVisitor.isDailyWeatherShown()) {
       await weatherVisitor.ensureLoaded()
+      if (disposed) return
       const wData = weatherVisitor.getWeatherData()
       if (wData) {
         weatherBubbleData.value = wData
@@ -546,9 +540,10 @@ onMounted(async () => {
       // === 今天已展示天气 → 正常流程（地址切换 + 按时段问候） ===
       const locPromise = weatherVisitor.ensureLoaded()
       const locationChanged = await Promise.race([
-        locPromise.then(() => weatherVisitor.hasLocationChanged()),
-        new Promise<boolean>((r) => setTimeout(() => r(false), 1400)),
+        locPromise.then(() => !disposed && weatherVisitor.hasLocationChanged()),
+        new Promise<boolean>((r) => state.tasks.later(() => r(false), 1400)),
       ])
+      if (disposed) return
 
       greetTimer = setTimeout(() => {
         if (locationChanged) {
@@ -562,6 +557,7 @@ onMounted(async () => {
   }
 
   idleTalkTimer = setInterval(() => {
+    if (document.hidden) return
     // B12: 唱歌或其它气泡显示时跳过闲聊
     if (
       state.mood.value !== 'idle' ||
@@ -598,6 +594,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
+    if (document.hidden) return
     if (!questions.canAskNow()) return
     if (
       singing.isSinging.value ||

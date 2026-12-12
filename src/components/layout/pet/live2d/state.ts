@@ -1,7 +1,8 @@
 /**
  * Live2D 桌宠共享状态 — 独立于旧桌宠的情绪体系（无 threat/rage）。
  */
-import { ref, type Ref } from 'vue'
+import { ref, shallowRef, type Ref } from 'vue'
+import { usePetTasks } from '../usePetTasks'
 
 export type Live2DMood = 'idle' | 'happy' | 'angry' | 'cry' | 'sleep' | 'singing'
 
@@ -34,6 +35,7 @@ export interface Live2DPetState {
   clickScale: Ref<boolean>
   activeExpression: Ref<string | null>
   singingChecked: Ref<boolean>
+  tasks: ReturnType<typeof usePetTasks>
   particles: Ref<Live2DParticle[]>
   singingNotes: Ref<Live2DSingingNote[]>
 }
@@ -46,7 +48,8 @@ export function createLive2DState(): Live2DPetState {
     clickScale: ref(false),
     activeExpression: ref<string | null>(null),
     singingChecked: ref(false),
-    particles: ref([]),
-    singingNotes: ref([]),
+    tasks: usePetTasks(),
+    particles: shallowRef<Live2DParticle[]>([]),
+    singingNotes: shallowRef<Live2DSingingNote[]>([]),
   }
 }

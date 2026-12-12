@@ -8,6 +8,7 @@
  * 眨眼：ParamEyeLOpen/ROpen（周期自动眨眼，与 Cubism eyeBlink 互补）
  */
 import { type Ref } from 'vue'
+import { clampPetPosition } from '../usePetPlacement'
 import { LIVE2D_W, LIVE2D_H } from './useLive2DModel'
 import { SLEEP_EYE_OPEN } from './state'
 
@@ -276,10 +277,7 @@ export function useLive2DInteraction(
     const dy = e.clientY - dragStartClientY
     if (Math.hypot(dx, dy) > 4) moved.value = true
     if (moved.value) {
-      pos.value = {
-        x: Math.max(0, Math.min(window.innerWidth - LIVE2D_W, dragStartPosX + dx)),
-        y: Math.max(0, Math.min(window.innerHeight - LIVE2D_H, dragStartPosY + dy)),
-      }
+      pos.value = clampPetPosition(dragStartPosX + dx, dragStartPosY + dy, LIVE2D_W, LIVE2D_H)
     }
   }
 

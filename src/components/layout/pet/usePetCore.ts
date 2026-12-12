@@ -3,6 +3,7 @@
  */
 import { onMounted, onBeforeUnmount } from 'vue'
 import type { Ref } from 'vue'
+import { clampPetPosition } from './usePetPlacement'
 import {
   type PetState,
   W, H, PHYSICS, FRAMES, BLINK_SEQ, TIER_CONFIG,
@@ -116,6 +117,7 @@ export function usePetCore(
       stopSleepZs()
       onResumeSinging()
     }
+    if (state.singingState.value || state.rageActive.value) return
     t.idleTimer = setTimeout(() => {
       if (state.mood.value === 'idle') {
         state.mood.value = 'cry'
@@ -149,12 +151,12 @@ export function usePetCore(
       dy: (Math.random() - 0.5) * 200 - 50,
       delay: Math.random() * 120,
     }))
-    state.particles.value = [...state.particles.value, ...newParticles]
-    setTimeout(() => { state.particles.value = state.particles.value.filter((p) => !newParticles.includes(p)) }, 1000)
+    state.tasks.addEffects(state.particles, newParticles, 800)
   }
 
   // ===== 睡眠 Z =====
   function spawnSleepZ() {
+    if (document.hidden) return
     const z = {
       id: ++c.sleepZId,
       x: W * 0.4 + Math.random() * W * 0.5,
@@ -162,8 +164,7 @@ export function usePetCore(
       text: Math.random() < 0.4 ? 'Z' : 'z',
       delay: Math.random() * 400,
     }
-    state.sleepZs.value = [...state.sleepZs.value, z]
-    setTimeout(() => { state.sleepZs.value = state.sleepZs.value.filter((s) => s.id !== z.id) }, 2800)
+    state.tasks.addEffects(state.sleepZs, [z], 2500)
   }
 
   function startSleepZs() {
@@ -352,10 +353,7 @@ export function usePetCore(
         if (t.blinkTimer) clearTimeout(t.blinkTimer)
         stopSleepZs()
       }
-      state.pos.value = {
-        x: Math.max(0, Math.min(window.innerWidth - W, c.startPosX + dx)),
-        y: Math.max(0, Math.min(window.innerHeight - H, c.startPosY + dy)),
-      }
+      state.pos.value = clampPetPosition(c.startPosX + dx, c.startPosY + dy, W, H)
     }
   }
 
@@ -380,7 +378,7 @@ export function usePetCore(
     resetIdleTimers()
     c.lastTick = performance.now()
     t.rafId = requestAnimationFrame(tick)
-    setTimeout(() => spawnParticles(10, W / 2, H / 2), 300)
+    state.tasks.later(() => spawnParticles(10, W / 2, H / 2), 300)
   })
 
   onBeforeUnmount(() => {
