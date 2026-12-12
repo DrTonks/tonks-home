@@ -16,12 +16,13 @@ export const api: AxiosInstance = axios.create({
   },
 })
 
-// 请求拦截器：自动附加管理员密钥（如果有且 URL 中未携带）
+// 管理员认证走请求头，避免密钥写入代理访问日志。显式传入的登录密钥优先。
 api.interceptors.request.use((config) => {
   const secret = localStorage.getItem('admin_secret')
-  if (secret && config.url && !/[?&]secret=/.test(config.url)) {
-    const sep = config.url.includes('?') ? '&' : '?'
-    config.url = `${config.url}${sep}secret=${secret}`
+  const needsAdmin = config.method !== 'get' || config.url === '/pet/recommendations'
+  if (needsAdmin && secret && config.url?.startsWith('/') && !config.url.startsWith('//') &&
+      !config.headers.has('X-Admin-Secret')) {
+    config.headers.set('X-Admin-Secret', secret)
   }
   return config
 })
@@ -83,7 +84,7 @@ export function clearAdminSecret(): void {
  * 这个 update 没有携带 name/date/type 任何字段，只是一次空更新，不会改动
  * 数据——而 delete 在碰撞时会真的删除。故 update 是更安全的探测方式。
  *
- * secret 显式拼进 URL，绕过请求拦截器（此时新密钥尚未写入 localStorage）。
+ * secret 显式写入请求头，优先于请求拦截器（此时新密钥尚未写入 localStorage）。
  *
  * 注意：网络/超时等请求异常会向上抛出（不吞掉），以便调用方区分
  * 「密钥错误」与「网络故障」并给出不同提示。空密钥直接返回 false。
@@ -92,8 +93,9 @@ export async function verifyAdminSecret(secret: string): Promise<boolean> {
   const trimmed = secret.trim()
   if (!trimmed) return false
   const { data } = await api.post(
-    `/calendar/events?secret=${encodeURIComponent(trimmed)}`,
+    '/calendar/events',
     { action: 'update', event: { id: '__verify_admin_secret__' } },
+    { headers: { 'X-Admin-Secret': trimmed } },
   )
   return data?.code !== 'not authorized'
 }
