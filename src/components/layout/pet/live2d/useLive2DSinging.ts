@@ -3,20 +3,19 @@
  *
  * 唱歌模式：
  *  - 自动显示 2mic 道具
- *  - ParamMouthOpenY 随节拍振荡（张嘴跟唱）
+ *  - ParamMouthOpenY 按播放时钟采样离线口型轨
  *  - 闭眼/睁眼随机切换（沉浸感）
  *  - 音符粒子 + LRC 歌词气泡
  *  - 头部摇晃
  */
 import { ref, watch, onScopeDispose, type Ref } from 'vue'
+import { requestMouthTrack, sampleMouth } from '@/lib/lip-sync'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { getLyrics, type MusicFile } from '@/api/music'
 import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
 import type { SpeechBubbleApi } from '../useSpeechBubble'
 
-const SINGING_MOUTH_MIN = 0.05
-const SINGING_MOUTH_MAX = 1.6
 const HEAD_SWAY_SPEED = 0.002
 
 export function useLive2DSinging(
@@ -29,17 +28,18 @@ export function useLive2DSinging(
   onSpawnNotes?: (count: number) => void,
 ) {
   const store = useMusicStore()
-  const { hasSignal, startSignalCheck, stopSignalCheck } = useAudioAnalyzer()
+  const { audioEl, hasSignal } = useAudioAnalyzer()
   const isSinging = ref(false)
 
-  let mouthOpen = 0
   let eyeOpen = 1
   let eyeOpenTarget = 1
   let eyeSwitchTimer: ReturnType<typeof setInterval> | null = null
   let headPhase = 0
-  let mouthLerp = 0.08    // 逼近目标值 lerp 系数（随机变化）
-  let mouthTarget = 0     // 当前张嘴目标
-  let mouthHoldTimer = 0  // 张嘴后保持的剩余时间
+  let frames: Uint8Array | undefined
+  let cancelTrack: (() => void) | undefined
+  let unbindMouth: (() => void) | undefined
+  let trackGeneration = 0
+  let loadedVersion: string | null | undefined
   let ticking = false
   let hasLyric = false
   let singingRafId: number | null = null
@@ -63,6 +63,23 @@ export function useLive2DSinging(
     } catch { /* ignore */ }
   }
 
+  // The idle motion can overwrite the mouth. Apply it just before Cubism updates
+  // its drawable vertices, at the existing model frame rate.
+  function updateMouth() {
+    const audio = audioEl.value
+    let open = 0
+    if (audio && !audio.paused && !audio.seeking && !audio.ended &&
+        audio.readyState >= 3 && ticking && !document.hidden) {
+      const t = audio.currentTime
+      if (frames) {
+        if (hasLyric) open = sampleMouth(frames, t)
+      } else if (hasLyric && hasSignal.value) {
+        open = 0.3 + 0.23 * Math.sin(t * 21) // brief fallback during processing
+      }
+    }
+    setParam(modelRef.value, 'ParamMouthOpenY', open)
+  }
+
   function singingTick() {
     const model = modelRef.value
     if (!model || !ticking) return
@@ -71,38 +88,6 @@ export function useLive2DSinging(
     const now = performance.now()
     const dt = lastTickTime ? Math.min(0.1, (now - lastTickTime) / 1000) : 0.016
     lastTickTime = now
-
-    // 张嘴：模拟真实唱歌的吐字随机性
-    if (hasLyric) {
-      mouthHoldTimer -= dt
-      if (mouthHoldTimer <= 0) {
-        // 随机决定下一个动作：张嘴 / 闭嘴 / 微张
-        const r = Math.random()
-        if (r < 0.55) {
-          // 张大口（重音/长音）：0.2~0.8s
-          mouthTarget = 0.5 + Math.random() * 0.5
-          mouthLerp = 0.15 + Math.random() * 0.2
-          mouthHoldTimer = 0.2 + Math.random() * 0.6
-        } else if (r < 0.85) {
-          // 小幅张开（轻音/短音）：0.1~0.4s
-          mouthTarget = 0.15 + Math.random() * 0.35
-          mouthLerp = 0.2 + Math.random() * 0.25
-          mouthHoldTimer = 0.1 + Math.random() * 0.3
-        } else {
-          // 短暂闭嘴（换气/停顿）：0.05~0.25s
-          mouthTarget = 0
-          mouthLerp = 0.1 + Math.random() * 0.15
-          mouthHoldTimer = 0.05 + Math.random() * 0.2
-        }
-        mouthTarget = Math.max(SINGING_MOUTH_MIN, Math.min(SINGING_MOUTH_MAX, mouthTarget * (SINGING_MOUTH_MAX - SINGING_MOUTH_MIN) + SINGING_MOUTH_MIN))
-      }
-    } else {
-      mouthTarget = 0
-      mouthLerp = 0.06
-      mouthHoldTimer = 0
-    }
-    mouthOpen += (mouthTarget - mouthOpen) * (mouthLerp * dt / 0.016) // B15: 帧率补偿
-    setParam(model, 'ParamMouthOpenY', Math.max(0, mouthOpen))
 
     eyeOpen += (eyeOpenTarget - eyeOpen) * (0.05 * dt / 0.016)
     setParam(model, 'ParamEyeLOpen', eyeOpen)
@@ -156,12 +141,31 @@ export function useLive2DSinging(
     }
   }
 
-  async function loadLRC(song: MusicFile | null) {
+  function resetTrack() {
+    ++trackGeneration
+    cancelTrack?.()
+    cancelTrack = undefined
+    frames = undefined
     lyrics = []
+    hasLyric = false
+    loadedFor = ''
+    loadedVersion = undefined
+  }
+
+  function loadMouth(song: MusicFile) {
+    cancelTrack?.()
+    loadedVersion = song.lipSyncVersion
+    cancelTrack = requestMouthTrack(song, data => { frames = data })
+  }
+
+  async function loadTrack(song: MusicFile | null) {
+    resetTrack()
+    const generation = trackGeneration
+    if (song?.hasLyrics) loadMouth(song)
     loadedFor = song?.filename ?? ''
     if (song?.hasLyrics) {
       const text = await getLyrics(song.filename)
-      if (loadedFor === song.filename) {
+      if (generation === trackGeneration && ticking) {
         lyrics = parseLRC(text)
         updateLRC(store.currentTime)
       }
@@ -169,9 +173,17 @@ export function useLive2DSinging(
   }
 
   watch(
-    () => [store.currentSong?.filename] as const,
-    ([fname]) => {
-      if (ticking && fname && fname !== loadedFor) loadLRC(store.currentSong)
+    () => [store.currentSong?.filename, store.currentSong?.lipSyncVersion] as const,
+    ([fname, version]) => {
+      if (!ticking) return
+      if (fname !== loadedFor) {
+        clearIntro()
+        bubble.hide()
+        lastKey = ''
+        void loadTrack(store.currentSong)
+      } else if (version && loadedVersion !== version && store.currentSong?.hasLyrics) {
+        loadMouth(store.currentSong)
+      }
     },
   )
   watch(() => store.currentTime, updateLRC)
@@ -190,6 +202,9 @@ export function useLive2DSinging(
     onSingingEnter()
     ticking = true
     isSinging.value = true
+    const internal = model.internalModel
+    internal.on('beforeModelUpdate', updateMouth)
+    unbindMouth = () => internal.off('beforeModelUpdate', updateMouth)
     startEyeSwitch()
     singingTick()
     showIntro()
@@ -197,15 +212,21 @@ export function useLive2DSinging(
     function scheduleNote() {
       if (!ticking) return
       noteSpawnTimer = setTimeout(() => {
-        if (ticking) { onSpawnNotes?.(3); scheduleNote() }
+        if (!ticking) return
+        if (!document.hidden) onSpawnNotes?.(3)
+        scheduleNote()
       }, 700 + Math.random() * 2000)
     }
     scheduleNote()
-    if (store.currentSong) loadLRC(store.currentSong)
+    if (store.currentSong) void loadTrack(store.currentSong)
   }
 
   function stopSinging() {
     ticking = false
+    unbindMouth?.()
+    unbindMouth = undefined
+    lastTickTime = 0
+    resetTrack()
     if (singingRafId !== null) { cancelAnimationFrame(singingRafId); singingRafId = null }
     if (eyeSwitchTimer) { clearInterval(eyeSwitchTimer); eyeSwitchTimer = null }
     if (noteSpawnTimer) { clearTimeout(noteSpawnTimer); noteSpawnTimer = null }
@@ -219,16 +240,12 @@ export function useLive2DSinging(
     clearIntro()
     bubble.hide()
     lastKey = ''
-    lyrics = []
-    loadedFor = ''
     isSinging.value = false
-    stopSignalCheck()
     onSingingExit()
   }
 
   watch(() => store.isPlaying, (playing) => {
-    if (playing) startSignalCheck()
-    else { stopSignalCheck(); if (ticking) stopSinging() } // immediate 触发时不调 stopSinging（emotion 可能未初始化）
+    if (!playing && ticking) stopSinging()
   }, { immediate: true })
 
   watch(hasSignal, (active) => {
@@ -237,11 +254,13 @@ export function useLive2DSinging(
   })
 
   onScopeDispose(() => {
+    ticking = false
+    unbindMouth?.()
+    resetTrack()
     clearIntro()
     if (singingRafId !== null) { cancelAnimationFrame(singingRafId); singingRafId = null }
     if (eyeSwitchTimer) { clearInterval(eyeSwitchTimer); eyeSwitchTimer = null }
     if (noteSpawnTimer) { clearTimeout(noteSpawnTimer); noteSpawnTimer = null }
-    stopSignalCheck()
   })
   return { startSinging, stopSinging, isSinging, tryResumeSinging: startSinging }
 }

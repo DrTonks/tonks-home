@@ -5,6 +5,8 @@ export interface MusicFile {
   title: string
   artist: string
   hasLyrics?: boolean
+  hasLipSync?: boolean
+  lipSyncVersion?: string | null
   hasCover?: boolean
   coverUrl?: string | null
   coverVersion?: number | null
