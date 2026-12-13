@@ -11,7 +11,7 @@ import SpeechBubble from './pet/SpeechBubble.vue'
 import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
-import { reactionPicker } from '@/lib/petReactions'
+import { findReaction, reactionPicker } from '@/lib/petReactions'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
@@ -238,8 +238,8 @@ function provoke() {
   }, 1000)
 }
 defineExpose({
-  provoke,
-  getCenter: () => ({ x: state.pos.value.x + walk.offsetX() + W / 2, y: state.pos.value.y + H / 2 }),
+  provoke, signal,
+  getCenter: () => ({ x: state.pos.value.x + walk.offsetX() + W / 2, y: state.pos.value.y + walk.offsetY() + H / 2 }),
 })
 
 // ===== 右键菜单 =====
@@ -281,6 +281,44 @@ const walk = usePetWalk(
 const autonomy = usePetAutonomy(state, walk, lyrics,
   () => walkBlocked() || ctxMenuShow.value || bubble.visible.value,
 )
+// Only the bubble opened by a background click turns the next click into
+// a summons. A scheduled glance or another conversation owns its own bubble.
+let curiousRevision = -1
+let curiousTimer: ReturnType<typeof setTimeout> | undefined
+function clearCuriosity() {
+  clearTimeout(curiousTimer)
+  if (bubble.visible.value && bubble.revision.value === curiousRevision) bubble.hide()
+  curiousRevision = -1
+}
+function signal(x: number, y: number, double: boolean) {
+  clearTimeout(curiousTimer)
+  const curious = bubble.visible.value && bubble.revision.value === curiousRevision
+  const available = () => !disposed && !document.hidden && !walk.busy.value &&
+    !ctxMenuShow.value && !petEnv.isMusicPlaying && !document.querySelector('dialog[open],[role="dialog"][data-state="open"]')
+  if (!available()) return false
+  if (double || curious) {
+    clearCuriosity()
+    walk.summon({ x, y })
+    return true
+  }
+  const idle = () => available() && !state.tracking.value && !state.walking.value &&
+    !walk.pending.value && !bubble.visible.value && !state.turnDirection.value
+  if (idle()) curiousTimer = setTimeout(() => {
+    if (!idle()) return
+    // Deliberate clicks are independent of the random idle sticker history.
+    const image = findReaction('static', 'quiet_think')
+    if (image && bubble.sayReply({ text: '', image, imageOnlyMs: 1950 }, false, true)) {
+      curiousRevision = bubble.revision.value
+    }
+  }, 540)
+  return false
+}
+onMounted(() => document.addEventListener('visibilitychange', clearCuriosity))
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', clearCuriosity)
+  clearCuriosity()
+})
+
 const offerNews = useIdleNews('static', bubble, () =>
   disposed || state.mood.value !== 'idle' || !canDailyTalk() || state.dragging.value ||
   walkBlocked() || walk.pending.value || ctxMenuShow.value || petEnv.isMusicPlaying,

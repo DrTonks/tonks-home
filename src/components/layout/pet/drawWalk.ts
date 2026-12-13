@@ -1,6 +1,6 @@
 // Keep the three-quarter view of turnside.png, including both eyes.
 // All paths are in its original 150 × 228 space, with the sole near y=224.
-import { ankleOffset, SIDE_SCALE, FRAME_H, FRAME_W, type Foot, type Pose } from './gait'
+import { bootPlacement, TURN_FIT_X, TURN_FIT_Y, FRAME_H, FRAME_W, type Foot, type Pose } from './gait'
 import { turnHairPath } from './petHair'
 
 const hairMask = new Path2D(turnHairPath())
@@ -96,22 +96,20 @@ function layer(c: Pen, image: Image, path: Path2D, x: number, y: number, angle: 
   c.restore()
 }
 
-function segment(c: Pen, front: Image, y: number, x1: number, y1: number, x2: number, y2: number) {
+function segment(c: Pen, turn: Image, near: boolean, thigh: boolean, x1: number, y1: number, x2: number, y2: number) {
   c.save()
   c.translate(x1, y1)
   c.rotate(-Math.atan2(x2 - x1, y2 - y1))
-  c.drawImage(front, 54, y, 18, 17, -9, -1, 18, Math.hypot(x2 - x1, y2 - y1) + 2)
+  // Avoid the coat edges and keep each strip aligned with its own boot centre.
+  c.drawImage(turn, near ? 68 : 88, thigh ? 178 : 195, 17, thigh ? 18 : 14,
+    near ? -6 : -10, -1, 17, Math.hypot(x2 - x1, y2 - y1) + 2)
   c.restore()
 }
 
 // Bend the supporting knee after contact and lead the swinging leg with its knee.
-function leg(c: Pen, front: Image, side: Image, foot: Foot, near: boolean, y: number, shift: number, load: number, pivotStep: number) {
-  const hip = (near ? 76 + 5 * foot.travel : 95 - 6 * foot.travel) + shift
-  const ankle = ankleOffset(foot)
-  const ax = (near ? 76 + 5 * foot.travel : 95 - 9 * foot.travel) +
-    foot.x * SIDE_SCALE + ankle.x - (near ? 12 : 8) * pivotStep
-  const ay = 215 - foot.lift + ankle.y - (near ? 0 : 2 * foot.travel) -
-    (near ? 2 : 0) * Math.sin(Math.PI * pivotStep)
+function leg(c: Pen, turn: Image, side: Image, foot: Foot, near: boolean, y: number, shift: number, load: number, pivotStep: number) {
+  const hip = (near ? 74 + 7 * foot.travel : 98 - 9 * foot.travel) + shift
+  const { x: ax, y: ay } = bootPlacement(foot, near, pivotStep)
   const len = Math.hypot(ax - hip, ay - y)
   const bend = .6 * foot.travel + .98 * foot.lift + 3.4 * load + 7 * Math.max(0, foot.pitch)
   const kx = (hip + ax) / 2 + bend * (ay - y) / len
@@ -120,12 +118,22 @@ function leg(c: Pen, front: Image, side: Image, foot: Foot, near: boolean, y: nu
   c.arc(kx, ky, 8.7, 0, 2 * Math.PI)
   c.fillStyle = '#2b202b'
   c.fill()
-  segment(c, front, 178, hip, y, kx, ky)
-  segment(c, front, 193, kx, ky, ax, ay)
+  segment(c, turn, near, true, hip, y, kx, ky)
+  segment(c, turn, near, false, kx, ky, ax, ay)
   c.save()
   c.translate(ax, ay)
   c.rotate(foot.pitch)
-  c.drawImage(side, 59, 207, 32, 16, -10, -8, 20 + 8 * foot.travel, 16)
+  // Use the matching toe from the standing sprite as the foot plants.
+  // The profile toe only comes forward during the swing.
+  if (foot.travel < 1) {
+    // Fade the exposed edge below the profile sole before it leaves the frame.
+    c.globalAlpha = Math.min(1, (1 - foot.travel) * 4)
+    c.drawImage(turn, near ? 64 : 88, 209, 20, 17, -10, -8, 20, 17)
+  }
+  if (foot.travel > 0) {
+    c.globalAlpha = foot.travel
+    c.drawImage(side, 59, 207, 32, 16, -10, -8, 20 + 8 * foot.travel, 16)
+  }
   c.restore()
 }
 
@@ -158,19 +166,45 @@ export function drawProfile(c: Pen, front: Image, side: Image, pose: Pose, turn:
     c.restore()
     return
   }
+  c.translate(FRAME_W / 2 * (1 - TURN_FIT_X), 0)
+  c.scale(TURN_FIT_X, TURN_FIT_Y)
   const pivotStep = (1 - Math.abs(yaw)) * 2
   const { near, far, rise, sway, load, lean, hair, hem } = pose
+  // At rest use the very same frame as cursor tracking, including its hair mask.
+  if (!pivotStep && !lean && !near.x && !far.x && !sway && !load) {
+    c.clip(hairMask, 'evenodd')
+    c.drawImage(turn, 0, 0)
+    c.restore()
+    return
+  }
+  const stride = Math.max(near.travel, far.travel)
   const shoulderLead = 11 * pivotStep
   const shift = pose.shift - shoulderLead
   const dy = 2 - rise
   // Inner lining stays behind both legs as the hem swings open.
   c.fillStyle = '#27222d'
   c.beginPath()
-  c.ellipse(84 + shift, 181 + dy, 33, 24, 0, 0, Math.PI * 2)
+  c.ellipse(84 + shift, 181 + dy, 33, 30 - 6 * stride, 0, 0, Math.PI * 2)
   c.fill()
+  // Keep the lining and the tails of the coat behind both ankles.
+  c.fillStyle = '#100e17'
+  c.fillRect(81 + shift, 181 + dy, 10, 29 - 6 * stride)
+  c.drawImage(turn, 53, 196, 15, 16, 53 + shift, 196 + dy, 15, 16)
+  c.drawImage(turn, 106, 196, 12, 16, 106 + shift, 196 + dy, 12, 16)
   // Mirror the whole rig in the caller. Legs and elbows swing in opposition.
-  leg(c, shaded(front), shaded(side), far, false, 175 + dy, shift, load, pivotStep)
-  leg(c, front, side, near, true, 175 + dy, shift, load, pivotStep)
+  leg(c, turn, shaded(side), far, false, 175 + dy, shift, load, pivotStep)
+  leg(c, turn, side, near, true, 175 + dy, shift, load, pivotStep)
+  // Once both ankles are within two pixels of home, ease the inner seams
+  // back to the unbent fabric. Keep the silhouette and toes on the rig.
+  if (!pivotStep) {
+    const gap = Math.max(Math.abs(near.x), Math.abs(far.x), near.lift, far.lift,
+      Math.abs(near.pitch) * 10, Math.abs(far.pitch) * 10, 50 * Math.abs(lean))
+    if (gap < 2) {
+      c.globalAlpha = 1 - gap / 2
+      c.drawImage(turn, 68, 177, 38, 33, 68, 177, 38, 33)
+      c.globalAlpha = 1
+    }
+  }
   c.translate(83 + shift, 175 + dy)
   c.rotate(lean)
   c.translate(-83, -175)
@@ -193,7 +227,7 @@ export function drawProfile(c: Pen, front: Image, side: Image, pose: Pose, turn:
   c.fillRect(106, 154, 7, 33)
   layer(c, turn, cuff, 111, 137, -.72 * ARM_SWING * sway)
   layer(c, turn, coat, 83, 143, hem - .25 * lean)
-  layer(c, turn, sleeve, 55, 137, -.055 + ARM_SWING * sway)
+  layer(c, turn, sleeve, 55, 137, -.055 * stride + ARM_SWING * sway)
   layer(c, turn, shirt, 83, 125, 0)
   // Turn the neck back by the torso angle so the eyes remain level.
   c.translate(83, 110)

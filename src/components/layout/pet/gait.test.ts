@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { ankleOffset, planStroll, duration, gait, LEAD_MS, settle, STEP, STEP_MS } from './gait'
+import { ankleOffset, bootPlacement, SIDE_SCALE, TURN_FIT_X, TURN_FIT_Y, planStroll, duration, gait, LEAD_MS, settle, STEP, STEP_MS } from './gait'
 
 describe('right walk contacts', () => {
+  it('returns both boots to the half-turn artwork after a walk or interruption', () => {
+    for (let steps = 1; steps <= 7; steps++) {
+      const interrupted = settle(gait(LEAD_MS + .45 * STEP_MS, steps), 115)
+      for (const pose of [gait(0, steps), gait(duration(steps), steps), interrupted]) {
+        for (const near of [true, false]) {
+          const foot = near ? pose.near : pose.far
+          const boot = bootPlacement(foot, near, 0)
+          expect(foot.travel).toBe(0)
+          expect(boot.x).toBeCloseTo(near ? 74 : 98)
+          expect(boot.y).toBeCloseTo(217)
+          expect((boot.y + 7) * TURN_FIT_Y * 195 / 226).toBeCloseTo(224 * 195 / 228)
+        }
+      }
+    }
+  })
+
   it('keeps each planted shoe at its contact point through the whole step', () => {
     let worstSlip = 0
     let smallestAdvance = Infinity
@@ -13,9 +29,12 @@ describe('right walk contacts', () => {
           const foot = i % 2 === 0 ? pose.far : pose.near
           const pivot = foot.pitch > 0 ? 8 + 6 * foot.travel : -7
           const ankle = ankleOffset(foot)
+          const boot = bootPlacement(foot, i % 2 === 1, 0)
+          const planted = bootPlacement({ ...foot, x: 0 }, i % 2 === 1, 0)
+          const slip = (boot.x - planted.x) * TURN_FIT_X + (pose.distance - i * STEP) * SIDE_SCALE
           const contactX = ankle.x + pivot * Math.cos(foot.pitch) - 7 * Math.sin(foot.pitch)
           const contactY = ankle.y + pivot * Math.sin(foot.pitch) + 7 * Math.cos(foot.pitch)
-          worstSlip = Math.max(worstSlip, Math.abs(pose.distance + foot.x - i * STEP),
+          worstSlip = Math.max(worstSlip, Math.abs(slip), Math.abs(pose.distance + foot.x - i * STEP),
             Math.abs(foot.lift), Math.abs(contactX - pivot), Math.abs(contactY - 7))
           smallestAdvance = Math.min(smallestAdvance, pose.distance - previous)
           previous = pose.distance

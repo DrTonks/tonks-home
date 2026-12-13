@@ -43,7 +43,11 @@ function getPetCenter(): { x: number; y: number } {
   const center = (petEnv.activePetType === 'static' ? desktopPetRef.value : live2DPetRef.value) as any
   return center?.getCenter?.() ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 }
 }
-defineExpose({ provoke, getPetCenter })
+function signal(x: number, y: number, double: boolean) {
+  if (petEnv.activePetType === 'static') return desktopPetRef.value?.signal(x, y, double)
+}
+
+defineExpose({ provoke, getPetCenter, signal })
 
 function onRageStart() { emit('rageStart') }
 function onRage() { emit('rage') }

@@ -30,7 +30,7 @@ afterEach(() => {
 
 function setup() {
   const motion = Object.assign(new EventTarget(), { matches: false })
-  const viewport = Object.assign(new EventTarget(), { innerWidth: 1500, matchMedia: () => motion })
+  const viewport = Object.assign(new EventTarget(), { innerWidth: 1500, innerHeight: 900, matchMedia: () => motion })
   vi.stubGlobal('window', viewport)
   vi.stubGlobal('document', Object.assign(new EventTarget(), {
     hidden: false, hasFocus: () => true, querySelector: () => null,
@@ -109,7 +109,7 @@ describe('automatic walks', () => {
     const { state, auto, occupied, motion } = setup()
     state.t.turnOneShot = vi.fn()
     state.turnDirection.value = 'left'
-    Object.assign(state.c, { hasPointer: true, mouseX: state.pos.value.x - 100 })
+    Object.assign(state.c, { hasPointer: true, mouseX: state.pos.value.x - 100, mouseY: state.pos.value.y + W / 2 })
     expect(auto.canApproach()).toBe(false)
     state.c.mouseX = 50
     expect(auto.canApproach()).toBe(true)
@@ -125,7 +125,7 @@ describe('automatic walks', () => {
 
   it('repeats only during a stationary glance and stops at a safe distance', () => {
     const { state, auto, start } = setup()
-    Object.assign(state.c, { hasPointer: true, mouseX: 150, mouseLastMove: 0 })
+    Object.assign(state.c, { hasPointer: true, mouseX: 150, mouseY: state.pos.value.y, mouseLastMove: 0 })
     state.t.turnOneShot = vi.fn()
     state.turnDirection.value = 'left'
     env.nextStrollAt = 180000
@@ -138,6 +138,28 @@ describe('automatic walks', () => {
     state.t.turnOneShot = null
     expect(start.mock.calls[0][0].valid()).toBe(false)
     expect(auto.check(29000, true, true)).toBe(false)
+  })
+
+  it('reserves the pointer column even when an idle stroll will change height', () => {
+    const { state, auto, start } = setup()
+    state.pos.value = { x: 500, y: 400 }
+    Object.assign(state.c, { hasPointer: true, mouseX: 700, mouseY: 100 })
+    expect(auto.check(75000, false)).toBe(true)
+    expect(start.mock.calls[0][0].direction).toBe(-1)
+  })
+
+  it('keeps climbing after running out of horizontal steps without entering the pointer margin', () => {
+    const { state, auto } = setup()
+    state.pos.value = { x: 576, y: 300 }
+    Object.assign(state.c, { hasPointer: true, mouseX: 800, mouseY: 10 })
+    state.t.turnOneShot = vi.fn()
+    state.turnDirection.value = 'right'
+    expect(auto.canApproach()).toBe(true)
+    state.c.mouseX = 760
+    expect(auto.canApproach()).toBe(false)
+    state.c.mouseX = 800
+    state.c.mouseY = 400
+    expect(auto.canApproach()).toBe(false)
   })
 
   it('uses manual routes for idle walks, but keeps the music window short', () => {

@@ -2,6 +2,7 @@ import { onMounted, onScopeDispose, watch, type Ref } from 'vue'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { H, W, type PetState } from './state'
+import { landingY } from './petJourney'
 import { planStroll, type Stroll } from './gait'
 import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
 
@@ -56,17 +57,28 @@ export function usePetAutonomy(
       )
   }
 
+  function approachPlan(random = Math.random) {
+    const { x, y } = state.pos.value
+    const { mouseX, mouseY } = state.c
+    // There may still be vertical distance after the last horizontal step.
+    if (landingY(y, mouseY, window.innerHeight) !== y && (mouseX <= x - safeGap || mouseX >= x + W + safeGap)) {
+      const direction = mouseX < x ? -1 as const : 1 as const
+      return { direction, count: 1 }
+    }
+    return planAutoWalk('cursor', x, mouseX, window.innerWidth, random)
+  }
+
   function canApproach() {
-    const { c, t, pos } = state
+    const { c, t } = state
     if (!t.turnOneShot || !c.hasPointer || !state.turnDirection.value || music.isPlaying ||
         state.singingState.value || state.dragging.value || state.mood.value !== 'idle' || occupiedNow()) return false
     // Check space without rolling the actual step count before the pet sets off.
-    return !!planAutoWalk('cursor', pos.value.x, c.mouseX, window.innerWidth, () => 0)
+    return !!approachPlan(() => 0)
   }
 
   function userInput() {
     lastInput = performance.now()
-    if (walk.automatic.value) walk.stop()
+    if (walk.automatic.value || (motion.matches && (state.walking.value || walk.pending.value))) walk.stop()
   }
 
   function resetIdle() {
@@ -109,8 +121,8 @@ export function usePetAutonomy(
     // The music controls can sit directly below the pet. Only reserve a
     // corridor at the pointer's x coordinate when we could actually cover it.
     const sameRow = c.mouseY >= y - 16 && c.mouseY <= y + H + 16
-    const cursor = c.hasPointer && (sameRow || kind === 'cursor') ? c.mouseX : null
-    const path = planAutoWalk(kind, x, cursor, window.innerWidth)
+    const cursor = c.hasPointer && (sameRow || kind !== 'interlude') ? c.mouseX : null
+    const path = kind === 'cursor' ? approachPlan() : planAutoWalk(kind, x, cursor, window.innerWidth)
     if (!path) return false
     const glance = state.t.turnOneShot
     const valid = () => !occupiedNow() &&

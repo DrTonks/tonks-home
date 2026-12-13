@@ -39,7 +39,11 @@ function triggerCenterRipple() {
   rippleRef.value?.triggerCenter()
 }
 
-defineExpose({ triggerCenterRipple })
+function triggerRipple(x: number, y: number) {
+  rippleRef.value?.triggerAt(x, y)
+}
+
+defineExpose({ triggerCenterRipple, triggerRipple })
 
 watch(() => props.ringsOpacity, async (opacity) => {
   if (ringsUnmountTimer) {

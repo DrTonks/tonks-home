@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useClickHalo } from '@/useClickHalo'
 import publicProfile from '@/config/public-profile.json'
 import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
@@ -280,6 +281,36 @@ function preloadDesktopBackgrounds(retry = false) {
   })
 }
 
+const showHalo = useClickHalo()
+
+// Match the empty surface itself, never a control nested inside it.
+// New cards and popups opt out automatically.
+function isWallpaperEvent(event: MouseEvent) {
+  if (event.defaultPrevented ||
+      event.button !== 0 || !event.detail || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey ||
+      ('pointerType' in event && event.pointerType !== 'mouse') ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false
+  const target = event.target
+  return target === event.currentTarget ||
+    (target instanceof Element && target.matches('.region-anchor, [data-wallpaper-space]'))
+}
+
+// Edge may create a range even on an empty background. Stop the second
+// press before selection starts, without touching card text or drag selection.
+function preventWallpaperSelection(event: MouseEvent) {
+  if (event.detail >= 2 && isWallpaperEvent(event)) event.preventDefault()
+}
+
+function onWallpaperClick(event: MouseEvent) {
+  if (!isWallpaperEvent(event) || window.getSelection()?.isCollapsed === false) return
+  const { clientX: x, clientY: y } = event
+  showHalo(x, y)
+  if (isMobile.value || !isExpanded.value || isCollapsing.value) return
+  const double = event.detail % 2 === 0
+  const called = petRef.value?.signal(x, y, double)
+  if ((double || called) && !theme.isDark) backgroundLayerRef.value?.triggerRipple(x, y)
+}
+
 onMounted(() => {
   detectMobile()
   window.addEventListener('resize', onResize)
@@ -318,7 +349,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="relative w-full min-h-dvh overflow-hidden bg-background isolate">
+  <main class="relative w-full min-h-dvh overflow-hidden bg-background isolate"
+    @mousedown="preventWallpaperSelection" @click="onWallpaperClick">
     <BackgroundLayer
       ref="backgroundLayerRef"
       v-if="!theme.isDark"
@@ -354,7 +386,7 @@ onBeforeUnmount(() => {
     <!-- 桌面端：5 区域环绕 -->
     <template v-if="!isMobile">
       <!-- 音频可视化：环形频谱，环住头像 -->
-      <div v-if="!rageShutdown" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
+      <div v-if="!rageShutdown" data-wallpaper-space class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
         <AudioVisualizer :size="360" :inner-radius="72" :bar-max-length="75" />
       </div>
 
@@ -465,6 +497,7 @@ onBeforeUnmount(() => {
     <!-- 移动端：纵向卡片栈 + 背景图（暗色隐藏照片，露出 Galaxy 星空） -->
     <div
       v-else
+      data-wallpaper-space
       class="relative min-h-dvh flex flex-col items-center gap-4 px-4 py-8 sm:py-12"
     >
       <div v-if="!theme.isDark" v-wallpaper="wallpaper(PHONE_WALLPAPER)"

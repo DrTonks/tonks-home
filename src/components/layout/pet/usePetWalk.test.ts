@@ -326,6 +326,7 @@ describe('desktop pet walk lifecycle', () => {
     const { state, walk, frame, random, visibleX, front } = mountWalk()
     state.pos.value.x = 600
     state.c.hasPointer = true
+    state.c.mouseY = state.pos.value.y + H / 2
     state.c.mouseX = 1200
     random.mockReturnValue(0)
     await walk.start()
@@ -343,6 +344,7 @@ describe('desktop pet walk lifecycle', () => {
     expect(front).toHaveBeenCalledTimes(2)
     frame(CROSS_MS)
     expect(yaw()).toBe(-.5)
+    state.c.mouseY = state.pos.value.y + H / 2
     state.c.mouseX = 1200
     frame(50)
     frame(190)
@@ -357,6 +359,7 @@ describe('desktop pet walk lifecycle', () => {
     const { state, walk, frame, random, visibleX, front } = mountWalk()
     state.pos.value.x = 600
     state.c.hasPointer = true
+    state.c.mouseY = state.pos.value.y + H / 2
     state.c.mouseX = 1200
     random.mockReturnValue(0)
     await walk.start()
@@ -364,6 +367,7 @@ describe('desktop pet walk lifecycle', () => {
     const x = visibleX()
     state.c.mouseX = 100
     frame(350)
+    state.c.mouseY = state.pos.value.y + H / 2
     state.c.mouseX = 1200
     frame(85)
     frame(645)
@@ -455,4 +459,75 @@ describe('desktop pet walk lifecycle', () => {
     expect(visibleX()).toBe(x)
     expect(walk.steps.value).toBe(steps)
   })
+})
+
+describe('summoning a moving pet', () => {
+  it('uses the last call made in flight and lands before turning', async () => {
+    const { state, walk, frame, frames, visibleX } = mountWalk()
+    state.pos.value = { x: 420, y: 550 }
+    walk.summon({ x: 1450, y: 40 })
+    await vi.dynamicImportSettled()
+    frame(400)
+    const x = visibleX()
+    expect(walk.offsetY()).toBeLessThan(0)
+    walk.summon({ x: 950, y: 375 })
+    walk.summon({ x: 100, y: 770 })
+    frame(50)
+    expect(visibleX()).toBeGreaterThan(x)
+    frame(550)
+    expect(visibleX()).toBeCloseTo(496)
+    frame(10000)
+    expect(state.pos.value).toEqual({ x: 114, y: 672.5 })
+    expect(frames.size).toBe(0)
+  })
+
+  it('brakes on foot before changing direction', async () => {
+    const { state, walk, frame, visibleX } = mountWalk()
+    state.pos.value = { x: 420, y: 300 }
+    walk.summon({ x: 1450, y: 330 })
+    await vi.dynamicImportSettled()
+    frame(900)
+    const x = visibleX()
+    expect(x).toBeGreaterThan(420)
+    walk.summon({ x: 200, y: 300 })
+    frame(16)
+    frame(120)
+    expect(visibleX()).toBeCloseTo(x)
+    frame(10000)
+    expect(state.pos.value).toEqual({ x: 214, y: 300 })
+  })
+
+  it('keeps a double-click during automatic stop and cancels on hide', async () => {
+    const { state, walk, frame, hide, frames } = mountWalk()
+    state.pos.value = { x: 420, y: 400 }
+    await walk.start({ kind: 'idle', direction: 1, count: 3, valid: () => true })
+    frame(370)
+    walk.stop()
+    frame(130)
+    walk.summon({ x: 1200, y: 710 })
+    expect(walk.automatic.value).toBeUndefined()
+    frame(200)
+    frame(12000)
+    expect(state.pos.value).toEqual({ x: 1056, y: 612.5 })
+    walk.summon({ x: 100, y: 50 })
+    frame(430)
+    hide()
+    expect(walk.offsetY()).toBe(0)
+    expect(frames.size).toBe(0)
+  })
+})
+
+it('preserves the pause and return leg after a change of height', async () => {
+  const { state, frame, walk, visibleX } = mountWalk()
+  state.pos.value = { x: 400, y: 80 }
+  Object.assign(state.c, { hasPointer: true, mouseX: 1100, mouseY: 740 })
+  await walk.start({ kind: 'idle', direction: 1, count: 4,
+    next: { direction: -1, count: 2, wait: 1200 }, valid: () => true })
+  frame(4000)
+  expect(visibleX()).toBeCloseTo(400 + 4 * stride)
+  frame(1200)
+  frame(4000)
+  expect(state.pos.value.x).toBeCloseTo(400 + 2 * stride)
+  expect(state.pos.value.y).toBeCloseTo(740 - H / 2)
+  expect(state.walking.value).toBe(false)
 })

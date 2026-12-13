@@ -331,7 +331,15 @@ function triggerCenter() {
   addImpulse(simWidth / 2, simHeight / 2)
 }
 
-defineExpose({ triggerCenter })
+function triggerAt(x: number, y: number) {
+  if (reducedMotion || document.hidden || !layerRef.value) return
+  const bounds = layerRef.value.getBoundingClientRect()
+  if (bounds.width && bounds.height) {
+    addImpulse((x - bounds.left) * simWidth / bounds.width, (y - bounds.top) * simHeight / bounds.height)
+  }
+}
+
+defineExpose({ triggerCenter, triggerAt })
 
 function randomBetween(min: number, max: number) {
   return min + Math.random() * (max - min)

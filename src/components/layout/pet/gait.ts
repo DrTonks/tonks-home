@@ -102,6 +102,25 @@ export function settle(pose: Pose, ms: number): Pose {
   }
 }
 
+// turnside.png is 150 × 228, while the walk canvas (150 × 226) fills
+// the 130 × 195 pet box. Match the static frame's object-fit: contain.
+export const TURN_FIT_X = FRAME_W * (195 / 130) / 228
+export const TURN_FIT_Y = FRAME_H / 228
+
+export function bootPlacement(foot: Foot, near: boolean, pivot: number) {
+  const ankle = ankleOffset(foot)
+  // The centres of the two standing shoes are at x=74 and x=98.
+  const restX = near ? 74 : 98
+  const walkingX = near ? 81 : 86
+  const x = restX + (walkingX - restX) * foot.travel - 12 * pivot
+  return {
+    // Stride is measured in the walk canvas, independent of sprite padding.
+    x: x + foot.x * SIDE_SCALE / TURN_FIT_X + ankle.x,
+    y: 217 - foot.lift + ankle.y - (near ? 0 : 2 * foot.travel) -
+      (near ? 2 : 0) * Math.sin(Math.PI * pivot),
+  }
+}
+
 // A planted shoe rolls around its heel or toe, never around its centre.
 // The contact point (pivot, 7) stays in place while the ankle moves.
 export function ankleOffset(foot: Foot) {

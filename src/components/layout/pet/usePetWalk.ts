@@ -3,6 +3,8 @@ import { type PetState, W, H, FRAMES, TURN_FRAME_PATH } from './state'
 import { clampPetPosition } from './usePetPlacement'
 import { planStroll, type Stroll, duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, turnAt, CROSS_MS, TURN_MS, REST_MS, type Pose } from './gait'
 
+import { landingY, planJourney, sampleJourney, type Point } from './petJourney'
+
 const scaleX = W * SIDE_SCALE / FRAME_W
 export const stride = STEP * scaleX
 export type AutoWalk = Stroll & {
@@ -61,6 +63,9 @@ export function usePetWalk(
   let generation = 0
   let raf = 0
   let startX = 0
+  let startY = 0
+  let offsetY = 0
+  let destination: Point | undefined
   let offset = 0
   let lastPose: Pose | null = null
   let facing = 0
@@ -68,14 +73,16 @@ export function usePetWalk(
 
   function commitPosition() {
     if (root.value) root.value.style.translate = ''
-    if (!offset) return
+    if (!offset && !offsetY) return
     // Placement may have clamped state.pos already on resize. Apply the
     // translation to its original base, then clamp the visible position.
-    state.pos.value = clampPetPosition(startX + offset, state.pos.value.y, W, H)
+    state.pos.value = clampPetPosition(startX + offset, startY + offsetY, W, H)
     offset = 0
+    offsetY = 0
   }
 
   function finish() {
+    destination = undefined
     generation++
     pending.value = false
     const reason = automatic.value?.kind
@@ -98,15 +105,28 @@ export function usePetWalk(
   // Commit before pointer capture so the grab origin is the visible position.
   // Only the costume continues returning to front, never the horizontal motion.
   function stop() {
+    destination = undefined
     if (pending.value) finish()
     if (!state.walking.value || interrupt) return
     commitPosition()
     interrupt = { at: performance.now(), pose: lastPose, facing }
   }
 
+  function summon(point: Point) {
+    if (isBusy() || document.hidden) return
+    // A pointerdown can already be closing an idle/cursor step. Keep the
+    // newest target through that handoff; drag, resize and hide still cancel.
+    if (automatic.value && !interrupt) stop()
+    // The queued command now belongs to the user. Further pointer motion
+    // must not cancel it through the interrupted automatic walk's listener.
+    if (interrupt) automatic.value = undefined
+    destination = point
+    if (!pending.value && !state.walking.value) void start()
+  }
+
   async function start(request?: AutoWalk) {
     const room = () => request ? (request.direction === 1 ? right.value : left.value) : steps.value
-    if (pending.value || state.walking.value || isBusy(request) || room() < 1 || document.hidden) return
+    if (pending.value || state.walking.value || isBusy(request) || (!destination && room() < 1) || document.hidden) return
     const token = ++generation
     automatic.value = request
     pending.value = true
@@ -116,14 +136,27 @@ export function usePetWalk(
       rig = assets
       const ctx = canvas.value?.getContext('2d')
       if (!ctx) throw new Error('Missing pet canvas')
-      if (room() < 1 || isBusy(request) || document.hidden || !root.value) return
+      if ((!destination && room() < 1) || isBusy(request) || document.hidden || !root.value) return
       const element = root.value
       startX = state.pos.value.x
+      startY = state.pos.value.y
       const route: Stroll = request
         ? { ...request, count: Math.min(room(), request.count) }
         : planStroll(left.value, right.value)
       let { direction, count, next } = route
       let origin = 0
+      let journey: ReturnType<typeof planJourney> | undefined
+      let braking: { time: number; pose: Pose } | undefined
+      let landAt = 0
+      const { c } = state
+      if (!destination && request?.kind !== 'interlude' && c.hasPointer &&
+          !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches &&
+          landingY(startY, c.mouseY, window.innerHeight) !== startY) {
+        const cursor = request?.kind === 'cursor'
+        journey = planJourney({ x: startX, y: startY }, {
+          x: cursor ? c.mouseX : startX + W / 2 + direction * count * stride, y: c.mouseY,
+        }, stride, window.innerWidth, window.innerHeight, cursor ? 'cursor' : 'stroll')
+      }
       let resting: {
         at: number; until: number; from: number; gaze: number
         candidate: number; since: number; followed: boolean
@@ -160,10 +193,11 @@ export function usePetWalk(
         if (angle < -.5) ctx!.restore()
       }
 
-      function move(x: number) {
-        if (offset === x) return
+      function move(x: number, y = offsetY) {
+        if (offset === x && offsetY === y) return
         offset = x
-        element.style.translate = `${x}px 0`
+        offsetY = y
+        element.style.translate = `${x}px ${y}px`
       }
 
       function sampleGaze() {
@@ -171,6 +205,66 @@ export function usePetWalk(
         const dx = mouseX - (startX + offset + W / 2)
         if (!hasPointer || Math.abs(dx) < W * .2) return 0
         return Math.sign(dx) * glanceAngle
+      }
+
+      function pauseBetweenLegs(time: number, wait: number) {
+        const gaze = sampleGaze()
+        resting = { at: time, until: time + wait, from: direction, gaze,
+          candidate: gaze, since: time, followed: false }
+      }
+
+      // The latest call replaces any earlier destination. Finish only the
+      // current jump, or brake on the current walking pose before turning.
+      function redirect(time: number) {
+        if (!destination || landAt > time) return false
+        if (lastPose && !landAt && !braking) braking = { time, pose: lastPose }
+        if (braking && time < braking.time + 115) {
+          paint(facing, settle(braking.pose, time - braking.time))
+          return true
+        }
+        if (journey && landAt) {
+          const landed = sampleJourney(journey, landAt - begin - TURN_MS, stride)
+          move(landed.x - startX, landed.y - startY)
+        }
+        journey = planJourney({ x: startX + offset, y: startY + offsetY }, destination,
+          stride, window.innerWidth, window.innerHeight)
+        destination = undefined
+        landAt = 0
+        braking = undefined
+        resting = undefined
+        next = undefined
+        initial = painted ? facing : initial
+        direction = journey.side === 1 ? 1 : -1
+        startAt = time
+        begin = time + (initial * direction < 0 ? CROSS_MS : 0)
+        nextFrame = 0
+        return false
+      }
+
+      function advanceJourney(time: number, path: ReturnType<typeof planJourney>) {
+        const elapsed = time - begin - TURN_MS
+        if (elapsed < 0) {
+          paint(turnAt(initial, direction, time - startAt))
+          return
+        }
+        if (elapsed < path.total && time + 1 < nextFrame) return
+        nextFrame = time - nextFrame >= frameInterval ? time + frameInterval : nextFrame + frameInterval
+        const frame = sampleJourney(path, elapsed, stride)
+        landAt = frame.landAt ? begin + TURN_MS + frame.landAt : 0
+        move(frame.x - startX, frame.y - startY)
+        if (frame.pose) {
+          paint(direction, frame.pose)
+          return
+        }
+        if (next) {
+          paint(direction)
+          journey = undefined
+          pauseBetweenLegs(time, next.wait)
+          return
+        }
+        const keep = request?.kind === 'cursor' && state.turnDirection.value
+        paint(keep ? direction : turnAt(direction, 0, elapsed - path.total))
+        if (elapsed >= path.total + TURN_MS) finish()
       }
 
       function tick(now: number) {
@@ -184,9 +278,19 @@ export function usePetWalk(
             ? state.turnDirection.value === 'left' ? -1 : state.turnDirection.value === 'right' ? 1 : 0
             : 0
           const pivot = from * target < 0 ? CROSS_MS : 0
-          if ((!from && !target) || close >= planted + pivot + 95) { finish(); return }
+          if ((!from && !target) || close >= planted + pivot + 95) {
+            const queued = destination
+            finish()
+            if (queued) summon(queued)
+            return
+          }
           if (pose && close < planted) paint(from, settle(pose, close))
           else paint(turnAt(from, target, close - planted, 95))
+        } else if (redirect(now)) {
+          // Decelerating to the new route.
+        } else if (journey) {
+          advanceJourney(now, journey)
+          if (!state.walking.value) return
         } else if (resting && next) {
           // Let the first glance settle. Follow at most one deliberate change,
           // leaving time to finish the pivot before taking another step.
@@ -227,9 +331,7 @@ export function usePetWalk(
             paint(keepSide ? direction : turnAt(direction, 0, elapsed - end + TURN_MS))
             if (elapsed >= end) {
               if (!next) { finish(); return }
-              const gaze = sampleGaze()
-              resting = { at: now, until: now + next.wait, from: direction, gaze,
-                candidate: gaze, since: now, followed: false }
+              pauseBetweenLegs(now, next.wait)
             }
           } else if (!lastPose || now + 1 >= nextFrame) {
             // Sample the current pose; don't replay skipped frames after a stall.
@@ -250,7 +352,10 @@ export function usePetWalk(
     } finally {
       if (token === generation) {
         pending.value = false
-        if (!state.walking.value) automatic.value = undefined
+        if (!state.walking.value) {
+          automatic.value = undefined
+          destination = undefined
+        }
       }
     }
   }
@@ -267,5 +372,5 @@ export function usePetWalk(
     document.removeEventListener('visibilitychange', visibility)
     finish()
   })
-  return { root, canvas, start, stop, pending, busy, steps, automatic, offsetX: () => offset }
+  return { root, canvas, start, stop, summon, pending, busy, steps, automatic, offsetX: () => offset, offsetY: () => offsetY }
 }

@@ -58,11 +58,11 @@ function onOpenChange(value: boolean) {
           </section>
           <section>
             <MousePointer2 aria-hidden="true" />
-            <div><h3>和老普打个招呼</h3><p>左键戳一戳，右键打开互动菜单，偶尔能看到她们在回忆和表演才艺～</p></div>
+            <div><h3>和普瑞赛斯打个招呼</h3><p>左键可以戳戳、右键打开互动菜单，可以在空白壁纸上双击让她过来。</p></div>
           </section>
           <section>
             <Sparkles aria-hidden="true" />
-            <div><h3>小提示</h3><p>可以打开终端、曲库、日记，或在群聊里评论/留言。右下角可启用手势控制。</p></div>
+            <div><h3>小提示</h3><p>可以打开终端、曲库、日记，也可以在“群聊”里评论/留言。右下角可启用手势控制。</p></div>
           </section>
         </div>
       </div>
