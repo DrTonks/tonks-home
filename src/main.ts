@@ -9,6 +9,7 @@ import { installVisibilityTitle } from './lib/visibility-title'
 import { installAgentTools } from './lib/agent-tools'
 import { setupMock } from './mock'
 import './styles/index.css'
+import './styles/pointers.css'
 
 // 启用 Mock（VITE_MOCK=true 时生效）
 setupMock(api)
