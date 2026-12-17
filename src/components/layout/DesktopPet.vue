@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { createPetState, W, H, TURN_FRAME_PATH, FRAMES } from './pet/state'
+import { useWakeGlance } from './pet/useWakeGlance'
 import { usePetAutonomy } from './pet/usePetAutonomy'
 import { usePetWalk } from './pet/usePetWalk'
 import { hairClip } from './pet/petHair'
@@ -107,7 +108,7 @@ watch(() => state.moved.value, (moved) => {
 
 // ===== 记忆与提问系统 =====
 const memory = usePetMemory()
-const questions = usePetQuestions()
+const questions = usePetQuestions(() => state.mood.value === 'sleep')
 const specialDate = useSpecialDate()
 const weatherVisitor = useWeatherVisitor()
 const questionResponder = usePetQuestionResponder('static', dialogue, bubble, () => ({
@@ -130,6 +131,7 @@ function canDailyTalk(): boolean {
     !state.singingState.value &&
     !state.walking.value &&
     !state.rageActive.value &&
+    state.mood.value !== 'sleep' && !wakeGlance.active.value &&
     state.mood.value !== 'threat' &&
     !bubble.isMusicMode() &&
     !questions.isActive.value &&
@@ -290,11 +292,29 @@ function clearCuriosity() {
   if (bubble.visible.value && bubble.revision.value === curiousRevision) bubble.hide()
   curiousRevision = -1
 }
+function signalBlocked() {
+  return disposed || document.hidden || ctxMenuShow.value || petEnv.isMusicPlaying ||
+    !!document.querySelector('dialog[open],[role="dialog"][data-state="open"]')
+}
+const wakeGlance = useWakeGlance(state, walk, signalBlocked, () => {
+  if (disposed) return
+  core.scheduleBlink()
+  core.scheduleAction()
+})
 function signal(x: number, y: number, double: boolean) {
   clearTimeout(curiousTimer)
   const curious = bubble.visible.value && bubble.revision.value === curiousRevision
-  const available = () => !disposed && !document.hidden && !walk.busy.value &&
-    !ctxMenuShow.value && !petEnv.isMusicPlaying && !document.querySelector('dialog[open],[role="dialog"][data-state="open"]')
+  // Sleep itself blocks the normal walking path. All other locks still apply.
+  if (double && (state.mood.value === 'sleep' || wakeGlance.active.value)) {
+    if (signalBlocked() || walkBlocked() || state.dragging.value ||
+        state.singingState.value || state.rageActive.value) return false
+    clearCuriosity()
+    bubble.hide()
+    wakeUp()
+    wakeGlance.look(x, y)
+    return true
+  }
+  const available = () => !wakeGlance.active.value && !walk.busy.value && !signalBlocked()
   if (!available()) return false
   if (double || curious) {
     clearCuriosity()
@@ -328,6 +348,7 @@ const { root: walkRoot, canvas: walkCanvas } = walk
 
 function grab(e: PointerEvent) {
   walk.stop()
+  wakeGlance.end()
   if (state.t.turnOneShot) turn.resetMouseTracking()
   if (e.button === 0) core.onPointerDown(e)
 }
@@ -478,7 +499,7 @@ function onQuestionClose() {
 // ===== 调试面板回调 =====
 function onDevTriggerQuestion(qId: string) {
   const q = allQs.find((q) => q.id === qId)
-  if (!q || questions.isActive.value) return
+  if (!q || questions.isActive.value || state.mood.value === 'sleep') return
   if (q.kind === 'memory' && q.key && memory.hasMemory(q.key)) return
   if (memory.isRejected(qId)) memory.unrejectQuestion(qId)
   bubble.hide()
@@ -668,6 +689,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  wakeGlance.end()
   singing.stopAllSinging()
   bubble.hide()
   petEnv.isRageActive = false // B3: 暴怒中折叠时复位，防止永久锁死
@@ -726,6 +748,7 @@ onBeforeUnmount(() => {
           :permanent-reject="questions.currentQuestion.value?.allowPermanentReject ?? true"
           placement="top"
           :vertical-offset="60"
+          @activity="core.resetIdleTimers()"
           @submit="onQuestionSubmit"
           @recommend="recommendation.recommend"
           @reject="onQuestionReject"
@@ -809,7 +832,7 @@ onBeforeUnmount(() => {
         </span>
         <!-- 唱歌拖拽生气标记 -->
         <img
-          v-if="state.singingAngry.value"
+          v-if="state.singingAngry.value || wakeGlance.angry.value"
           src="/assets/pet/angry-icon.png"
           class="angry-mark absolute pointer-events-none z-50 select-none"
           alt="angry"

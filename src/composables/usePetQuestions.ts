@@ -1,7 +1,8 @@
 /**
  * 桌宠提问调度器：候选过滤、自然日/周频控、问题上下文插值和回答持久化。
  */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { usePetEnvStore } from '@/stores/petEnv'
 import { PET_GLOBAL_QUESTION_COOLDOWN_MINUTES, usePetMemory } from './usePetMemory'
 import { useWeatherVisitor } from './useWeatherVisitor'
 import { useThemeStore } from '@/stores/theme'
@@ -44,7 +45,8 @@ function replaceTokens(text: string, values: Record<string, string>): string {
   return text.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match)
 }
 
-export function usePetQuestions() {
+export function usePetQuestions(asleep: () => boolean) {
+  const petEnv = usePetEnvStore()
   const memory = usePetMemory()
   const weatherVisitor = useWeatherVisitor()
   const theme = useThemeStore()
@@ -124,8 +126,19 @@ export function usePetQuestions() {
     currentQuestion.value = null
   }
 
+  // Sleeping is neither an answer nor a rejection. Restart the shared
+  // cooldown on every wake path, including music and direct pet clicks.
+  watch(asleep, sleeping => {
+    if (sleeping) {
+      dismiss()
+      petEnv.isQuestionActive = false
+    } else {
+      memory.markQuestionAsked()
+    }
+  }, { flush: 'sync' })
+
   function canAskNow(): boolean {
-    return memory.canAskQuestion(PET_GLOBAL_QUESTION_COOLDOWN_MINUTES)
+    return !asleep() && memory.canAskQuestion(PET_GLOBAL_QUESTION_COOLDOWN_MINUTES)
   }
 
   return {

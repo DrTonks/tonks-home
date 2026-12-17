@@ -62,6 +62,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
+  activity: []
   submit: [answer: string]
   reject: []
   close: []
@@ -138,7 +139,7 @@ function onDragPointerMove(e: PointerEvent) {
   }
 }
 
-function onDragPointerUp(_e: PointerEvent) {
+function onDragPointerUp() {
   isDragging = false
 }
 
@@ -234,7 +235,8 @@ function selectChoice(c: string) {
 </script>
 
 <template>
-  <Transition name="cloud">
+  <!-- The continuous float animation must not delay removal. -->
+  <Transition name="cloud" type="transition">
     <div
       v-if="visible && !isClosing"
       class="question-cloud-wrapper"
@@ -250,6 +252,8 @@ function selectChoice(c: string) {
       aria-label="桌宠提问"
       @pointerdown.stop="stopPointer"
       @pointerup.stop="stopPointer"
+      @click.capture="visible && emit('activity')"
+      @input.capture="visible && emit('activity')"
       @click.stop="onCloudClick"
       @keydown="onKeydown"
     >
@@ -742,6 +746,7 @@ function selectChoice(c: string) {
 }
 
 .cloud-leave-active {
+  pointer-events: none;
   transition:
     opacity 0.2s ease-in,
     transform 0.25s ease-in;

@@ -45,6 +45,7 @@ function getPetCenter(): { x: number; y: number } {
 }
 function signal(x: number, y: number, double: boolean) {
   if (petEnv.activePetType === 'static') return desktopPetRef.value?.signal(x, y, double)
+  if (double) return live2DPetRef.value?.wakeFromWallpaper()
 }
 
 defineExpose({ provoke, getPetCenter, signal })

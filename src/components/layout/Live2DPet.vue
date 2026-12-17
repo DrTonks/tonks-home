@@ -85,7 +85,7 @@ watch(() => state.moved.value, (moved) => {
 
 // ===== 记忆与提问系统 =====
 const memory = usePetMemory()
-const questions = usePetQuestions()
+const questions = usePetQuestions(() => state.mood.value === 'sleep')
 const specialDate = useSpecialDate()
 const weatherVisitor = useWeatherVisitor()
 const questionResponder = usePetQuestionResponder('live2d', dl, bubble, () => ({
@@ -177,6 +177,13 @@ watch(
 
 // B1: defineExpose 必须在 <script setup> 顶层
 defineExpose({
+  wakeFromWallpaper() {
+    if (!isAsleep.value || document.hidden || petEnv.isCollapsing || petEnv.isMusicPlaying ||
+        singing.isSinging.value || interaction.isDragging() || ctxMenuShow.value) return false
+    bubble.hide()
+    wakeUp()
+    return true
+  },
   provokeLive2D: () => {
     if (!singing.isSinging.value) emotion.applyMood('angry')
   },
@@ -372,7 +379,7 @@ function onQuestionClose() {
 // ===== 调试面板回调 =====
 function onDevTriggerQuestion(qId: string) {
   const q = allQs2.find((q) => q.id === qId)
-  if (!q || questions.isActive.value) return
+  if (!q || questions.isActive.value || state.mood.value === 'sleep') return
   if (q.kind === 'memory' && q.key && memory.hasMemory(q.key)) return
   if (memory.isRejected(qId)) memory.unrejectQuestion(qId)
   bubble.hide()
@@ -687,6 +694,7 @@ onBeforeUnmount(() => {
         :permanent-reject="questions.currentQuestion.value?.allowPermanentReject ?? true"
         placement="top"
         :vertical-offset="35"
+        @activity="state.mood.value === 'cry' ? wakeUp() : emotion.resetIdleTimers()"
         @submit="onQuestionSubmit"
         @recommend="recommendation.recommend"
         @reject="onQuestionReject"

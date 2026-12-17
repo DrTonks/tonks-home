@@ -211,7 +211,7 @@ export function usePetMemory() {
 
   // ===== 提问冷却 =====
 
-  /** 默认全局冷却 5 分钟 */
+  /** 使用全局提问冷却时间 */
   function canAskQuestion(cooldownMinutes = PET_GLOBAL_QUESTION_COOLDOWN_MINUTES): boolean {
     if (!lastQuestionAt.value) return true
     const ts = new Date(lastQuestionAt.value).getTime()
