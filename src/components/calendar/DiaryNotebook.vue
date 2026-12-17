@@ -266,6 +266,20 @@ onBeforeUnmount(() => controller.abort())
   background: linear-gradient(90deg, #0002, transparent .8rem) left / 1.3rem 100% no-repeat, var(--paper);
   color: var(--ink);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .diary-book[data-state="open"] { animation: diary-arrive 320ms cubic-bezier(.22,.76,.32,1) both; }
+  .diary-book[data-state="closed"] { animation: diary-leave 180ms ease-in both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .diary-book[data-state] { animation: none; }
+}
+@keyframes diary-arrive {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 18px)) scale(.96); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes diary-leave {
+  to { opacity: 0; transform: translate(-50%, calc(-50% + 10px)) scale(.98); }
+}
 html.dark .diary-book { --paper: #292722; --ink: #efe7db; --pencil: #ccbaa3; --rule: #49443c; }
 .diary-book::before {
   content: ''; position: absolute; top: .85rem; bottom: .85rem; left: .53rem; width: .65rem;

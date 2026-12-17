@@ -34,13 +34,18 @@ const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').t
 const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
 const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
 const diaryOpen = ref(false)
+const diaryClosing = ref(false)
 const desktopAvatar = ref<HTMLElement>()
 const diaryNotebook = ref<{ canClose: () => boolean }>()
 function changeDiaryOpen(value: boolean) {
-  if (value || diaryNotebook.value?.canClose() !== false) diaryOpen.value = value
+  if (!value && diaryNotebook.value?.canClose() === false) return
+  // Keep Reka's content mounted until its exit animation releases focus.
+  diaryClosing.value = !value && !!diaryNotebook.value
+  diaryOpen.value = value
 }
 
 function restoreDiaryFocus(event: Event) {
+  diaryClosing.value = false
   // The mobile diary trigger can disappear on rotation into the collapsed desktop layout.
   if (isMobile.value || (isExpanded.value && !isCollapsing.value)) return
   const button = desktopAvatar.value?.querySelector('button')
@@ -512,7 +517,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-      <DiaryNotebook v-if="diaryOpen" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
+      <DiaryNotebook v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
     </Dialog>
 
     <!-- 提示文字 -->
