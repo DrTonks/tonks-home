@@ -221,9 +221,13 @@ onBeforeUnmount(() => controller.abort())
             <CommunityEmojiText class="diary-text" :text="entry.content" :compact="false" inline-only />
           </article>
         </Transition>
-        <p v-if="!entry && !error" class="diary-empty">{{ loading ? '正在翻开日记…' : '还没有写下日记。' }}</p>
+        <p v-if="!entry && error" class="diary-empty diary-error" role="alert">{{ error }}
+          <button type="button" @click="load()">重试</button>
+        </p>
+        <p v-else-if="!entry" class="diary-empty">{{ loading ? '正在翻开日记…' : '还没有写下日记。' }}</p>
       </div>
-      <nav v-if="dates.length" class="diary-nav" aria-label="日记翻页">
+      <!-- Keep the real footer rows in layout while loading so centering stays stable. -->
+      <nav class="diary-nav" :class="{ invisible: !dates.length }" :inert="!dates.length" aria-label="日记翻页">
         <button type="button" aria-label="上一篇日记" :aria-disabled="locked || !older" :tabindex="older ? 0 : -1" @click="turn(older)">
           <ChevronLeft :size="18" />
         </button>
@@ -237,13 +241,13 @@ onBeforeUnmount(() => controller.abort())
           <ChevronRight :size="18" />
         </button>
       </nav>
-      <div v-if="admin.isLoggedIn && today" class="diary-tools">
+      <div v-if="admin.isLoggedIn" class="diary-tools" :class="{ invisible: !today }" :inert="!today">
         <button v-if="entry" type="button" :disabled="locked" @click="edit(entry)"><Pencil :size="13" />编辑本页</button>
-        <button v-if="!dates.includes(today)" type="button" :disabled="locked"
+        <button v-if="!dates.includes(today)" type="button" :disabled="locked || !today"
           @click="edit({day: today, content: '', revision: 0})">写今天的日记</button>
       </div>
     </template>
-    <p v-if="error" class="diary-error" role="alert">{{ error }}
+    <p v-if="error && (entry || draft)" class="diary-error" role="alert">{{ error }}
       <button v-if="!draft" type="button" @click="load(retryDay)">重试</button>
       <button v-else-if="conflict" type="button" :disabled="saving" @click="compareLatest">对照最新内容</button>
     </p>
