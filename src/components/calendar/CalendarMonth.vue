@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { useVisitorCalendar } from '@/stores/visitorCalendar'
 import { useCalendarStore } from '@/stores/calendar'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -26,9 +27,10 @@ function formatDateISO(d: Date): string {
 const todayStr = computed(() => formatDateISO(today))
 const monthLabel = computed(() => `${viewYear.value}年${viewMonth.value + 1}月`)
 
+const visitor = useVisitorCalendar()
 const monthEvents = computed(() => {
   const ym = `${viewYear.value}-${(viewMonth.value + 1).toString().padStart(2, '0')}`
-  return store.events.filter((e) => e.date.startsWith(ym))
+  return [...visitor.forYear(viewYear.value), ...store.events].filter(e => e.date.startsWith(ym))
 })
 
 // Keep full-year records so a month boundary does not restart a holiday range.
@@ -60,7 +62,7 @@ function openDayDialog(dateStr: string) {
 }
 
 const selectedDateEvents = computed(() =>
-  selectedDate.value ? store.events.filter((e) => e.date === selectedDate.value) : [],
+  selectedDate.value ? monthEvents.value.filter((e) => e.date === selectedDate.value) : [],
 )
 
 const selectedDateHolidays = computed(() => [...store.publicHolidays, ...store.customHolidays, ...store.workdays].filter(h => h.date === selectedDate.value).map(h => h.name + ('isOffDay' in h && h.isOffDay === false ? '（调休上班）' : '')))

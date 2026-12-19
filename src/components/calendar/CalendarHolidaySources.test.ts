@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 import { createSSRApp, defineComponent } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import CalendarMonth from './CalendarMonth.vue'
@@ -43,7 +44,7 @@ vi.mock('./CalendarDayDialog.vue', () => ({ default: defineComponent({ setup: ()
 describe('calendar public holidays and personal events', () => {
   for (const [name, component] of [['month', CalendarMonth], ['widget', CalendarWidget]] as const) {
     it(`${name} keeps personal holidays out of rest-day ranges while preserving event dots`, async () => {
-      await renderToString(createSSRApp(component))
+      await renderToString(createSSRApp(component).use(createPinia()))
       expect(fixtures.gridProps.holidays).toEqual(fixtures.publicHolidays)
       expect(fixtures.gridProps.events).toEqual(fixtures.customHolidays)
     })

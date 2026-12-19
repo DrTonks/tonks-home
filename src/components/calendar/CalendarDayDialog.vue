@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { isLocalEvent, useVisitorCalendar } from '@/stores/visitorCalendar'
+import { VISITOR_BIRTHDAY } from '@/lib/visitorBirthday'
 import { ref, computed, watch } from 'vue'
-import { Trash2, Plus, CalendarDays } from 'lucide-vue-next'
+import { Trash2, Plus, CalendarDays, Pencil, Monitor } from 'lucide-vue-next'
 import { useCalendarStore } from '@/stores/calendar'
 import { useAdminStore } from '@/stores/admin'
 import type { CalendarEvent, EventType } from '@/api/calendar'
@@ -28,6 +30,10 @@ const emit = defineEmits<{ changed: [] }>()
 const store = useCalendarStore()
 const admin = useAdminStore()
 
+const visitor = useVisitorCalendar()
+const editing = ref<string | null>(null)
+const publish = ref(false)
+const titleInput = ref<HTMLInputElement>()
 const newEventName = ref('')
 const newEventType = ref<EventType>('personal')
 const isSaving = ref(false)
@@ -39,12 +45,21 @@ const dateLabel = computed(() => {
   return `${props.date} · ${weekday}`
 })
 
-watch(open, (val) => {
-  if (!val) {
-    newEventName.value = ''
-    newEventType.value = 'personal'
-  }
-})
+function resetForm() {
+  editing.value = null
+  publish.value = false
+  newEventName.value = ''
+  newEventType.value = 'personal'
+}
+watch([open, () => admin.isLoggedIn], resetForm)
+
+function editLocal(event: CalendarEvent) {
+  publish.value = false
+  editing.value = event.id
+  newEventName.value = event.name
+  newEventType.value = event.type
+  titleInput.value?.focus()
+}
 
 function typeColor(type: string): string {
   if (type === 'work') return 'hsl(var(--color-event-work))'
@@ -59,7 +74,13 @@ function typeLabel(type: string): string {
 }
 
 async function addEvent() {
-  if (!props.date || !newEventName.value.trim()) return
+  if (!props.date || !newEventName.value.trim() || isSaving.value) return
+  if (editing.value || !publish.value || !admin.isLoggedIn) {
+    if (visitor.update(editing.value, {
+      date: props.date, name: newEventName.value, type: newEventType.value,
+    })) resetForm()
+    return
+  }
   isSaving.value = true
   try {
     await store.addEvent({
@@ -67,8 +88,7 @@ async function addEvent() {
       name: newEventName.value.trim(),
       type: newEventType.value,
     })
-    newEventName.value = ''
-    newEventType.value = 'personal'
+    resetForm()
     emit('changed')
   } finally {
     isSaving.value = false
@@ -76,6 +96,11 @@ async function addEvent() {
 }
 
 async function removeEvent(id: string) {
+  if (isLocalEvent(id)) {
+    if (visitor.update(id) && id === editing.value) resetForm()
+    return
+  }
+  if (!admin.isLoggedIn || id === VISITOR_BIRTHDAY) return
   await store.deleteEvent(id)
   emit('changed')
 }
@@ -83,7 +108,7 @@ async function removeEvent(id: string) {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-w-sm">
+    <DialogContent class="max-w-sm max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ dateLabel }}</DialogTitle>
         <DialogDescription v-if="events.length || holidays.length">
@@ -111,12 +136,18 @@ async function removeEvent(id: string) {
             class="w-1.5 h-1.5 rounded-full shrink-0"
             :style="{ background: typeColor(e.type) }"
           />
-          <span class="flex-1 text-sm text-foreground truncate">{{ e.name }}</span>
+          <span class="flex-1 min-w-0 text-sm text-foreground break-words">{{ e.name }}</span>
           <span class="text-[10px] text-muted-foreground uppercase tracking-wider">
-            {{ typeLabel(e.type) }}
+            {{ e.id === VISITOR_BIRTHDAY || isLocalEvent(e.id) ? '本地' : typeLabel(e.type) }}
           </span>
           <Button
-            v-if="admin.isLoggedIn"
+            v-if="isLocalEvent(e.id)" variant="ghost" size="icon-sm" class="h-7 w-7 shrink-0"
+            aria-label="编辑本地事项" @click="editLocal(e)"
+          >
+            <Pencil class="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            v-if="isLocalEvent(e.id) || (admin.isLoggedIn && e.id !== VISITOR_BIRTHDAY)"
             variant="ghost"
             size="icon-sm"
             class="h-6 w-6 shrink-0 hover:text-destructive"
@@ -128,16 +159,31 @@ async function removeEvent(id: string) {
         </div>
       </div>
 
-      <!-- 添加事件表单（管理员） -->
-      <div v-if="admin.isLoggedIn" class="border-t border-border pt-3 mt-2">
-        <p class="text-xs font-medium text-foreground mb-2">添加事件</p>
+      <div class="border-t border-border pt-3 mt-2">
+        <div class="flex items-center gap-2 text-xs font-medium text-foreground mb-2">
+          <Monitor v-if="!publish" class="h-3.5 w-3.5" />
+          {{ publish ? '添加公开事项' : editing ? '编辑本地事项' : '添加本地事项' }}
+          <button v-if="admin.isLoggedIn && !editing && !newEventName && !isSaving" class="ml-auto text-primary" @click="publish = !publish">
+            {{ publish ? '切换到本地' : '切换到公开' }}
+          </button>
+          <button v-if="editing" class="ml-auto text-primary" @click="resetForm">取消编辑</button>
+        </div>
+        <p class="text-xs text-muted-foreground mb-3">
+          {{ publish ? '保存后所有访客都能看到。' : '仅保存在此浏览器，清除站点数据后会丢失。' }}
+        </p>
+        <p v-if="visitor.error && !publish" role="alert" class="text-xs text-destructive mb-2">{{ visitor.error }}</p>
         <div class="space-y-2">
           <input
+            ref="titleInput"
             v-model="newEventName"
+            :maxlength="publish ? undefined : 64"
+            :disabled="isSaving"
+            autocomplete="off"
+            aria-label="事项名称"
             type="text"
             class="w-full px-3 py-2 text-sm bg-background/60 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
-            placeholder="事件名称"
-            @keyup.enter="addEvent"
+            placeholder="事项名称"
+            @keydown.enter.prevent="!$event.isComposing && addEvent()"
           />
           <div class="flex gap-1.5">
             <button
@@ -161,7 +207,7 @@ async function removeEvent(id: string) {
             @click="addEvent"
           >
             <Plus class="h-3.5 w-3.5" />
-            {{ isSaving ? '保存中…' : '保存' }}
+            {{ isSaving ? '保存中…' : publish ? '公开发布' : editing ? '保存修改' : '保存到本地' }}
           </Button>
         </div>
       </div>

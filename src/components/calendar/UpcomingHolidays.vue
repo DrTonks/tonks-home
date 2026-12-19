@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { holidayRanges, daysUntil } from '@/lib/holidays'
+import { useVisitorCalendar } from '@/stores/visitorCalendar'
 import { Calendar } from 'lucide-vue-next'
 import { Card } from '@/components/ui/card'
 import { getCalendarEvents, getHolidays, type CalendarEvent, type Holiday } from '@/api/calendar'
@@ -10,6 +11,7 @@ const events = ref<CalendarEvent[]>([])
 const holidays = ref<Holiday[]>([])
 const workdays = ref<Holiday[]>([])
 
+const visitor = useVisitorCalendar()
 const today = new Date()
 const todayStr = `${today.getFullYear()}-${(today.getMonth() + 1).toString().padStart(2, '0')}-${today.getDate().toString().padStart(2, '0')}`
 
@@ -42,15 +44,17 @@ const upcoming = computed<Upcoming[]>(() => {
       all.push({ name: `${h.name}·调休上班`, date: h.date, color: 'hsl(var(--color-event-work))', diffLabel: '' })
     }
   }
-  for (const e of events.value) {
+  for (const e of [...visitor.events, ...events.value]) {
     if (e.date >= todayStr) {
       const c = e.type === 'work' ? 'hsl(var(--color-event-work))' : 'hsl(var(--color-mint))'
       all.push({ name: e.name, date: e.date, color: c, diffLabel: '' })
     }
   }
-  return all
+  const birthday = visitor.birthdayAfter(todayStr)
+  const nearest = all.sort((a, b) => a.date.localeCompare(b.date)).slice(0, birthday ? 2 : 3)
+  if (birthday) nearest.unshift({ name: birthday.name, date: birthday.date, color: 'hsl(var(--primary))', diffLabel: '' })
+  return nearest
     .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 3)
     .map((item) => {
       const diff = daysUntil(item.date, todayStr)
       return { ...item, diffLabel: diff === 0 ? '今天' : diff === 1 ? '明天' : `${diff}天后` }
@@ -65,7 +69,7 @@ const upcoming = computed<Upcoming[]>(() => {
       近期事项
     </p>
     <div class="space-y-1.5">
-      <div v-for="h in upcoming" :key="h.date + h.name" class="flex items-center justify-between gap-2">
+      <div v-for="(h, i) in upcoming" :key="i" class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-1.5 text-xs text-foreground min-w-0" :title="h.name">
           <span class="w-1.5 h-1.5 rounded-full shrink-0" :style="{ background: h.color }" />
           <span class="truncate">{{ h.name }}</span>

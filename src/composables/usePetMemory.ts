@@ -6,6 +6,7 @@
  *   pet_rejected_questions → JSON string[]
  *   pet_last_question_at   → ISO timestamp string
  */
+import { birthdayInYear } from '@/lib/visitorBirthday'
 import { ref, type Ref } from 'vue'
 import {
   canShowForSchedule,
@@ -56,7 +57,8 @@ let _initialized = false
 function loadMemories(): PetMemories {
   try {
     const raw = localStorage.getItem(LS_MEMORIES)
-    return raw ? JSON.parse(raw) : {}
+    const data = raw && JSON.parse(raw)
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
   } catch {
     return {}
   }
@@ -120,7 +122,8 @@ export function usePetMemory() {
   // ===== 记忆 CRUD =====
 
   function getValue(key: string): string | null {
-    return memories.value[key]?.value ?? null
+    const value = memories.value[key]?.value
+    return typeof value === 'string' ? value : null
   }
 
   function setValue(key: string, value: string, questionId: string): void {
@@ -283,17 +286,10 @@ export function usePetMemory() {
 
   /** 检查今天是否是用户生日（MM-DD 比对，兼容多种输入格式） */
   function isBirthdayToday(): boolean {
-    const bday = getBirthday()
-    if (!bday) return false
-    // 提取所有数字：兼容 "1990-05-15"、"5月1日"、"5-1"、"05/01" 等
-    const nums = bday.match(/\d+/g)
-    if (!nums || nums.length < 2) return false
-    // 取最后两组数字作为 month 和 day（处理 YYYY-MM-DD 和 MM-DD 格式）
-    const month = parseInt(nums.length >= 3 ? nums[nums.length - 2] : nums[0], 10)
-    const day = parseInt(nums[nums.length - 1], 10)
-    if (month < 1 || month > 12 || day < 1 || day > 31) return false
     const today = new Date()
-    return today.getMonth() + 1 === month && today.getDate() === day
+    const birthday = birthdayInYear(getBirthday(), today.getFullYear())
+    return !!birthday && Number(birthday.date.slice(5, 7)) === today.getMonth() + 1 &&
+      Number(birthday.date.slice(8)) === today.getDate()
   }
 
   // ===== 位置管理 =====
