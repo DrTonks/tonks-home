@@ -1,4 +1,5 @@
 import { H, W } from './state'
+import type { Point } from './petJourney'
 
 export type Edge = { top: number; left: number; right: number }
 
@@ -28,6 +29,27 @@ export function perchPosition(edge: Edge, x: number, width: number) {
   }
 }
 
+function nearTop(depth: number) {
+  return depth >= -52 && depth <= H * .68
+}
+
+// Outside the snap zone, approach the nearest edge on foot first. Keep the
+// same decision for this opening even if the panel needs a layout replan.
+export function panelTrip(edge: Edge, from: Point, width: number, height: number, roll: number) {
+  const near = nearTop(from.y + H - edge.top)
+  const seat = near || roll < .5 ? panelSeat(edge, from.x, width) : null
+  const left = from.x + W / 2 < (edge.left + edge.right) / 2
+  const side = {
+    x: left ? Math.max(0, edge.left - W - 12) : Math.max(0, Math.min(width - W, edge.right + 12)),
+    // Leave the close control clear when there isn't a full gutter.
+    y: !seat && !left && width - edge.right < W
+      ? Math.max(from.y, Math.min(height - H, edge.top + 72)) : from.y,
+  }
+  const direct = near && findPerch([edge], from.x, from.y)
+  const via = seat && !direct && Math.abs(side.x - from.x) > 3 ? side : undefined
+  return { seat, via, target: seat ?? side, hop: !!seat && !direct }
+}
+
 export function findPerch<T extends Edge>(edges: T[], x: number, y: number): T | undefined {
   const center = x + W / 2
   let best: T | undefined
@@ -35,7 +57,7 @@ export function findPerch<T extends Edge>(edges: T[], x: number, y: number): T |
   for (const edge of edges) {
     const depth = y + H - edge.top
     const outside = Math.max(edge.left - center, center - edge.right, 0)
-    if (edge.top < minTop || depth < -52 || depth > H * .68 || outside > 20) continue
+    if (edge.top < minTop || !nearTop(depth) || outside > 20) continue
     // Prefer the card directly under the body when adjacent snap zones overlap.
     const score = Math.abs(depth - H / 4) + 2 * outside
     if (score < distance) {

@@ -456,6 +456,13 @@ onBeforeUnmount(() => {
 watch([state.walking, state.turnDirection, state.rageActive, () => petEnv.isCollapsing], values => {
   if (values.some(Boolean)) cancelSeat()
 })
+function readStops(panel: HTMLElement | null): Stop[] {
+  const cards = panel ? [panel] : document.querySelectorAll<HTMLElement>('[data-pet-stop] .region-inner.visible .card-3d')
+  return Array.from(cards, card => {
+    const { top, left, right } = card.getBoundingClientRect()
+    return { card, top, left, right }
+  })
+}
 function drag(e: PointerEvent) {
   core.onPointerMove(e)
   if (!state.dragging.value || !state.moved.value || petEnv.isCollapsing) return
@@ -463,12 +470,7 @@ function drag(e: PointerEvent) {
     visit.cancel()
     standUp()
     // Read layout once for this drag, never per pointermove.
-    const panel = petEnv.dialogPanel
-    const cards = panel ? [panel] : document.querySelectorAll<HTMLElement>('[data-pet-stop] .region-inner.visible .card-3d')
-    stops = Array.from(cards, card => {
-      const { top, left, right } = card.getBoundingClientRect()
-      return { card, top, left, right }
-    })
+    stops = readStops(petEnv.dialogPanel)
   }
   const { x, y } = state.pos.value
   mark(findPerch(stops, x, y))
@@ -491,6 +493,26 @@ function release(e: PointerEvent) {
   sitOn(stop.card, edge, perchPosition(edge, x, window.innerWidth))
 }
 const visit = usePanelVisit(state, walk, () => petEnv.dialogPanel, standUp, sitOn, () => walkBlocked(true))
+// Try once per resting position. A singing frame change must neither restart
+// the delay nor seat the pet again after the 30-second rest.
+let lastSeat: typeof state.pos.value | undefined
+watch(() => {
+  if (state.dragging.value || state.walking.value || walk.pending.value || seated.value ||
+      petEnv.dialogActive || walkBlocked(true) || ctxMenuShow.value || state.rageActive.value ||
+      state.mood.value !== 'idle' || state.turnDirection.value || state.tracking.value ||
+      questions.isActive.value || weatherBubbleVisible.value || showNotebook.value ||
+      showDevPanel.value || showRecommendations.value || wakeGlance.active.value) return null
+  return state.pos.value
+}, (spot, _, cleanup) => {
+  if (!spot || spot === lastSeat || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const timer = window.setTimeout(() => {
+    if (document.hidden || spot !== state.pos.value) return
+    const stop = findPerch(readStops(null), spot.x, spot.y)
+    if (stop) sitOn(stop.card, stop, perchPosition(stop, spot.x, window.innerWidth))
+  }, 2600 + Math.random() * 1400)
+  cleanup(() => clearTimeout(timer))
+}, { immediate: true, flush: 'post' })
+
 function sitOn(card: HTMLElement, edge: Edge, seat: ReturnType<typeof perchPosition> | null) {
   if (!seat || !card.isConnected || Math.abs(edge.top - card.getBoundingClientRect().top) > 12) return
   clearTimeout(releaseTimer)
@@ -500,7 +522,10 @@ function sitOn(card: HTMLElement, edge: Edge, seat: ReturnType<typeof perchPosit
   style?.setProperty('--seat-x', state.pos.value.x - seat.x + 'px')
   style?.setProperty('--seat-y', seat.shift + 'px')
   style?.setProperty('--seat-scale', String(seat.scale))
+  // Scale pivots around the lap. Move the voice with the head, keeping text full size.
+  style?.setProperty('--voice-drop', seat.shift + H * .75 * (1 - seat.scale) + 'px')
   state.pos.value = { x: seat.x, y: seat.y }
+  lastSeat = state.pos.value
   chair = card
   chair.dataset.perch = ''
   seated.value = true
@@ -900,16 +925,18 @@ onBeforeUnmount(() => {
     <div class="drop-enter drop-layer">
       <div ref="petRef" class="relative !overflow-visible">
         <!-- 对话气泡 -->
-        <SpeechBubble
-          :visible="bubble.visible.value"
-          :mode="bubble.mode.value"
-          :text="bubble.text.value"
-          :original="bubble.original.value"
-          :translation="bubble.translation.value"
-          :emoji="bubble.emoji.value"
-          :emoji-label="bubble.emojiLabel.value"
-          :placement="placement"
-        />
+        <div class="seat-voice absolute inset-0 pointer-events-none z-[60]" :class="{ sitting: seated, rising }">
+          <SpeechBubble
+            :visible="bubble.visible.value"
+            :mode="bubble.mode.value"
+            :text="bubble.text.value"
+            :original="bubble.original.value"
+            :translation="bubble.translation.value"
+            :emoji="bubble.emoji.value"
+            :emoji-label="bubble.emojiLabel.value"
+            :placement="placement"
+          />
+        </div>
 
         <!-- 提问云朵气泡 -->
         <QuestionBubble
@@ -1065,6 +1092,12 @@ onBeforeUnmount(() => {
   transform-origin:50% 75%;
   animation:perch-down .62s both,pet-breathe 2.5s .62s ease-in-out infinite;
 }
+.seat-voice.sitting {
+  --seat-y:var(--voice-drop);
+  --seat-scale:1;
+  translate:0 var(--seat-y);
+  animation:perch-down .62s both;
+}
 /* One clock switches the original legs and the folded legs on the same frame.
    Reversing an already-finished child animation would reuse its elapsed time. */
 @keyframes perch-down {
@@ -1087,7 +1120,7 @@ onBeforeUnmount(() => {
   64%{transform:scale(1,.92)}
   100%{transform:none}
 }
-.pet-breathe.sitting.rising {animation:stand-up .4s both}
+.seat-voice.sitting.rising,.pet-breathe.sitting.rising {animation:stand-up .4s both}
 .sitting.rising .perch-body {animation:straighten .4s both}
 .sitting.rising :deep(.boots) {animation:unfold .4s both}
 @keyframes stand-up {
@@ -1117,7 +1150,7 @@ onBeforeUnmount(() => {
   background:hsl(var(--primary));color:hsl(var(--primary-foreground));
 }
 @media(prefers-reduced-motion:reduce){
-  .pet-breathe,.pet-breathe.sitting{transition:none;animation:none!important}
+  .seat-voice,.pet-breathe,.pet-breathe.sitting{transition:none;animation:none!important}
   .sitting .perch-body,.sitting :deep(.boots){animation:none!important}
 }
 .pet-breathe {

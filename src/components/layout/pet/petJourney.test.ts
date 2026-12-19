@@ -23,6 +23,13 @@ describe('jump route', () => {
   it.each([420, 420 + H / 2, 420 + H])('walks throughout the inclusive height band at %i', y => {
     expect(plan(y).segments.map(s => s.type)).toEqual(['walk'])
   })
+  it('only adds a level hop on the seat leg with headroom', () => {
+    const path = (mode: 'panel' | 'perch', y: number) => planJourney(
+      { x: 30, y }, { x: 420, y: y + H / 2 }, 33, 1600, 900, mode)
+    expect(path('panel', 45).segments.map(s => s.type)).toEqual(['walk'])
+    expect(path('perch', 45).segments.map(s => s.type)).toEqual(['jump', 'walk'])
+    expect(path('perch', 0).segments.map(s => s.type)).toEqual(['walk'])
+  })
   it('limits each upward hop, drops in one hop and walks the remaining distance', () => {
     const up = plan(0)
     expect(up.segments.filter(s => s.type === 'jump')).toHaveLength(5)

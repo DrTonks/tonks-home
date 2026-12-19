@@ -37,17 +37,17 @@ export function strollHeight(from: Point, direction: number, pointer: Point | nu
 }
 
 export function planJourney(from: Point, target: Point, stride: number, width: number, height: number,
-  mode: 'call' | 'cursor' | 'stroll' | 'panel' = 'call') {
+  mode: 'call' | 'cursor' | 'stroll' | 'panel' | 'perch' = 'call') {
   const dx = target.x - from.x - W / 2
   const side = dx < 0 ? -1 : 1
-  const exact = mode === 'stroll' || mode === 'panel'
+  const exact = mode === 'stroll' || mode === 'panel' || mode === 'perch'
   const margin = exact ? 0 : W / 2 + (mode === 'cursor' ? 64 : 14)
   const endX = clamp(from.x + side * Math.max(0, Math.abs(dx) - margin), 0, Math.max(0, width - W))
   // A stroll has an explicit destination centre. Calls use the pointer band.
   const rise = from.y - (exact
     ? clamp(target.y - H / 2, 0, Math.max(0, height - H))
     : landingY(from.y, target.y, height))
-  const hops = rise > 0 ? Math.ceil(rise / 104) : Number(rise < 0)
+  const hops = rise > 0 ? Math.ceil(rise / 104) : Number(rise < 0 || (mode === 'perch' && from.y > 5))
   let { x, y } = from
   let total = 0
   const segments: (Jump | Walk)[] = []
@@ -70,7 +70,7 @@ export function planJourney(from: Point, target: Point, stride: number, width: n
   }
   if (Math.abs(endX - x) > 3 && mode !== 'cursor') {
     const count = Math.max(1, Math.round(Math.abs(endX - x) / stride))
-    const pace = mode === 'call' || mode === 'panel' ? .76 : 1
+    const pace = mode === 'call' || mode === 'panel' || mode === 'perch' ? .76 : 1
     const ms = (duration(count) - 2 * TURN_MS) * pace
     segments.push({ type: 'walk', x, y, dx: endX - x, count, pace, ms, start: total })
     x = endX

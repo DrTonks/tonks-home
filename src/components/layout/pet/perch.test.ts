@@ -1,7 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { findPerch, perchPosition } from './perch'
+import { findPerch, panelTrip, perchPosition } from './perch'
 import { besidePanel, fitCanvas } from './usePetPlacement'
 import { H, W } from './state'
+
+describe('walking to a dialog', () => {
+  const edge = { left: 450, right: 1050, top: 240 }
+  const plan = (x: number, y: number, roll: number) => panelTrip(edge, { x, y }, 1500, 900, roll)
+
+  it.each([[10, 308], [500, 308], [780, 1062], [1270, 1062]])(
+    'approaches the nearest side from x=%i before the optional hop', (x, side) => {
+      const stop = { x: side, y: 410 }
+      expect(plan(x, 410, .5)).toMatchObject({ target: stop, seat: null, via: undefined })
+      const hop = plan(x, 410, .499)
+      expect(hop.via).toEqual(stop)
+      expect(hop.target).toBe(hop.seat)
+      expect(hop.target.y).toBe(edge.top - H)
+    })
+  it('always visits a reachable top and skips the detour when already in range', () => {
+    expect(plan(1270, 45, .99)).toMatchObject({ hop: true, via: { x: 1062, y: 45 } })
+    expect(plan(800, 45, .99)).toMatchObject({ hop: false, via: undefined, seat: { y: 45 } })
+    expect(plan(1062, 410, .01)).toMatchObject({ hop: true, via: undefined, seat: { y: 45 } })
+  })
+  it('skips clipped seats and keeps the close control clear on narrow screens', () => {
+    const trip = panelTrip({ top: 70, left: 70, right: 890 }, { x: 730, y: 0 }, 960, 800, 0)
+    expect(trip.seat).toBeNull()
+    expect(trip.target).toEqual({ x: 830, y: 142 })
+  })
+})
 
 describe('floating beside dialogs', () => {
   it('only shifts overlapping pets and uses the nearest available side', () => {

@@ -1,7 +1,7 @@
 import { onScopeDispose, watch } from 'vue'
 import type { PetState } from './state'
 import { W, H } from './state'
-import { panelSeat, type Edge } from './perch'
+import { panelTrip, type panelSeat, type Edge } from './perch'
 import { besidePanel, clampPetPosition } from './usePetPlacement'
 import type { usePetWalk } from './usePetWalk'
 import type { Point } from './petJourney'
@@ -21,6 +21,7 @@ export function usePanelVisit(state: PetState, walk: ReturnType<typeof usePetWal
   let ticket = 0
   let waiting = false
   let manual = false
+  let roll = 1
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   function cancel() {
@@ -46,11 +47,11 @@ export function usePanelVisit(state: PetState, walk: ReturnType<typeof usePetWal
     if (!valid()) return
     const from = state.pos.value
     const edge = surface && panelEdge(surface)
-    const side = surface && besidePanel(from, W, H, width, height, surface.offsetWidth, surface.offsetHeight)
-    const overlap = side && (side.x !== from.x || side.y !== from.y)
-    const seat = edge && (overlap || surface?.classList.contains('diary-book')) && !motion.matches
-      ? panelSeat(edge, from.x, width) : null
-    const goal = seat ?? side ?? (home && clampPetPosition(home.x, home.y, W, H))
+    const trip = edge && !motion.matches ? panelTrip(edge, from, width, height, roll) : null
+    const seat = trip?.seat
+    const goal = surface
+      ? trip?.target ?? besidePanel(from, W, H, width, height, surface.offsetWidth, surface.offsetHeight)
+      : home && clampPetPosition(home.x, home.y, W, H)
     if (!goal) return
     const arrive = () => {
       if (!valid()) return
@@ -59,12 +60,13 @@ export function usePanelVisit(state: PetState, walk: ReturnType<typeof usePetWal
       const current = panelEdge(surface)
       if (Math.abs(current.top - edge.top) < 3) sit(surface, current, seat)
     }
-    if (Math.hypot(goal.x - from.x, goal.y - from.y) < 4) { arrive(); return }
-    if (surface) home ??= { ...from }
+    const close = Math.hypot(goal.x - from.x, goal.y - from.y) < 4
+    if (surface && (seat || !close)) home ??= { ...from }
+    if (close && !trip?.via) { arrive(); return }
     if (motion.matches) {
       state.pos.value = { x: goal.x, y: goal.y }
       arrive()
-    } else void walk.start({ kind: 'panel', target: goal, valid, arrive })
+    } else void walk.start({ kind: 'panel', target: goal, via: trip?.via, hop: trip?.hop, valid, arrive })
   }
 
   watch(panel, (surface, previous, cleanup) => {
@@ -79,6 +81,7 @@ export function usePanelVisit(state: PetState, walk: ReturnType<typeof usePetWal
     if (manual || (!surface && !home)) return
     const go = () => { if (!manual) { waiting = true; depart() } }
     if (!surface) { go(); return }
+    roll = Math.random()
     // Observe only this panel. Replan after a real layout change, not CSS zoom.
     let timer = window.setTimeout(go, 360)
     let size = [surface.offsetWidth, surface.offsetHeight]

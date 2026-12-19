@@ -95,6 +95,26 @@ function mountWalk(blocked = () => false) {
 const midStep = LEAD_MS + 1.5 * STEP_MS
 
 describe('desktop pet walk lifecycle', () => {
+  it('walks to the side and reverses into a hop without resuming between legs', async () => {
+    const { state, walk, frame, visibleX, pause, resume } = mountWalk()
+    const target = { x: 490, y: 120 }
+    const arrive = vi.fn()
+    state.pos.value = { x: 620, y: 480 }
+    await walk.start({ kind: 'panel', target, via: { x: 310, y: 480 }, hop: true, valid: () => true, arrive })
+    frame(5000)
+    expect(visibleX()).toBeCloseTo(310)
+    expect(state.walking.value).toBe(true)
+    expect(resume).not.toHaveBeenCalled()
+    expect(arrive).not.toHaveBeenCalled()
+    frame(900)
+    expect(visibleX()).toBeGreaterThan(310)
+    frame(8000)
+    expect(arrive).toHaveBeenCalledOnce()
+    expect(pause).toHaveBeenCalledOnce()
+    expect(resume).toHaveBeenCalledOnce()
+    expect(state.pos.value).toEqual(target)
+  })
+
   it('lands on the exact dialog origin before sitting and never sits after interruption', async () => {
     const { state, walk, frame } = mountWalk()
     const target = { x: 490, y: 120 }

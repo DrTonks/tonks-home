@@ -14,6 +14,8 @@ export type AutoWalk = Stroll & {
 type PanelWalk = {
   kind: 'panel'
   target: Point
+  via?: Point
+  hop?: boolean
   valid: () => boolean
   arrive: () => void
 }
@@ -160,13 +162,17 @@ export function usePetWalk(
       let { direction, count, next } = route
       let origin = 0
       let journey: ReturnType<typeof planJourney> | undefined
+      let follow: ReturnType<typeof planJourney> | undefined
       let braking: { time: number; pose: Pose } | undefined
       let landAt = 0
       const { c } = state
       if (request?.kind === 'panel') {
-        journey = planJourney({ x: startX, y: startY },
-          { x: request.target.x + W / 2, y: request.target.y + H / 2 },
-          stride, window.innerWidth, window.innerHeight, 'panel')
+        const leg = (from: Point, to: Point, hop = false) => planJourney(from,
+          { x: to.x + W / 2, y: to.y + H / 2 },
+          stride, window.innerWidth, window.innerHeight, hop ? 'perch' : 'panel')
+        journey = leg({ x: startX, y: startY }, request.via ?? request.target, !request.via && request.hop)
+        if (request.via) follow = leg(journey, request.target, request.hop)
+        direction = journey.side === 1 ? 1 : -1
       } else if (!destination && request?.kind !== 'interlude' &&
           !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         const from = { x: startX, y: startY }
@@ -258,6 +264,7 @@ export function usePetWalk(
         braking = undefined
         resting = undefined
         next = undefined
+        follow = undefined
         initial = painted ? facing : initial
         direction = journey.side === 1 ? 1 : -1
         startAt = time
@@ -279,6 +286,18 @@ export function usePetWalk(
         move(frame.x - startX, frame.y - startY)
         if (frame.pose) {
           paint(direction, frame.pose)
+          return
+        }
+        if (follow) {
+          // Turn at the edge without briefly resuming idle actions or the microphone.
+          paint(direction)
+          initial = direction
+          journey = follow
+          follow = undefined
+          direction = journey.side === 1 ? 1 : -1
+          startAt = time
+          begin = time + (initial * direction < 0 ? CROSS_MS : 0)
+          nextFrame = 0
           return
         }
         if (next) {
