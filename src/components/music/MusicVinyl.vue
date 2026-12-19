@@ -67,13 +67,7 @@ async function changeLibrary(open: boolean) {
   }
   returning.value = true
   const duration = 380
-  // Reverse only the delayed cabinet fades, leaving the record rotation running.
-  for (const animation of player.closest('.record-room')?.getAnimations({ subtree: true }) ?? []) {
-    if (animation instanceof CSSAnimation && /^(record-surface|reveal-)/.test(animation.animationName)) {
-      animation.playbackRate = -2.8
-      animation.play()
-    }
-  }
+  // Cabinet layers fade from their current opacity. Keep the flight independent.
   flight = player.animate(
     [{ transform: transformBetween(base, current) }, { transform: transformBetween(base, home) }],
     { duration, easing: 'cubic-bezier(.42,0,.18,1)', fill: 'forwards' },

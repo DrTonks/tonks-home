@@ -108,7 +108,7 @@ async function confirmDelete(filename: string) {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent :class="returning ? 'record-room returning' : 'record-room'" @open-auto-focus="focusTitle">
+    <DialogContent :class="returning || !open ? 'record-room returning' : 'record-room'" @open-auto-focus="focusTitle">
       <header ref="heading" tabindex="-1" class="record-head outline-none">
         <Disc3 :size="23" />
         <DialogTitle class="text-lg font-semibold tracking-wide">唱片曲库</DialogTitle>
@@ -353,6 +353,9 @@ async function confirmDelete(filename: string) {
 }
 :global(.record-room.returning) {
   pointer-events: none !important;
+  --cabinet-opacity: 0;
+  --cabinet-fade: 140ms ease-in 0s;
+  --platter-fade: 110ms;
 }
 :global(.record-room[data-state]) {
   animation: none !important;
@@ -368,24 +371,23 @@ async function confirmDelete(filename: string) {
     0 28px 70px #110a0866,
     0 3px 0 var(--trim);
 }
+/* Only the cabinet fades. The shared record is still moving to or from its dock. */
 .record-head,
 .library,
 .hardware,
 .screen,
 .keys,
-:global(.record-room .dialog-default-close) {
-  animation: reveal 0.38s 0.24s both;
-}
+.spindle::before,
+:global(.record-room .dialog-default-close),
 :global(.record-room::before) {
-  animation: record-surface 0.38s 0.21s both;
-}
-@keyframes reveal {
-  from {
+  opacity: var(--cabinet-opacity, 1);
+  transition: opacity var(--cabinet-fade, 380ms ease var(--reveal-delay, 240ms));
+  @starting-style {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
+}
+:global(.record-room::before) {
+  --reveal-delay: 210ms;
 }
 .record-head {
   display: flex;
@@ -475,7 +477,8 @@ async function confirmDelete(filename: string) {
     0 0 0 8px #b9b4ac,
     0 0 0 9px #665e55,
     0 7px 11px 10px #211a1252;
-  animation: reveal 0.3s 0.33s both;
+  --reveal-delay: 330ms;
+  transition-duration: var(--platter-fade, 300ms);
 }
 .screen {
   background: #282b27;
@@ -676,17 +679,7 @@ async function confirmDelete(filename: string) {
   .spindle::before,
   :global(.record-room::before),
   :global(.record-room .dialog-default-close) {
-    animation: none;
-  }
-}
-</style>
-<style>
-@keyframes record-surface {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
+    transition: none;
   }
 }
 </style>
