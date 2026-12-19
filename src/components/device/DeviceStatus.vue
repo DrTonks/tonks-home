@@ -16,7 +16,7 @@ const startInInbox = ref<RecommendationCategory | 'all'>()
 function restoreInboxFocus(event: Event) {
   if (!startInInbox.value || consoleVisible.value) return
   startInInbox.value = undefined
-  // The original recommendation is now inert and may have left the viewport.
+  // The original recommendation may have left the viewport while the inbox was open.
   const card = trigger.value?.$el
   if (card instanceof HTMLElement && card.isConnected && !card.closest('[inert]')) {
     event.preventDefault()

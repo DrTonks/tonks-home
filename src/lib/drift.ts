@@ -117,30 +117,67 @@ export function preparePool(items: Excerpt[], now = Date.now()) {
   return items.map((item) => format(item, now)).filter((v): v is Candidate => !!v)
 }
 
-const key = 'home:drift:recent:v1'
+const key = 'home:drift:daily:v2'
+// The feed currently contains at most 400 excerpts. Keep some room for new arrivals.
+const historyLimit = 512
 type Played = { line: string; name: string; day?: string; at: number; source: Source }
-export function readHistory(): Played[] {
+function siteDay(at: number) {
+  return Math.floor((at + 8 * 3600_000) / 86400_000)
+}
+
+export function readHistory(now = Date.now(), memory: Played[] = []): Played[] {
+  // Merge before each draw so other tabs count and failed storage writes still work.
+  const today = siteDay(now)
+  const byLine = new Map<string, Played>()
+  for (const row of memory) if (siteDay(row.at) === today) byLine.set(row.line, row)
   try {
-    const rows = JSON.parse(sessionStorage.getItem(key) || '[]')
-    if (Array.isArray(rows))
-      return rows.slice(-30).filter((r) => typeof r?.line === 'string' && Number.isFinite(r.at))
+    const rows = JSON.parse(localStorage.getItem(key) || '[]')
+    if (Array.isArray(rows)) {
+      for (const row of rows.slice(-historyLimit)) {
+        if (typeof row?.line === 'string' && Number.isFinite(row.at) && siteDay(row.at) === today)
+          byLine.set(row.line, row)
+      }
+    }
   } catch {
     /* Storage may be unavailable in private browsing. */
   }
-  return []
+  return [...byLine.values()].sort((a, b) => a.at - b.at).slice(-historyLimit)
 }
+
 export function remember(
   recent: Played[],
   { line, name, day, source }: Omit<Played, 'at'>,
   now = Date.now(),
 ) {
   recent.push({ line, name, day, source, at: now })
-  if (recent.length > 30) recent.shift()
+  if (recent.length > historyLimit) recent.shift()
   try {
-    sessionStorage.setItem(key, JSON.stringify(recent))
+    localStorage.setItem(key, JSON.stringify(recent))
   } catch {
     /* Keep the in-memory history. */
   }
+}
+
+export type DriftSlot = 'diary' | 'other' | 'any'
+export function driftBatch(opening: boolean, random = Math.random): DriftSlot[] {
+  const extra = Math.floor(random() * (opening ? 3 : 2))
+  return opening
+    ? ['diary', ...Array<DriftSlot>(extra).fill('other')]
+    : Array<DriftSlot>(1 + extra).fill('any')
+}
+
+// Draw distinct speed ranges per batch, independent of lane or content type.
+export function driftSpeeds(count: number, random = Math.random) {
+  const bands = [86, 114, 142]
+  return Array.from({ length: count }, () => {
+    const [base] = bands.splice(Math.floor(random() * bands.length), 1)
+    return base! + random() * 14
+  })
+}
+
+export function driftDelay(opening: boolean, more: boolean, random = Math.random) {
+  if (!more) return 7000 + random() * 3000
+  return (opening ? 1000 : 2000) + random() * 1000
 }
 
 function weighted<T extends { weight: number }>(items: T[], random: () => number) {
@@ -154,26 +191,31 @@ export function pickLine(
   active: ReadonlySet<string>,
   now = Date.now(),
   random = Math.random,
-) {
-  const played = new Set(recent.map((r) => r.line))
-  // Only a genuinely exhausted small pool may repeat, and never within two minutes.
-  const exhausted = pool.every((item) => item.choices.every((line) => played.has(line)))
-  const blocked = exhausted
-    ? new Set(recent.filter((r) => now - r.at < 120000).map((r) => r.line))
-    : played
+  slot: DriftSlot = 'any',
+): (Candidate & { line: string }) | undefined {
+  const blocked = new Set(recent.map((r) => r.line))
   const authors = new Set(recent.filter((r) => !r.day && now - r.at < 30000).map((r) => r.name))
   const pages = new Set(recent.filter((r) => r.day && now - r.at < 90000).map((r) => r.day))
   const last = recent.at(-1)
   const groups = new Map<Source, Candidate[]>()
+  const recentlyUsedPages: Candidate[] = []
   for (const item of pool) {
-    if (item.day ? pages.has(item.day) : authors.has(item.name)) continue
+    if (slot === 'diary' && item.source !== 'diary') continue
+    if (slot === 'other' && item.source === 'diary') continue
+    if (!item.day && authors.has(item.name)) continue
     if (item.source === 'recommendation' && last?.source === item.source && now - last.at < 20000)
       continue
     if (!item.choices.some((line) => !blocked.has(line) && !active.has(line))) continue
+    if (item.day && pages.has(item.day)) {
+      if (slot === 'diary') recentlyUsedPages.push(item)
+      continue
+    }
     const group = groups.get(item.source) ?? []
     group.push(item)
     groups.set(item.source, group)
   }
+  // A quick reload may have just used the only diary page. Still require a new sentence.
+  if (!groups.size && recentlyUsedPages.length) groups.set('diary', recentlyUsedPages)
   // Draw a source first, then a page, then a sentence. Length never buys extra tickets.
   const buckets = Array.from(groups, ([source, items]) => ({ items, weight: shares[source] }))
   const group = weighted(buckets, random)

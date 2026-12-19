@@ -3,12 +3,22 @@ import { readDrift } from '@/lib/driftFeed'
 import type { RecommendationCategory } from '@/api/recommendations'
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { BookOpen, MessageCircle } from 'lucide-vue-next'
-import { pickLine, preparePool, readHistory, remember, type Candidate } from '@/lib/drift'
+import {
+  driftBatch,
+  driftDelay,
+  driftSpeeds,
+  type DriftSlot,
+  pickLine,
+  preparePool,
+  readHistory,
+  remember,
+  type Candidate,
+} from '@/lib/drift'
 
-const props = defineProps<{ enabled: boolean; restoring: boolean }>()
+const props = defineProps<{ enabled: boolean; allowOpening: boolean }>()
 const emit = defineEmits<{ diary: [day: string]; inbox: [category?: RecommendationCategory] }>()
 type Line = Candidate & { line: string }
-const recent = readHistory()
+let recent = readHistory()
 const lines = ref<(Line & { key: number; lane: number; seconds: number })[]>([])
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 let disposed = false
@@ -18,7 +28,8 @@ let pool: Candidate[] = [],
   timer = 0,
   refreshAt = 0
 let firstBatch = true
-let remaining = 0
+let slots: DriftSlot[] = []
+let speeds: number[] = []
 let nextAt = 0
 const introDeadline = performance.now() + 10_000
 let busy = false
@@ -31,10 +42,10 @@ function avatarError(event: Event, entry: Line) {
   } else image.hidden = true
 }
 function canStart() {
-  // A slow initial response may finish after automatic expansion. Let only
-  // this opening batch through, with all in-flight lines already inert.
+  // Expansion stops new batches without interrupting the opening batch.
+  // Bound the wait for the first response, not the spacing of started lines.
   const opening =
-    props.restoring && (firstBatch || remaining > 0) && performance.now() < introDeadline
+    props.allowOpening && firstBatch && (slots.length > 0 || performance.now() < introDeadline)
   return (props.enabled || opening) && !document.hidden && !reduced.matches && !disposed
 }
 function schedule(delay: number) {
@@ -70,39 +81,40 @@ async function tick() {
     (n) => !lines.value.some((v) => v.lane === n),
   )
   if (!lanes.length) return schedule(2000)
-  const entry = pickLine(pool, recent, new Set(lines.value.map((v) => v.line)))
-  if (!entry) {
-    remaining = 0
-    return schedule(15000)
+  const now = Date.now()
+  recent = readHistory(now, recent)
+  if (!slots.length) {
+    slots = driftBatch(firstBatch)
+    speeds = driftSpeeds(slots.length)
   }
-  if (!remaining) {
-    remaining = 1 + Math.floor(Math.random() * (firstBatch ? 3 : 2))
-    firstBatch = false
+  const active = new Set(lines.value.map((v) => v.line))
+  // Consume slots only at playback time, never reserving unseen lines in history.
+  let entry: Line | undefined
+  while (slots.length && !entry) {
+    entry = pickLine(pool, recent, active, now, Math.random, slots.shift())
   }
-  remember(recent, entry)
+  const delay = driftDelay(firstBatch, slots.length > 0)
+  if (!slots.length) firstBatch = false
+  nextAt = performance.now() + delay
+  if (!entry) return schedule(delay)
+  remember(recent, entry, now)
   const lane = lanes[Math.floor(Math.random() * lanes.length)]!
-  // Separate speed bands so two simultaneous lines never move in lockstep.
-  const speed = (lane % 2 ? 96 : 122) + Math.random() * 22
+  const speed = speeds.pop()!
   lines.value.push({
     ...entry,
     lane,
     key: ++key,
     seconds: (innerWidth + Math.min(480, 190 + Array.from(entry.line).length * 15)) / speed,
   })
-  remaining--
-  // Fit the opening batch into the 1.5 s restore transition on return visits.
-  const withinBatch = props.restoring ? 320 : 2000 + Math.random() * 1000
-  const delay = remaining ? withinBatch : 7000 + Math.random() * 3000
-  nextAt = performance.now() + delay
   schedule(delay)
 }
 function resume() {
   paused.value = document.hidden
   if (reduced.matches) lines.value = []
-  if (!canStart()) remaining = 0
+  if (!props.enabled && !firstBatch) slots = []
   schedule(Math.max(0, nextAt - performance.now()))
 }
-watch(() => [props.enabled, props.restoring], resume)
+watch(() => [props.enabled, props.allowOpening], resume)
 onMounted(() => {
   reduced.addEventListener('change', resume)
   document.addEventListener('visibilitychange', resume)
@@ -117,7 +129,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="drift" :class="{ paused }" :inert="!enabled">
+  <div class="drift" :class="{ paused }">
     <component
       v-for="v in lines"
       :key="v.key"
@@ -242,12 +254,9 @@ small {
   opacity: 0.86;
   padding-left: 12px;
 }
-.drift[inert] .whisper {
-  pointer-events: none;
-}
 .paused .whisper,
-.drift:not([inert]) .whisper:hover,
-.drift:not([inert]) .whisper:focus-visible {
+.whisper:hover,
+.whisper:focus-visible {
   animation-play-state: paused;
 }
 .whisper:hover .line {

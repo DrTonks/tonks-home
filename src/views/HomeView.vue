@@ -199,13 +199,12 @@ const COLLAPSE_TOTAL = 700
 const isCollapsing = ref(false)
 const welcomeReady = ref(false)
 const awaitingExpansion = ref(false)
-const restoreIntro = ref(false)
 let expandTimer = 0
 function scheduleRestore() {
   clearTimeout(expandTimer)
   if (!welcomeReady.value || !awaitingExpansion.value || document.hidden) return
   expandTimer = window.setTimeout(() => {
-    if (!isMobile.value && !isExpanded.value) toggle(true, true)
+    if (!isMobile.value && !isExpanded.value) toggle(true)
     awaitingExpansion.value = false
   }, communityDeepLink.value ? 320 : 1500)
 }
@@ -215,9 +214,8 @@ function saveExpansion(expanded: boolean) {
 }
 const rageShutdown = ref(false) // CRT 依次关机清场：各卡片用关机特效依次消失
 
-function toggle(fromAvatar = false, restoring = false) {
+function toggle(fromAvatar = false) {
   if (isAnimating.value) return
-  if (!restoring) restoreIntro.value = false
   awaitingExpansion.value = false
   clearTimeout(expandTimer)
   isAnimating.value = true
@@ -260,7 +258,6 @@ function onResize() {
   if (isMobile.value) void preloadWallpaper(PHONE_WALLPAPER)
   else preloadDesktopBackgrounds()
   if (isMobile.value) {
-    restoreIntro.value = false
     if (!showCRT.value) clearRageEffects()
     if (musicStore.isPlaying) musicStore.isPlaying = false
   }
@@ -370,7 +367,6 @@ onMounted(() => {
   }
   // 留言深链优先强制展开；普通访问继续记住上一次的展开状态。
   awaitingExpansion.value = !isMobile.value && (shouldOpenCommunity || restoresHome())
-  restoreIntro.value = awaitingExpansion.value && !shouldOpenCommunity
   document.addEventListener('visibilitychange', scheduleRestore)
   scheduleRestore()
 })
@@ -428,7 +424,8 @@ onBeforeUnmount(() => {
     <WelcomeDialog v-if="!isMobile" @ready="welcomeReady = true" />
     <HomeDrift
       v-if="!isMobile && welcomeReady"
-      :restoring="restoreIntro && !diaryOpen && !rageShutdown"
+      :inert="rageShutdown || diaryOpen"
+      :allow-opening="!communityDeepLink && !diaryOpen && !rageShutdown"
       :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen"
       @diary="openDriftDiary"
       @inbox="openDriftInbox"
