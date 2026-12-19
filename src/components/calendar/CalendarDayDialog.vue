@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePanelFeedback } from '@/components/layout/pet/usePanelSpeaker'
 import { isLocalEvent, useVisitorCalendar } from '@/stores/visitorCalendar'
 import { VISITOR_BIRTHDAY } from '@/lib/visitorBirthday'
 import { ref, computed, watch } from 'vue'
@@ -37,6 +38,9 @@ const titleInput = ref<HTMLInputElement>()
 const newEventName = ref('')
 const newEventType = ref<EventType>('personal')
 const isSaving = ref(false)
+
+const feedback = usePanelFeedback('calendar', () =>
+  !!open.value && !editing.value && !publish.value && !newEventName.value && !visitor.error)
 
 const dateLabel = computed(() => {
   if (!props.date) return ''
@@ -78,7 +82,10 @@ async function addEvent() {
   if (editing.value || !publish.value || !admin.isLoggedIn) {
     if (visitor.update(editing.value, {
       date: props.date, name: newEventName.value, type: newEventType.value,
-    })) resetForm()
+    })) {
+      resetForm()
+      feedback.saved()
+    }
     return
   }
   isSaving.value = true
@@ -97,7 +104,10 @@ async function addEvent() {
 
 async function removeEvent(id: string) {
   if (isLocalEvent(id)) {
-    if (visitor.update(id) && id === editing.value) resetForm()
+    if (visitor.update(id)) {
+      feedback.cancel()
+      if (id === editing.value) resetForm()
+    }
     return
   }
   if (!admin.isLoggedIn || id === VISITOR_BIRTHDAY) return
@@ -108,7 +118,7 @@ async function removeEvent(id: string) {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-w-sm max-h-[90dvh] overflow-y-auto">
+    <DialogContent data-pet-panel="calendar" class="max-w-sm max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ dateLabel }}</DialogTitle>
         <DialogDescription v-if="events.length || holidays.length">

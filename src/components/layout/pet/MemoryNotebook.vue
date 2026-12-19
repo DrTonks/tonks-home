@@ -5,6 +5,7 @@
  * 视觉：左侧装订线 + 纸张纹理 + 淡横线
  * 交互：查看 / 内联编辑 / 删除
  */
+import { usePanelFeedback } from './usePanelSpeaker'
 import { ref, watch, nextTick, computed } from 'vue'
 import { Edit, Delete, Close } from '@element-plus/icons-vue'
 import { usePetMemory } from '@/composables/usePetMemory'
@@ -36,14 +37,14 @@ const memory = usePetMemory()
 // ===== 编辑状态 =====
 const editingKey = ref<string | null>(null)
 const editValue = ref('')
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let editInputEl: any = null
+const editInputEl = ref<HTMLInputElement | null>(null)
 
 // ===== 已拒绝项的填写状态 =====
 const fillQuestionId = ref<string | null>(null)
 const fillValue = ref('')
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let fillInputEl: any = null
+const feedback = usePanelFeedback('memory', () =>
+  !!props.visible && !editingKey.value && !fillQuestionId.value)
+const fillInputEl = ref<HTMLInputElement | null>(null)
 
 // ===== 记忆列表 =====
 const entries = computed(() => {
@@ -74,14 +75,14 @@ const rejectedItems = computed(() => {
 function startEdit(key: string, currentValue: string) {
   editingKey.value = key
   editValue.value = currentValue
-  nextTick(() => editInputEl?.focus())
+  nextTick(() => editInputEl.value?.focus())
 }
 
 function saveEdit(key: string) {
+  if (editingKey.value !== key) return
   const entry = memory.memories.value[key]
-  if (entry && editValue.value.trim()) {
-    memory.setValue(key, editValue.value.trim(), entry.question_id)
-  }
+  const value = editValue.value.trim()
+  if (entry && value && entry.value !== value && memory.setValue(key, value, entry.question_id)) feedback.saved()
   editingKey.value = null
   editValue.value = ''
 }
@@ -92,6 +93,7 @@ function cancelEdit() {
 }
 
 function deleteEntry(key: string) {
+  feedback.cancel()
   memory.removeValue(key)
 }
 
@@ -100,14 +102,14 @@ function deleteEntry(key: string) {
 function startFill(qId: string) {
   fillQuestionId.value = qId
   fillValue.value = ''
-  nextTick(() => fillInputEl?.focus())
+  nextTick(() => fillInputEl.value?.focus())
 }
 
 function confirmFill(qId: string) {
   const q = allQuestions.find((q) => q.id === qId)
   if (!q?.key || !fillValue.value.trim()) return
   memory.unrejectQuestion(qId)
-  memory.setValue(q.key, fillValue.value.trim(), qId)
+  if (memory.setValue(q.key, fillValue.value.trim(), qId)) feedback.saved()
   fillQuestionId.value = null
   fillValue.value = ''
 }
@@ -128,13 +130,20 @@ watch(
   },
 )
 
-function onKeydown(e: KeyboardEvent, key?: string) {
-  if (e.key === 'Enter' && key) saveEdit(key)
-  if (e.key === 'Escape') {
+function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+    if (editingKey.value) saveEdit(editingKey.value)
+    else if (fillQuestionId.value) confirmFill(fillQuestionId.value)
+    if (editingKey.value || fillQuestionId.value) return
+  } else if (e.key === 'Escape') {
     if (editingKey.value) cancelEdit()
     else if (fillQuestionId.value) cancelFill()
-    else emit('close')
-  }
+    else return emit('close')
+  } else return
+  // Keep keyboard focus in the notebook when Vue removes the inline input.
+  e.preventDefault()
+  if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus({ preventScroll: true })
 }
 </script>
 
@@ -142,7 +151,7 @@ function onKeydown(e: KeyboardEvent, key?: string) {
   <Teleport to="body">
     <Transition name="notebook">
       <div v-if="visible" class="notebook-overlay" @click.self="emit('close')">
-        <div class="notebook-card" tabindex="-1" @keydown="onKeydown">
+        <div data-pet-panel="memory" class="notebook-card" tabindex="-1" @keydown="onKeydown">
           <!-- ===== 左侧装订线 ===== -->
           <div class="binding-strip">
             <span v-for="i in 6" :key="i" class="binding-hole" />
@@ -183,8 +192,6 @@ function onKeydown(e: KeyboardEvent, key?: string) {
                       v-model="fillValue"
                       class="memory-edit-input"
                       placeholder="输入答案..."
-                      @keydown.enter="confirmFill(item.id)"
-                      @keydown.escape="cancelFill"
                     />
                     <span class="memory-actions">
                       <button
@@ -255,7 +262,6 @@ function onKeydown(e: KeyboardEvent, key?: string) {
                     "
                     v-model="editValue"
                     class="memory-edit-input"
-                    @keydown="onKeydown($event, entry.key)"
                     @blur="saveEdit(entry.key)"
                   />
                   <span class="memory-actions">

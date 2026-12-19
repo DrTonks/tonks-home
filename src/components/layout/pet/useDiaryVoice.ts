@@ -1,21 +1,13 @@
-import { onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { onMounted, onScopeDispose, ref, computed, watch } from 'vue'
 import { getPetAIClientId } from '@/api/petAi'
 import type { DiaryPage } from '@/api/diary'
-import type { PetType } from '@/stores/petEnv'
-import type { SpeechBubbleApi } from './useSpeechBubble'
+import { panelSpeaker } from './usePanelSpeaker'
 
-type Speaker = { pet: PetType; bubble: SpeechBubbleApi; busy: () => boolean }
-const speaker = shallowRef<Speaker>()
 let nextAttempt = 0
 
-// Only mounted desktop pets can receive a line. No diary text passes through here.
-export function useDiarySpeaker(pet: PetType, bubble: SpeechBubbleApi, busy: () => boolean) {
-  const current = { pet, bubble, busy }
-  onMounted(() => { speaker.value = current })
-  onScopeDispose(() => { if (speaker.value === current) speaker.value = undefined })
-}
-
 export function useDiaryVoice(reading: () => DiaryPage | null) {
+  const speaker = computed(() => panelSpeaker.value?.panel()?.dataset.petPanel === 'diary'
+    ? panelSpeaker.value : undefined)
   const seen = new Set<string>()
   const focused = ref(false)
   const focus = () => { focused.value = !document.hidden && document.hasFocus() }

@@ -126,12 +126,12 @@ export function usePetMemory() {
     return typeof value === 'string' ? value : null
   }
 
-  function setValue(key: string, value: string, questionId: string): void {
+  function setValue(key: string, value: string, questionId: string): boolean {
     memories.value = {
       ...memories.value,
       [key]: { value, answered_at: new Date().toISOString(), question_id: questionId },
     }
-    persistMemories()
+    return persistMemories()
   }
 
   function removeValue(key: string): void {
@@ -333,11 +333,13 @@ export function usePetMemory() {
 
   // ===== 持久化 =====
 
-  function persistMemories(): void {
+  function persistMemories(): boolean {
     try {
       localStorage.setItem(LS_MEMORIES, JSON.stringify(memories.value))
+      return true
     } catch {
-      // localStorage 满或不可用，静默降级
+      // Keep the in-memory fallback, but don't acknowledge a durable save.
+      return false
     }
   }
 

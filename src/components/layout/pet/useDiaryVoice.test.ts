@@ -1,6 +1,7 @@
 import { createRenderer, nextTick, ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useDiarySpeaker, useDiaryVoice } from './useDiaryVoice'
+import { useDiaryVoice } from './useDiaryVoice'
+import { usePanelSpeaker } from './usePanelSpeaker'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 vi.mock('@/api/petAi', () => ({ getPetAIClientId: () => 'visitor' }))
 
@@ -24,7 +25,8 @@ it('counts visible reading during arrival, sends only revision, and suppresses s
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }))
   const app = host.createApp({
     setup() {
-      useDiarySpeaker('static', bubble, () => busy.value)
+      usePanelSpeaker({ pet: 'static', bubble, busy: () => busy.value, figure: () => null,
+        panel: () => ({ dataset: { petPanel: 'diary' } } as unknown as HTMLElement) })
       useDiaryVoice(() => entry.value)
       return () => null
     },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePanelFeedback } from '@/components/layout/pet/usePanelSpeaker'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Activity,
@@ -172,6 +173,9 @@ const categoryItems: Array<{ id: CategoryFilter; label: string; icon: typeof Mus
 
 const visibleRecommendations = computed(() => recommendations.value.slice(0, 10))
 const railOpen = ref(false)
+usePanelFeedback('help', () => props.visible && activeModule.value === 'help' && phase.value === 'ready' &&
+  !railOpen.value && !command.value && !commandPending.value && !commandFeedback.value)
+
 const absoluteStatusTime = computed(() =>
   props.timestamp ? formatTimestamp(props.timestamp) : '未知',
 )
@@ -635,6 +639,7 @@ onBeforeUnmount(() => {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
+      data-pet-panel="help"
       @close-auto-focus="emit('restoreFocus', $event)"
       class="status-console max-w-none gap-0 overflow-hidden border-0 p-0 sm:rounded-[18px]"
     >

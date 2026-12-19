@@ -186,7 +186,7 @@ onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
-  <DialogContent class="diary-book" data-community-overlay-root @open-auto-focus="focusHeading" @keydown="onArrow" @escape-key-down="onEscape">
+  <DialogContent data-pet-panel="diary" class="diary-book" data-community-overlay-root @open-auto-focus="focusHeading" @keydown="onArrow" @escape-key-down="onEscape">
     <div class="diary-heading">
       <BookOpen :size="18" aria-hidden="true" />
       <DialogTitle data-diary-title tabindex="-1">日记</DialogTitle>

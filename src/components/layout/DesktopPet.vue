@@ -9,7 +9,7 @@ import { usePetCore } from './pet/usePetCore'
 import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
 import SpeechBubble from './pet/SpeechBubble.vue'
-import { useDiarySpeaker } from './pet/useDiaryVoice'
+import { usePanelSpeaker } from './pet/usePanelSpeaker'
 import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
@@ -131,7 +131,7 @@ function pick(arr: string[]): string {
 }
 
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
-function canDailyTalk(diary = false): boolean {
+function canDailyTalk(inPanel = false): boolean {
   return (
     !state.singingState.value &&
     !state.walking.value &&
@@ -139,7 +139,7 @@ function canDailyTalk(diary = false): boolean {
     state.mood.value !== 'sleep' && !wakeGlance.active.value &&
     state.mood.value !== 'threat' &&
     !bubble.isMusicMode() &&
-    (diary || (!questions.isActive.value && !weatherBubbleVisible.value))
+    (inPanel || (!questions.isActive.value && !weatherBubbleVisible.value))
   )
 }
 
@@ -349,10 +349,14 @@ onBeforeUnmount(() => {
   clearCuriosity()
 })
 
-useDiarySpeaker('static', bubble, () =>
-  !petEnv.dialogPanel?.classList.contains('diary-book') || !canDailyTalk(true) || petEnv.isMusicPlaying || state.mood.value !== 'idle' || state.dragging.value ||
-  walk.pending.value || petEnv.isCollapsing || introPlaying.value,
-)
+usePanelSpeaker({
+  pet: 'static', bubble, panel: () => petEnv.dialogPanel,
+  repositioning: () => rising.value || walk.automatic.value?.kind === 'panel',
+  figure: () => petRef.value?.querySelector<HTMLImageElement>('.perch-body img'),
+  busy: () => !canDailyTalk(true) || petEnv.isMusicPlaying || state.mood.value !== 'idle' ||
+    state.dragging.value || rising.value || walk.pending.value || petEnv.isCollapsing ||
+    introPlaying.value || specialDate.isCelebrating.value,
+})
 
 const offerNews = useIdleNews('static', bubble, () =>
   disposed || state.mood.value !== 'idle' || !canDailyTalk() || state.dragging.value ||
