@@ -94,6 +94,7 @@ onBeforeUnmount(() => {
 const store = useMusicStore()
 const showLibrary = ref(false)
 const discSpinning = ref(false)
+const changingRecord = ref(false)
 let spinDelayTimer: ReturnType<typeof setTimeout> | null = null
 
 const coverUrl = computed(() =>
@@ -148,11 +149,14 @@ onBeforeUnmount(() => {
               :size="discSize"
               :spinning="discSpinning"
               :cover-url="coverUrl"
+              :track="store.currentSong?.filename"
+              :direction="store.slideDirection"
+              @changing="changingRecord = $event"
             />
             <svg class="tonearm" viewBox="0 0 140 128" aria-hidden="true">
               <circle cx="132" cy="55" r="9" class="tonearm-base" />
               <circle cx="132" cy="55" r="4.5" class="tonearm-pivot" />
-              <g :class="['tonearm-moving', { playing: store.isPlaying }]">
+              <g :class="['tonearm-moving', { playing: store.isPlaying && !changingRecord, lifted: changingRecord }]">
                 <path
                   d="M 130 59 C 124 66, 116 74, 112 83 C 109 91, 108 99, 106 108"
                   class="tonearm-shadow"
@@ -254,6 +258,10 @@ onBeforeUnmount(() => {
 .tonearm-arm {
   fill: none;
   stroke-linecap: round;
+}
+
+.tonearm-moving.lifted {
+  transition-duration: 155ms;
 }
 
 .tonearm-shadow {

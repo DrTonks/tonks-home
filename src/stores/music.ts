@@ -17,6 +17,7 @@ export type RepeatMode = 'off' | 'all' | 'one'
 export const useMusicStore = defineStore('music', () => {
   const songs = ref<MusicFile[]>([])
   const currentIndex = ref(-1)
+  const slideDirection = ref<1 | -1>(1)
   const isPlaying = ref(false)
   const currentTime = ref(0) // 播放进度（秒），由 MusicControls 同步 —— 供 LRC 歌词等复用
   const duration = ref(0)
@@ -57,6 +58,7 @@ export const useMusicStore = defineStore('music', () => {
 
   function play(index: number) {
     if (index < 0 || index >= songs.value.length) return
+    slideDirection.value = index < currentIndex.value ? -1 : 1
     currentIndex.value = index
     isPlaying.value = true
   }
@@ -76,6 +78,7 @@ export const useMusicStore = defineStore('music', () => {
 
   function next() {
     if (songs.value.length === 0) return
+    slideDirection.value = 1
     if (shuffleMode.value === 'on') {
       if (songs.value.length === 1) {
         currentIndex.value = 0
@@ -92,6 +95,7 @@ export const useMusicStore = defineStore('music', () => {
 
   function prev() {
     if (songs.value.length === 0) return
+    slideDirection.value = -1
     currentIndex.value =
       (currentIndex.value - 1 + songs.value.length) % songs.value.length
     isPlaying.value = true
@@ -162,6 +166,7 @@ export const useMusicStore = defineStore('music', () => {
   return {
     songs,
     currentIndex,
+    slideDirection,
     currentSong,
     isPlaying,
     currentTime,

@@ -50,6 +50,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('keeps the record slide direction across wraps and playlist selections', () => {
+  const store = useMusicStore()
+  store.songs.push(
+    { filename: 'second.mp3', title: 'Second', artist: 'Test' },
+    { filename: 'third.mp3', title: 'Third', artist: 'Test' },
+  )
+  store.prev()
+  expect([store.currentIndex, store.slideDirection]).toEqual([2, -1])
+  store.next()
+  expect([store.currentIndex, store.slideDirection]).toEqual([0, 1])
+  store.play(2)
+  expect(store.slideDirection).toBe(1)
+  store.play(1)
+  expect(store.slideDirection).toBe(-1)
+  store.shuffleMode = 'on'
+  store.next()
+  expect(store.slideDirection).toBe(1)
+})
+
 async function sing() {
   let render!: () => void
   let mouth = -1

@@ -112,7 +112,6 @@ async function confirmDelete(filename: string) {
       <header ref="heading" tabindex="-1" class="record-head outline-none">
         <Disc3 :size="23" />
         <DialogTitle class="text-lg font-semibold tracking-wide">唱片曲库</DialogTitle>
-        <small>TONKS RECORDS &nbsp; / &nbsp; STEREO &nbsp; 33⅓</small>
         <DialogDescription class="sr-only">选歌、播放和管理曲库</DialogDescription>
       </header>
       <div class="library-body">
@@ -161,7 +160,7 @@ async function confirmDelete(filename: string) {
         </aside>
         <section class="library">
           <div class="index">
-            <b>Side A</b>
+            <b>播放列表</b>
             <span class="text-xs">{{ tracks.length }} 首</span>
             <input
               v-model="filter"
@@ -393,11 +392,10 @@ async function confirmDelete(filename: string) {
   align-items: center;
   gap: 15px;
   border-radius: 15px 15px 0 0;
-  padding: 20px 64px 20px 25px;
+  padding: 10px 58px 10px 22px;
   background: linear-gradient(var(--ridge), transparent), var(--body);
   border-bottom: 1px solid var(--trim);
 }
-.record-head small,
 .keys small,
 .screen small {
   font:
@@ -405,9 +403,10 @@ async function confirmDelete(filename: string) {
     monospace;
   letter-spacing: 1.7px;
 }
-.record-head small {
-  margin-left: auto;
-  color: var(--sub);
+:global(.record-room .dialog-default-close) {
+  top: 8px;
+  right: 12px;
+  color: var(--ink);
 }
 .library-body {
   display: grid;
@@ -548,7 +547,9 @@ async function confirmDelete(filename: string) {
   flex-wrap: wrap;
 }
 .index b {
-  font: italic bold 27px Georgia;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   color: var(--accent);
 }
 .index input::placeholder {
@@ -556,17 +557,38 @@ async function confirmDelete(filename: string) {
 }
 .index input {
   margin-left: auto;
-  width: 140px;
-  background: transparent;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--trim);
+  flex: 0 1 164px;
+  min-width: 128px;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--body) 58%, transparent);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: border-color 150ms, background-color 150ms;
   font-size: 13px;
+}
+.index input:focus {
+  outline: none;
+  background: var(--paper);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+@media (forced-colors: active) {
+  .index input:focus { outline: 2px solid Highlight; }
 }
 .tracks {
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--sub) 48%, transparent) transparent;
   overscroll-behavior: contain;
+  padding-right: 5px;
+}
+.tracks::-webkit-scrollbar { width: 5px; }
+.tracks::-webkit-scrollbar-track { background: transparent; }
+.tracks::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--sub) 48%, transparent);
+  border-radius: 8px;
 }
 .tracks li {
   border-bottom: 1px solid color-mix(in srgb, var(--trim), transparent 48%);
@@ -612,10 +634,11 @@ async function confirmDelete(filename: string) {
 }
 @media (max-width: 720px) {
   .record-head {
-    padding: 16px 48px 16px 15px;
+    padding: 10px 48px 10px 15px;
   }
-  .record-head small {
-    display: none;
+  :global(.record-room .dialog-default-close) {
+    top: 4px;
+    right: 6px;
   }
   .library-body {
     grid-template-columns: 1fr;
