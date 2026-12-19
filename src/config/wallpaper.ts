@@ -14,7 +14,7 @@ function load(url: string): Promise<HTMLImageElement> {
     const img = new Image()
     img.alt = ''
     img.draggable = false
-    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block'
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;-webkit-user-select:none;user-select:none'
     const timer = setTimeout(() => {
       img.removeAttribute('src')
       reject(new Error('wallpaper timeout'))

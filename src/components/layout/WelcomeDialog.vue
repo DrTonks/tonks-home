@@ -10,6 +10,7 @@ import { ArrowUpRight, MousePointer2, Radio, Sparkles } from 'lucide-vue-next'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
+const emit = defineEmits<{ ready: [] }>()
 const open = ref(false)
 const header = ref<HTMLElement>()
 function focusWelcome(event: Event) {
@@ -23,10 +24,12 @@ onMounted(() => {
     // 禁用本地存储时仍可阅读和关闭，不阻塞访问。
     open.value = true
   }
+  if (!open.value) emit('ready')
 })
 
 function onOpenChange(value: boolean) {
   if (value) return
+  emit('ready')
   try { localStorage.setItem(WELCOME_LS_KEY, WELCOME_VERSION) } catch { /* 本次关闭仍有效 */ }
 }
 </script>
@@ -70,6 +73,7 @@ function onOpenChange(value: boolean) {
       <div class="note-details">
         <p><b>关于 AI</b>部分桌宠回答由大模型生成，仅供娱乐；可能答错，也可能受额度与频率限制暂时无法回复。</p>
         <p><b>关于天气</b>通过访客 IP 查询当地天气，结果缓存在本地，仅用于天气播报。</p>
+        <p><b>关于 Cookie</b>用于同步主页与博客的主题偏好、记住评论身份和资料，以及查询友链申请进度。</p>
       </div>
       <footer class="note-footer">
         <a href="https://blog.tonks.top" target="_blank" rel="noopener noreferrer">逛逛博客 <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" /></a>

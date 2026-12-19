@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import LoadingScreen from '@/components/layout/LoadingScreen.vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
-import WelcomeDialog from '@/components/layout/WelcomeDialog.vue'
 
 const route = useRoute()
 const isDevPreview = import.meta.env.DEV && route.path.startsWith('/__design/')
@@ -19,7 +18,6 @@ const loading = ref(route.name !== 'not-found' && !isDevPreview)
       </transition>
     </RouterView>
     <AppFooter />
-    <WelcomeDialog v-if="route.name !== 'not-found' && !isDevPreview" />
   </template>
 </template>
 

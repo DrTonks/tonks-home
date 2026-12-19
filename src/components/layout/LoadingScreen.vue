@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { preloadDrift } from '@/lib/driftFeed'
 import { getInitialBackgroundPaths } from '@/config/backgroundImages'
 import { PHONE_WALLPAPER, preloadWallpaper } from '@/config/wallpaper'
 import { preloadSiteImage } from '@/config/cdn'
@@ -132,6 +133,7 @@ onMounted(async () => {
   // 图片 + JS chunk 并行预加载
   const preloadPromise = preloadImages()
   const jsPreloadPromise = preloadHomeChunk()
+  if (!isMobile && location.pathname === '/') preloadDrift()
 
   // 等 SVG 渲染完成再获取 hex 元素
   await new Promise((r) => requestAnimationFrame(r))

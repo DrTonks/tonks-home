@@ -24,6 +24,7 @@ it('publishes only decoded images and reuses the original element for subsequent
   expect(preloadWallpaper(path)).toBe(first)
   expect(images).toHaveLength(1)
   const image = images[0]
+  expect(image.style).toMatchObject({ cssText: expect.stringContaining('user-select:none') })
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   image.decode.mockReturnValue(pending)

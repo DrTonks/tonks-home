@@ -4,6 +4,8 @@ import { useClickHalo } from '@/useClickHalo'
 import publicProfile from '@/config/public-profile.json'
 import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
+import WelcomeDialog from '@/components/layout/WelcomeDialog.vue'
+import { restoresHome } from '@/lib/driftFeed'
 import BackgroundLayer from '@/components/layout/BackgroundLayer.vue'
 import GalaxyBackground from '@/components/layout/GalaxyBackground.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
@@ -12,6 +14,7 @@ import CRTShutdown from '@/components/layout/CRTShutdown.vue'
 import { Dialog } from '@/components/ui/dialog'
 import { AdminAuth } from '@/components/auth'
 import { GestureToggle } from '@/components/gesture'
+import type { RecommendationCategory } from '@/api/recommendations'
 import { DeviceStatus } from '@/components/device'
 import { BlogUpdates } from '@/components/blog'
 import { useMusicStore } from '@/stores/music'
@@ -32,7 +35,20 @@ import { nextWallpaper, PHONE_WALLPAPER, preloadWallpaper, vWallpaper, wallpaper
 
 const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.HeatmapPanel))
 const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
+const HomeDrift = defineAsyncComponent(() => import('@/components/layout/HomeDrift.vue'))
+const player = ref<{ seekSeconds: (v: number) => void }>()
+const selectedDay = ref('')
+function openDriftDiary(day: string) {
+  selectedDay.value = day
+  changeDiaryOpen(true)
+}
 const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
+const desktopStatus = ref<{ openInbox: (category?: RecommendationCategory) => void }>()
+function openDriftInbox(category?: RecommendationCategory) {
+  if (isCollapsing.value || rageShutdown.value) return
+  if (!isExpanded.value) toggle(true)
+  desktopStatus.value?.openInbox(category)
+}
 const diaryOpen = ref(false)
 const diaryClosing = ref(false)
 const desktopAvatar = ref<HTMLElement>()
@@ -45,6 +61,7 @@ function changeDiaryOpen(value: boolean) {
 }
 
 function restoreDiaryFocus(event: Event) {
+  selectedDay.value = ''
   diaryClosing.value = false
   // The mobile diary trigger can disappear on rotation into the collapsed desktop layout.
   if (isMobile.value || (isExpanded.value && !isCollapsing.value)) return
@@ -180,10 +197,29 @@ watch(hasSignal, (active) => {
 const EXPAND_TOTAL = 1400 + 720 + 800
 const COLLAPSE_TOTAL = 700
 const isCollapsing = ref(false)
+const welcomeReady = ref(false)
+const awaitingExpansion = ref(false)
+const restoreIntro = ref(false)
+let expandTimer = 0
+function scheduleRestore() {
+  clearTimeout(expandTimer)
+  if (!welcomeReady.value || !awaitingExpansion.value || document.hidden) return
+  expandTimer = window.setTimeout(() => {
+    if (!isMobile.value && !isExpanded.value) toggle(true, true)
+    awaitingExpansion.value = false
+  }, communityDeepLink.value ? 320 : 1500)
+}
+watch(welcomeReady, scheduleRestore)
+function saveExpansion(expanded: boolean) {
+  try { localStorage.setItem('home_expanded', expanded ? '1' : '0') } catch { /* Storage is optional. */ }
+}
 const rageShutdown = ref(false) // CRT 依次关机清场：各卡片用关机特效依次消失
 
-function toggle(fromAvatar = false) {
+function toggle(fromAvatar = false, restoring = false) {
   if (isAnimating.value) return
+  if (!restoring) restoreIntro.value = false
+  awaitingExpansion.value = false
+  clearTimeout(expandTimer)
   isAnimating.value = true
 
   if (isExpanded.value) {
@@ -197,11 +233,11 @@ function toggle(fromAvatar = false) {
       petEnv.isCollapsing = false
       isAnimating.value = false
     }, COLLAPSE_TOTAL)
-    localStorage.setItem('home_expanded', '0')
+    saveExpansion(false)
   } else {
     if (fromAvatar) backgroundLayerRef.value?.triggerCenterRipple()
     isExpanded.value = true
-    localStorage.setItem('home_expanded', '1')
+    saveExpansion(true)
     setTimeout(() => {
       isAnimating.value = false
     }, EXPAND_TOTAL)
@@ -224,6 +260,7 @@ function onResize() {
   if (isMobile.value) void preloadWallpaper(PHONE_WALLPAPER)
   else preloadDesktopBackgrounds()
   if (isMobile.value) {
+    restoreIntro.value = false
     if (!showCRT.value) clearRageEffects()
     if (musicStore.isPlaying) musicStore.isPlaying = false
   }
@@ -332,16 +369,15 @@ onMounted(() => {
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }
   // 留言深链优先强制展开；普通访问继续记住上一次的展开状态。
-  if (shouldOpenCommunity && !isMobile.value) {
-    setTimeout(() => {
-      if (!isExpanded.value) toggle(true)
-    }, 320)
-  } else if (localStorage.getItem('home_expanded') === '1' && !isMobile.value) {
-    setTimeout(() => toggle(true), 1500)
-  }
+  awaitingExpansion.value = !isMobile.value && (shouldOpenCommunity || restoresHome())
+  restoreIntro.value = awaitingExpansion.value && !shouldOpenCommunity
+  document.addEventListener('visibilitychange', scheduleRestore)
+  scheduleRestore()
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(expandTimer)
+  document.removeEventListener('visibilitychange', scheduleRestore)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('visibilitychange', syncCarousel)
   if (backgroundCarouselTimer) clearTimeout(backgroundCarouselTimer)
@@ -358,6 +394,7 @@ onBeforeUnmount(() => {
     @mousedown="preventWallpaperSelection" @click="onWallpaperClick">
     <BackgroundLayer
       ref="backgroundLayerRef"
+      class="select-none"
       v-if="!theme.isDark"
       :current-index="backgroundIndex"
       :outgoing-index="outgoingBackgroundIndex"
@@ -368,11 +405,12 @@ onBeforeUnmount(() => {
     />
     <GalaxyBackground
       v-else
+      class="select-none"
       :current-index="backgroundIndex"
       :outgoing-index="outgoingBackgroundIndex"
     />
     <!-- 睁眼动画（仅亮色；图层在背景之上、内容之下，不遮挡内容） -->
-    <img v-if="showEye" :src="eyeSrc" :class="['rage-eye', { sharp: eyeSharp }]" alt="" aria-hidden="true" />
+    <img v-if="showEye" :src="eyeSrc" :class="['rage-eye select-none', { sharp: eyeSharp }]" alt="" aria-hidden="true" />
     <ThemeToggle />
     <AdminAuth />
     <GestureToggle
@@ -387,6 +425,14 @@ onBeforeUnmount(() => {
     <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
     <CRTShutdown :show="showCRT" />
 
+    <WelcomeDialog v-if="!isMobile" @ready="welcomeReady = true" />
+    <HomeDrift
+      v-if="!isMobile && welcomeReady"
+      :restoring="restoreIntro && !diaryOpen && !rageShutdown"
+      :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen"
+      @diary="openDriftDiary"
+      @inbox="openDriftInbox"
+    />
     <Dialog :open="diaryOpen" @update:open="changeDiaryOpen">
     <!-- 桌面端：5 区域环绕 -->
     <template v-if="!isMobile">
@@ -423,7 +469,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 区域 0：左上（热力图 + 技术栈） -->
-      <div class="region-anchor region-tl">
+      <div class="region-anchor region-tl" data-pet-stop="code">
         <div
           :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(0)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
@@ -438,7 +484,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 区域 1：左下（日历 bento：左月视图 | 右 星期+节日+待办，等高） -->
-      <div class="region-anchor region-bl">
+      <div class="region-anchor region-bl" data-pet-stop="calendar">
         <div
           :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(1)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
@@ -457,7 +503,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 区域 2：中下（博客） -->
-      <div class="region-anchor region-bc">
+      <div class="region-anchor region-bc" data-pet-stop="blog">
         <div
           :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(2)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
@@ -466,13 +512,13 @@ onBeforeUnmount(() => {
         >
           <BlogUpdates
             :article-count="isCompact ? 2 : 3"
-            :auto-open-community="communityDeepLink"
+            :auto-open-community="communityDeepLink && welcomeReady"
           />
         </div>
       </div>
 
       <!-- 区域 3：右下（胶片 + 控制） -->
-      <div class="region-anchor region-br">
+      <div class="region-anchor region-br" data-pet-stop="music">
         <div
           :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(3)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
@@ -480,21 +526,21 @@ onBeforeUnmount(() => {
           style="--shutdown-delay: 450ms"
         >
           <div class="flex gap-3 items-center">
-            <MusicVinyl v-if="!isCompact" />
-            <MusicControls :is-compact="isCompact" />
+            <MusicVinyl v-if="!isCompact" @seek="player?.seekSeconds($event)" />
+            <MusicControls ref="player" :is-compact="isCompact" />
           </div>
         </div>
       </div>
 
       <!-- 区域 4：右上（设备状态） -->
-      <div class="region-anchor region-tr">
+      <div class="region-anchor region-tr" data-pet-stop="status">
         <div
           :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(4)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 600ms"
         >
-          <DeviceStatus />
+          <DeviceStatus ref="desktopStatus" />
         </div>
       </div>
     </template>
@@ -517,7 +563,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-      <DiaryNotebook v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
+      <DiaryNotebook :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
     </Dialog>
 
     <!-- 提示文字 -->

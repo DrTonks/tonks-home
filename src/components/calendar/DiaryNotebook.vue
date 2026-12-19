@@ -9,6 +9,7 @@ import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/d
 import { readDiary, readDiaryPage, saveDiary, type DiaryPage } from '@/api/diary'
 import { useAdminStore } from '@/stores/admin'
 
+const props = defineProps<{ initialDay?: string }>()
 const admin = useAdminStore()
 const dates = ref<string[]>([])
 const today = ref('')
@@ -65,6 +66,10 @@ async function load(day = '') {
       dates.value = book.dates
       today.value = book.today
       entry.value = book.entry
+      if (props.initialDay && book.dates.includes(props.initialDay) && props.initialDay !== book.entry?.day) {
+        retryDay.value = props.initialDay
+        entry.value = await readDiaryPage(props.initialDay, controller.signal)
+      }
     }
   } catch {
     if (!controller.signal.aborted) error.value = '日记暂时无法读取。'
