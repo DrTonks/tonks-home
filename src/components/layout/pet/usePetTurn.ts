@@ -8,6 +8,7 @@ export function usePetTurn(
   state: PetState, onTrackingExit: (resetIdle?: boolean) => void,
   tryStroll: (now: number, cooling: boolean, approach: boolean) => boolean,
   pointerMoved: () => void,
+  suspended: () => boolean = () => false,
 ) {
   const { t, c } = state
   const MOUSE_IDLE_MS = 10000
@@ -49,6 +50,7 @@ export function usePetTurn(
   }
 
   function onMouseMove(e: MouseEvent) {
+    if (suspended()) return
     c.mouseX = e.clientX
     c.mouseY = e.clientY
     c.hasPointer = true
@@ -157,7 +159,7 @@ export function usePetTurn(
   }
 
   function checkMouseIdle() {
-    if (document.hidden || state.seated.value || state.walking.value || state.rageActive.value || state.tracking.value ||
+    if (suspended() || document.hidden || state.seated.value || state.walking.value || state.rageActive.value || state.tracking.value ||
         state.dragging.value || state.mood.value !== 'idle') return
     const now = performance.now()
     const cooling = c.lastTrackingEnd > 0 && now - c.lastTrackingEnd < TURN_COOLDOWN_MS

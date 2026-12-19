@@ -180,8 +180,8 @@ onBeforeUnmount(() => {
   -webkit-user-select: none;
   user-select: none;
   pointer-events: none;
-  /* Above the signature and pets inside the isolated home. Dialogs portal to body. */
-  z-index: 70;
+  /* Above the regular pet layer (40), below dialog backdrops (50). */
+  z-index: 45;
 }
 .whisper {
   position: absolute;

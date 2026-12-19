@@ -5,7 +5,7 @@
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
@@ -13,6 +13,22 @@ import Live2DPet from './Live2DPet.vue'
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
+// Watch only portal roots, including exit transitions and stacked dialogs.
+// Do not observe the changing DOM inside a dialog (lyrics, lists, etc.).
+const syncDialog = () => {
+  const panels = document.querySelectorAll<HTMLElement>('body > [data-home-dialog], body > .notebook-overlay .notebook-card')
+  petEnv.dialogPanel = panels.item(panels.length - 1)
+}
+const portals = new MutationObserver(syncDialog)
+onMounted(() => {
+  portals.observe(document.body, { childList: true })
+  syncDialog()
+})
+onBeforeUnmount(() => {
+  portals.disconnect()
+  petEnv.dialogPanel = null
+})
+
 const desktopPetRef = ref<InstanceType<typeof DesktopPet> | null>(null)
 const live2DPetRef = ref<InstanceType<typeof Live2DPet> | null>(null)
 
@@ -55,7 +71,7 @@ function onRage() { emit('rage') }
 </script>
 
 <template>
-  <div>
+  <div data-pet-layer :class="{ foreground: petEnv.dialogActive }">
     <Transition name="pet-fade">
       <DesktopPet
         v-if="petEnv.activePetType === 'static'"
@@ -74,6 +90,13 @@ function onRage() { emit('rage') }
 </template>
 
 <style scoped>
+/* Keep a stable parent so opening a dialog never replays the drop animation
+   or recreates the Live2D canvas. Normally drift lines (45) stay above us. */
+[data-pet-layer] { position: relative; z-index: 40; }
+.foreground { z-index: 220; }
+.foreground > :deep(.fixed) { pointer-events: auto; }
+.foreground :deep(.question-cloud-wrapper),
+.foreground :deep(.weather-bubble) { display: none; }
 .pet-fade-enter-active {
   transition: opacity 0.35s ease-out, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }

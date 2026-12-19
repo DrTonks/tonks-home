@@ -11,6 +11,12 @@ export type AutoWalk = Stroll & {
   kind: 'cursor' | 'idle' | 'interlude'
   valid: () => boolean
 }
+type PanelWalk = {
+  kind: 'panel'
+  target: Point
+  valid: () => boolean
+  arrive: () => void
+}
 const limit = 7
 const frameInterval = 1000 / 60
 const stance = gait(0, 1)
@@ -38,7 +44,7 @@ async function loadRig(half?: HTMLImageElement) {
 
 export function usePetWalk(
   state: PetState,
-  blocked: () => boolean,
+  blocked: (panel: boolean) => boolean,
   pauseIdle: (kind?: AutoWalk['kind']) => void,
   resumeIdle: () => void,
   reportError: () => void,
@@ -52,10 +58,10 @@ export function usePetWalk(
   const left = computed(() => Math.max(0, Math.floor(state.pos.value.x / stride)))
   const right = computed(() => Math.max(0, Math.floor((width.value - W - state.pos.value.x) / stride)))
   const steps = computed(() => Math.min(limit, Math.max(left.value, right.value)))
-  const automatic = shallowRef<AutoWalk>()
-  function isBusy(request?: AutoWalk) {
-    return blocked() || state.mood.value !== 'idle' || state.rageActive.value ||
-      !!state.singingState.value !== (request?.kind === 'interlude') ||
+  const automatic = shallowRef<AutoWalk | PanelWalk>()
+  function isBusy(request?: AutoWalk | PanelWalk) {
+    return blocked(request?.kind === 'panel') || state.mood.value !== 'idle' || state.rageActive.value ||
+      (request?.kind !== 'panel' && !!state.singingState.value !== (request?.kind === 'interlude')) ||
       state.dragging.value || (!!request && !request.valid())
   }
   const busy = computed(() => isBusy())
@@ -97,7 +103,7 @@ export function usePetWalk(
     state.walking.value = false
     automatic.value = undefined
     if (!reason || reason === 'idle') state.c.mouseLastMove = performance.now()
-    if (reason === 'interlude' && state.singingState.value) resumeSong?.()
+    if ((reason === 'interlude' || reason === 'panel') && state.singingState.value) resumeSong?.()
     if (!state.singingState.value && !state.rageActive.value && !state.tracking.value &&
         !state.turnDirection.value && state.mood.value === 'idle') resumeIdle()
   }
@@ -130,8 +136,8 @@ export function usePetWalk(
     if (!pending.value && !state.walking.value) void start()
   }
 
-  async function start(request?: AutoWalk) {
-    const room = () => request ? (request.direction === 1 ? right.value : left.value) : steps.value
+  async function start(request?: AutoWalk | PanelWalk) {
+    const room = () => request?.kind === 'panel' ? 1 : request ? (request.direction === 1 ? right.value : left.value) : steps.value
     if (pending.value || state.walking.value || isBusy(request) || (!destination && room() < 1) || document.hidden) return
     const token = ++generation
     automatic.value = request
@@ -146,7 +152,9 @@ export function usePetWalk(
       const element = root.value
       startX = state.pos.value.x
       startY = state.pos.value.y
-      const route: Stroll = request
+      const route: Stroll = request?.kind === 'panel'
+        ? { direction: request.target.x < startX ? -1 : 1, count: 1 }
+        : request
         ? { ...request, count: Math.min(room(), request.count) }
         : planStroll(left.value, right.value)
       let { direction, count, next } = route
@@ -155,7 +163,11 @@ export function usePetWalk(
       let braking: { time: number; pose: Pose } | undefined
       let landAt = 0
       const { c } = state
-      if (!destination && request?.kind !== 'interlude' &&
+      if (request?.kind === 'panel') {
+        journey = planJourney({ x: startX, y: startY },
+          { x: request.target.x + W / 2, y: request.target.y + H / 2 },
+          stride, window.innerWidth, window.innerHeight, 'panel')
+      } else if (!destination && request?.kind !== 'interlude' &&
           !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         const from = { x: startX, y: startY }
         const pointer = c.hasPointer ? { x: c.mouseX, y: c.mouseY } : null
@@ -179,7 +191,7 @@ export function usePetWalk(
       let initial = glance === 'left' ? -1 : glance === 'right' ? 1 : 0
       let startAt = now + (request?.kind === 'interlude' ? 90 : 0)
       let begin = startAt + (initial * direction < 0 ? CROSS_MS : 0)
-      pauseIdle(request?.kind)
+      pauseIdle(request?.kind === 'panel' ? (state.singingState.value ? 'interlude' : 'idle') : request?.kind)
       state.walking.value = true
       let nextFrame = 0
       let painted = false
@@ -277,7 +289,10 @@ export function usePetWalk(
         }
         const keep = request?.kind === 'cursor' && state.turnDirection.value
         paint(keep ? direction : turnAt(direction, 0, elapsed - path.total))
-        if (elapsed >= path.total + TURN_MS) finish()
+        if (elapsed >= path.total + TURN_MS) {
+          finish()
+          if (request?.kind === 'panel' && request.valid()) request.arrive()
+        }
       }
 
       function tick(now: number) {

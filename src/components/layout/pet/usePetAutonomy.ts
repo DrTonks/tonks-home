@@ -76,6 +76,7 @@ export function usePetAutonomy(
 
   function userInput() {
     lastInput = performance.now()
+    if (walk.automatic.value?.kind === 'panel' && !motion.matches && !document.hidden && document.hasFocus()) return
     if (walk.automatic.value || (motion.matches && (state.walking.value || walk.pending.value))) walk.stop()
   }
 
@@ -87,7 +88,7 @@ export function usePetAutonomy(
 
   function pointerMoved() {
     resetIdle()
-    if (walk.automatic.value && walk.automatic.value.kind !== 'interlude') walk.stop()
+    if (walk.automatic.value?.kind === 'cursor' || walk.automatic.value?.kind === 'idle') walk.stop()
   }
 
   function check(now: number, cooling: boolean, approach = false) {

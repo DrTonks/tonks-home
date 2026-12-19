@@ -95,6 +95,25 @@ function mountWalk(blocked = () => false) {
 const midStep = LEAD_MS + 1.5 * STEP_MS
 
 describe('desktop pet walk lifecycle', () => {
+  it('lands on the exact dialog origin before sitting and never sits after interruption', async () => {
+    const { state, walk, frame } = mountWalk()
+    const target = { x: 490, y: 120 }
+    const arrive = vi.fn()
+    state.pos.value = { x: 620, y: 480 }
+    await walk.start({ kind: 'panel', target, valid: () => true, arrive })
+    frame(310)
+    expect(state.walking.value).toBe(true)
+    expect(arrive).not.toHaveBeenCalled()
+    frame(8000)
+    expect(arrive).toHaveBeenCalledOnce()
+    expect(state.pos.value).toEqual(target)
+    await walk.start({ kind: 'panel', target: { x: 190, y: 470 }, valid: () => true, arrive })
+    frame(340)
+    walk.stop()
+    frame(1000)
+    expect(arrive).toHaveBeenCalledOnce()
+  })
+
   it.each(['grab', 'resize', 'hidden', 'unmount'] as const)(
     'does not revive a pending walk after %s', async event => {
       const { walk, state, decode, dispose, resize, hide, frames, pause, report } = mountWalk()

@@ -7,7 +7,7 @@
  * 鼠标跟踪：ParamAngleX/Y/Z + ParamEyeBallX/Y（平滑插值）
  * 眨眼：ParamEyeLOpen/ROpen（周期自动眨眼，与 Cubism eyeBlink 互补）
  */
-import { type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { clampPetPosition } from '../usePetPlacement'
 import { LIVE2D_W, LIVE2D_H } from './useLive2DModel'
 import { SLEEP_EYE_OPEN } from './state'
@@ -69,7 +69,7 @@ export function useLive2DInteraction(
   let nextPeekAt = 0
   let peekUntil = 0
 
-  let dragging = false
+  const dragging = ref(false)
   let dragStartClientX = 0
   let dragStartClientY = 0
   let dragStartPosX = 0
@@ -259,7 +259,7 @@ export function useLive2DInteraction(
 
   function onPointerDown(e: PointerEvent) {
     if (e.button !== 0) return // B17: 只响应左键，右键留给 ContextMenu
-    dragging = true
+    dragging.value = true
     moved.value = false
     dragStartClientX = e.clientX
     dragStartClientY = e.clientY
@@ -272,7 +272,7 @@ export function useLive2DInteraction(
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (!dragging) return
+    if (!dragging.value) return
     const dx = e.clientX - dragStartClientX
     const dy = e.clientY - dragStartClientY
     if (Math.hypot(dx, dy) > 4) moved.value = true
@@ -281,7 +281,7 @@ export function useLive2DInteraction(
     }
   }
 
-  function onPointerUp() { dragging = false }
+  function onPointerUp() { dragging.value = false }
 
   function startMouseTracking() {
     lastMouseMove = performance.now()
@@ -311,7 +311,7 @@ export function useLive2DInteraction(
   }
 
   return {
-    isDragging: () => dragging,
+    isDragging: () => dragging.value,
     startMouseTracking,
     stopMouseTracking,
     pauseTracking,

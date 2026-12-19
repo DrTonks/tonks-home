@@ -29,7 +29,8 @@ import {
 import { usePetEnvStore } from '@/stores/petEnv'
 import { useAdminStore } from '@/stores/admin'
 import stopLines from '@/data/pet-perch.json'
-import { findPerch } from './pet/perch'
+import { usePanelVisit } from './pet/usePanelVisit'
+import { findPerch, perchPosition, type Edge } from './pet/perch'
 import SeatedBoots from './pet/SeatedBoots.vue'
 import dialogue from '@/data/pet-dialogue.json'
 import questionsData from '@/data/pet-questions.json'
@@ -84,7 +85,7 @@ const turn = usePetTurn(state, (resetIdle = true) => {
   if (resetIdle) core.resetIdleTimers()
   core.scheduleBlink()
   core.scheduleAction()
-}, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved())
+}, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved(), () => petEnv.dialogActive)
 
 // Core — 日常动画 + 情绪 + 拖拽 + 粒子
 const core = usePetCore(
@@ -122,7 +123,7 @@ const questionResponder = usePetQuestionResponder('static', dialogue, bubble, ()
 // 唱歌时的歌词/音符模式（按播放进度驱动同一个气泡）
 const lyrics = usePetLyrics(state, bubble)
 
-const placement = usePetPlacement(state.pos, W, H)
+const { placement } = usePetPlacement(state.pos, W, H)
 
 function pick(arr: string[]): string {
   return arr.length ? arr[Math.floor(Math.random() * arr.length)] : ''
@@ -264,9 +265,10 @@ const ctxMenuShow = ref(false)
 const ctxMenuX = ref(0)
 const ctxMenuY = ref(0)
 const introPlaying = ref(false)
-const walkBlocked = () => petEnv.isCollapsing || questions.isActive.value || weatherBubbleVisible.value ||
-  showNotebook.value || showDevPanel.value || showRecommendations.value ||
-  specialDate.isCelebrating.value || introPlaying.value || bubble.isMusicMode()
+const walkBlocked = (panel = false) => (!panel && (petEnv.dialogActive || questions.isActive.value ||
+  weatherBubbleVisible.value || bubble.isMusicMode() || showNotebook.value || showDevPanel.value ||
+  showRecommendations.value)) || petEnv.isCollapsing ||
+  specialDate.isCelebrating.value || introPlaying.value
 const walk = usePetWalk(
   state,
   walkBlocked,
@@ -326,7 +328,7 @@ function signal(x: number, y: number, double: boolean) {
   if (!available()) return false
   if (double || curious) {
     clearCuriosity()
-    walk.summon({ x, y })
+    walkAfterStanding({ x, y })
     return true
   }
   const idle = () => available() && !state.tracking.value && !state.walking.value &&
@@ -358,6 +360,25 @@ const seated = state.seated
 const rising = ref(false)
 let chair: HTMLElement | undefined
 let releaseTimer = 0
+let queuedWalk: { x: number; y: number } | 'stroll' | undefined
+function cancelQueuedWalk() {
+  queuedWalk = undefined
+}
+function walkAfterStanding(target: NonNullable<typeof queuedWalk>) {
+  if (seated.value) {
+    // Keep only the latest destination through the same unfolding animation.
+    queuedWalk = target
+    standUp()
+  } else if (target === 'stroll') void walk.start()
+  else walk.summon(target)
+}
+function finishRise() {
+  if (!rising.value) return
+  const target = queuedWalk
+  leaveSeat()
+  if (target && !signalBlocked() && !walk.busy.value && !petEnv.isCollapsing)
+    walkAfterStanding(target)
+}
 let nextStopLine = 0
 type Stop = { card: HTMLElement; top: number; left: number; right: number }
 let stops: Stop[] | undefined
@@ -371,6 +392,7 @@ function mark(stop?: Stop) {
   if (stop) stop.card.dataset.perch = 'ready'
 }
 function leaveSeat() {
+  cancelQueuedWalk()
   clearTimeout(releaseTimer)
   rising.value = false
   seated.value = false
@@ -383,7 +405,8 @@ function standUp() {
   chair?.removeAttribute('data-perch')
   chair = undefined
   rising.value = true
-  releaseTimer = window.setTimeout(leaveSeat, 400)
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finishRise()
+  else releaseTimer = window.setTimeout(finishRise, 500) // Fallback if animationend is skipped.
 }
 function restOnCard() {
   if (!seated.value || rising.value) return
@@ -395,9 +418,30 @@ function cancelSeat() {
   stops = undefined
   leaveSeat()
 }
-onMounted(() => window.addEventListener('resize', cancelSeat))
+watch(() => petEnv.dialogActive, active => {
+  if (active) {
+    ctxMenuShow.value = false
+    cancelQueuedWalk()
+    mark()
+    stops = undefined
+    standUp()
+    walk.stop()
+    if (state.tracking.value || state.t.turnOneShot) {
+      turn.resetMouseTracking()
+      core.scheduleBlink()
+      core.scheduleAction()
+    }
+  }
+  state.c.hasPointer = false
+  state.c.mouseLastMove = performance.now()
+})
+onMounted(() => {
+  window.addEventListener('resize', cancelSeat)
+  document.addEventListener('visibilitychange', cancelQueuedWalk)
+})
 onBeforeUnmount(() => {
   window.removeEventListener('resize', cancelSeat)
+  document.removeEventListener('visibilitychange', cancelQueuedWalk)
   cancelSeat()
 })
 watch([state.walking, state.turnDirection, state.rageActive, () => petEnv.isCollapsing], values => {
@@ -407,9 +451,12 @@ function drag(e: PointerEvent) {
   core.onPointerMove(e)
   if (!state.dragging.value || !state.moved.value || petEnv.isCollapsing) return
   if (!stops) {
+    visit.cancel()
     standUp()
     // Read layout once for this drag, never per pointermove.
-    stops = Array.from(document.querySelectorAll<HTMLElement>('[data-pet-stop] .region-inner.visible .card-3d'), card => {
+    const panel = petEnv.dialogPanel
+    const cards = panel ? [panel] : document.querySelectorAll<HTMLElement>('[data-pet-stop] .region-inner.visible .card-3d')
+    stops = Array.from(cards, card => {
       const { top, left, right } = card.getBoundingClientRect()
       return { card, top, left, right }
     })
@@ -423,17 +470,29 @@ function release(e: PointerEvent) {
   const stop = target
   mark()
   stops = undefined
-  if (!dropped || !stop || !stop.card.isConnected || petEnv.isCollapsing) return
-  const { top } = stop.card.getBoundingClientRect()
-  if (Math.abs(top - stop.top) > 12 || top < H) return
+  if (!dropped || !stop || !stop.card.isConnected || petEnv.isCollapsing ||
+      (petEnv.dialogActive && stop.card !== petEnv.dialogPanel)) return
+  const edge = stop.card.getBoundingClientRect()
+  if (Math.abs(edge.top - stop.top) > 12 || !findPerch([edge], state.pos.value.x, state.pos.value.y)) return
   walk.finishForSeat()
   if (state.walking.value) return
+  const panel = petEnv.dialogPanel
+  // Keep the panel's top-right close control usable after a manual drop.
+  const x = panel ? Math.min(state.pos.value.x, edge.right - W - 48) : state.pos.value.x
+  sitOn(stop.card, edge, perchPosition(edge, x, window.innerWidth))
+}
+const visit = usePanelVisit(state, walk, () => petEnv.dialogPanel, standUp, sitOn, () => walkBlocked(true))
+function sitOn(card: HTMLElement, edge: Edge, seat: ReturnType<typeof perchPosition> | null) {
+  if (!seat || !card.isConnected || Math.abs(edge.top - card.getBoundingClientRect().top) > 12) return
   clearTimeout(releaseTimer)
   rising.value = false
-  const delta = state.pos.value.y - (top - H)
-  walkRoot.value?.style.setProperty('--seat-delta', delta + 'px')
-  state.pos.value = { x: state.pos.value.x, y: top - H }
-  chair = stop.card
+  const style = walkRoot.value?.style
+  style?.setProperty('--seat-delta', state.pos.value.y - seat.y + 'px')
+  style?.setProperty('--seat-x', state.pos.value.x - seat.x + 'px')
+  style?.setProperty('--seat-y', seat.shift + 'px')
+  style?.setProperty('--seat-scale', String(seat.scale))
+  state.pos.value = { x: seat.x, y: seat.y }
+  chair = card
   chair.dataset.perch = ''
   seated.value = true
   restOnCard()
@@ -446,6 +505,7 @@ function release(e: PointerEvent) {
 }
 
 function grab(e: PointerEvent) {
+  cancelQueuedWalk()
   dragReaction = -1
   walk.stop()
   wakeGlance.end()
@@ -472,7 +532,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
   items.push({
     label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
     icon: Switch,
-    action: () => void walk.start(),
+    action: () => walkAfterStanding('stroll'),
     disabled: walk.pending.value || walk.busy.value || !walk.steps.value || state.walking.value,
   })
   items.push({
@@ -514,6 +574,8 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onContextMenu(e: MouseEvent) {
+  if (petEnv.dialogActive) return e.preventDefault()
+  cancelQueuedWalk()
   walk.stop()
   // Warm only when the switch menu is requested. Actual initialization stays in Live2DPet.
   void import('pixi.js').catch(() => {})
@@ -777,7 +839,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
-    if (document.hidden) return
+    if (document.hidden || petEnv.dialogActive) return
     if (!questions.canAskNow()) return
     if (!canDailyTalk()) return
     if (bubble.visible.value) return
@@ -916,7 +978,7 @@ onBeforeUnmount(() => {
         </span>
         <!-- 桌宠本体 -->
         <span :class="state.clickScale.value ? 'click-bounce' : ''" class="inline-block">
-          <span class="pet-breathe block" :class="{ sitting: seated, rising }">
+          <span class="pet-breathe block" :class="{ sitting: seated, rising }" @animationend.self="finishRise">
             <canvas
               ref="walkCanvas"
               v-show="state.walking.value"
@@ -989,20 +1051,21 @@ onBeforeUnmount(() => {
 }
 .sitting :deep(.boots.darkened) {filter:brightness(.42)}
 .pet-breathe.sitting {
-  translate:0 25%;
+  translate:0 var(--seat-y);
+  scale:var(--seat-scale);
   transform-origin:50% 75%;
   animation:perch-down .62s both,pet-breathe 2.5s .62s ease-in-out infinite;
 }
 /* One clock switches the original legs and the folded legs on the same frame.
    Reversing an already-finished child animation would reuse its elapsed time. */
 @keyframes perch-down {
-  0%{translate:0 var(--seat-delta,0px)}
+  0%{translate:var(--seat-x) var(--seat-delta);scale:1}
   0%,17%{--leg-cut:0%;--boot-visibility:hidden}
-  18%{translate:0 calc(var(--seat-delta,0px) + 3px)}
+  18%{translate:var(--seat-x) calc(var(--seat-delta) + 3px)}
   18%,100%{--leg-cut:28%;--boot-visibility:visible}
-  65%{translate:0 26%}
-  83%{translate:0 24.5%}
-  100%{translate:0 25%}
+  65%{translate:0 calc(var(--seat-y) + 2px);scale:var(--seat-scale)}
+  83%{translate:0 calc(var(--seat-y) - 1px)}
+  100%{translate:0 var(--seat-y)}
 }
 @keyframes lean-in {
   0%,17%{transform:none}
@@ -1019,11 +1082,11 @@ onBeforeUnmount(() => {
 .sitting.rising .perch-body {animation:straighten .4s both}
 .sitting.rising :deep(.boots) {animation:unfold .4s both}
 @keyframes stand-up {
-  0%{translate:0 25%}
-  22%{translate:0 26%}
+  0%{translate:0 var(--seat-y);scale:var(--seat-scale)}
+  22%{translate:0 calc(var(--seat-y) + 2px)}
   0%,82%{--leg-cut:28%;--boot-visibility:visible}
   83%,100%{--leg-cut:0%;--boot-visibility:hidden}
-  100%{translate:0 0}
+  100%{translate:0 0;scale:1}
 }
 @keyframes straighten {
   0%,100%{transform:none}
@@ -1034,6 +1097,7 @@ onBeforeUnmount(() => {
   25%{transform:scale(1,.94)}
   82%,100%{transform:scale(.93,1.24)}
 }
+:global([data-home-dialog][data-perch="ready"]),
 :global([data-pet-stop] .card-3d[data-perch]){
   outline:2px solid hsl(var(--primary) / .85);
   box-shadow:0 0 24px hsl(var(--primary) / .35);

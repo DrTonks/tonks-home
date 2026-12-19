@@ -15,6 +15,12 @@ defineOptions({ inheritAttrs: false })
 const props = defineProps<DialogContentProps & { class?: string }>()
 const emits = defineEmits<DialogContentEmits>()
 const forwarded = useForwardPropsEmits(props, emits)
+
+// A drag on the floating pet is not a backdrop click. Leave focus in the dialog.
+function keepOpenForPet(event: CustomEvent<{ originalEvent: PointerEvent }>) {
+  const target = event.detail.originalEvent.target
+  if (target instanceof Element && target.closest('[data-pet-layer]')) event.preventDefault()
+}
 </script>
 
 <template>
@@ -23,6 +29,8 @@ const forwarded = useForwardPropsEmits(props, emits)
       class="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
     />
     <DialogContent
+      data-home-dialog
+      @pointer-down-outside="keepOpenForPet"
       v-bind="{ ...$attrs, ...forwarded }"
       :class="
         cn(

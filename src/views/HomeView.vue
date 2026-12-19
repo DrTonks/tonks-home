@@ -418,18 +418,22 @@ onBeforeUnmount(() => {
       @swipe="onSwipe"
     />
     <!-- 折叠期间保持挂载（isExpanded || isCollapsing），卡片坍塌动画结束后一起移除 -->
-    <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
-    <CRTShutdown :show="showCRT" />
+    <Teleport to="body">
+      <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
+      <CRTShutdown :show="showCRT" />
+    </Teleport>
 
     <WelcomeDialog v-if="!isMobile" @ready="welcomeReady = true" />
-    <HomeDrift
-      v-if="!isMobile && welcomeReady"
-      :inert="rageShutdown || diaryOpen"
-      :allow-opening="!communityDeepLink && !diaryOpen && !rageShutdown"
-      :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen"
-      @diary="openDriftDiary"
-      @inbox="openDriftInbox"
-    />
+    <Teleport to="body">
+      <HomeDrift
+        v-if="!isMobile && welcomeReady"
+        :inert="rageShutdown || diaryOpen"
+        :allow-opening="!communityDeepLink && !diaryOpen && !rageShutdown"
+        :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen"
+        @diary="openDriftDiary"
+        @inbox="openDriftInbox"
+      />
+    </Teleport>
     <Dialog :open="diaryOpen" @update:open="changeDiaryOpen">
     <!-- 桌面端：5 区域环绕 -->
     <template v-if="!isMobile">

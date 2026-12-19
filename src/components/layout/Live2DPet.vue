@@ -190,7 +190,7 @@ defineExpose({
   getCenter: () => ({ x: state.pos.value.x + LIVE2D_W / 2, y: state.pos.value.y + LIVE2D_H / 2 }),
 })
 
-const placement = usePetPlacement(state.pos, LIVE2D_W, LIVE2D_H)
+const { placement, fit } = usePetPlacement(state.pos, LIVE2D_W, LIVE2D_H, () => petEnv.dialogPanel)
 
 function pick(arr: string[]): string {
   return arr.length ? arr[Math.floor(Math.random() * arr.length)] : ''
@@ -315,17 +315,17 @@ function wakeUp() {
 }
 
 /** 播放介绍句序列（右键"关于我？"触发） */
-let introPlaying = false
+const introPlaying = ref(false)
 function playIntro() {
-  if (introPlaying) return // B19: 重入守卫
+  if (introPlaying.value) return // B19: 重入守卫
   const sentences = dl.intro
   if (!sentences?.length) return
   wakeUp()
-  introPlaying = true
+  introPlaying.value = true
   let i = 0
   function next() {
     if (i >= sentences.length) {
-      introPlaying = false
+      introPlaying.value = false
       return
     }
     bubble.say(sentences[i], true)
@@ -453,7 +453,11 @@ watch(
   },
 )
 
+watch(() => petEnv.dialogActive, active => {
+  if (active) ctxMenuShow.value = false
+})
 function onContextMenu(e: MouseEvent) {
+  if (petEnv.dialogActive) return e.preventDefault()
   bubble.cancelPendingReaction()
   e.preventDefault()
   ctxMenuX.value = e.clientX
@@ -486,7 +490,7 @@ function handleClick(e: MouseEvent) {
 }
 
 const offerNews = useIdleNews('live2d', bubble, () =>
-  disposed || petEnv.isCollapsing || !model.value || introPlaying || interaction.isDragging() ||
+  disposed || petEnv.isCollapsing || !model.value || introPlaying.value || interaction.isDragging() ||
   state.mood.value !== 'idle' || singing.isSinging.value || petEnv.isMusicPlaying ||
   questions.isActive.value || weatherBubbleVisible.value || ctxMenuShow.value ||
   showNotebook.value || showDevPanel.value || showRecommendations.value || specialDate.isCelebrating.value,
@@ -610,7 +614,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
-    if (document.hidden) return
+    if (document.hidden || petEnv.dialogActive) return
     if (!questions.canAskNow()) return
     if (
       singing.isSinging.value ||
@@ -654,6 +658,7 @@ onBeforeUnmount(() => {
       top: `${state.pos.value.y}px`,
       width: `${LIVE2D_W}px`,
       height: `${LIVE2D_H}px`,
+      pointerEvents: fit.scale < 1 ? 'none' : undefined,
     }"
   >
     <div
@@ -676,8 +681,8 @@ onBeforeUnmount(() => {
         :emoji="bubble.emoji.value"
         :emoji-label="bubble.emojiLabel.value"
         :placement="placement"
-        :vertical-offset="46"
-        :horizontal-offset="56"
+        :vertical-offset="46 + (LIVE2D_H / 2 - 46) * (1 - fit.scale)"
+        :horizontal-offset="56 + (LIVE2D_W - 56) * (1 - fit.scale)"
       />
 
       <!-- 提问云朵气泡 -->
@@ -750,6 +755,11 @@ onBeforeUnmount(() => {
       <div
         ref="containerRef"
         class="live2d-canvas-container"
+        :style="{
+          scale: fit.scale,
+          transformOrigin: fit.origin,
+          pointerEvents: fit.scale < 1 && fit.interactive ? 'auto' : undefined,
+        }"
         :class="{ 'click-bounce': state.clickScale.value }"
       />
 
@@ -840,6 +850,10 @@ onBeforeUnmount(() => {
 .live2d-canvas-container {
   width: 100%;
   height: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live2d-canvas-container { transition: scale 280ms ease-out; }
 }
 
 .live2d-loading {
