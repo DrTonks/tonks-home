@@ -93,7 +93,7 @@ async function tick() {
   while (slots.length && !entry) {
     entry = pickLine(pool, recent, active, now, Math.random, slots.shift())
   }
-  const delay = driftDelay(firstBatch, slots.length > 0)
+  const delay = driftDelay(slots.length > 0)
   if (!slots.length) firstBatch = false
   nextAt = performance.now() + delay
   if (!entry) return schedule(delay)

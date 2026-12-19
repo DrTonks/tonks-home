@@ -58,17 +58,17 @@ describe('home drift', () => {
     const diaries = pool.filter((v) => v.day)
     expect(pickLine(diaries, restored, active, now + 95000, () => 0.99)?.line).toBe('第二句。')
   })
-  it('opens with one diary and zero to two non-diary slots spaced 1–2 seconds apart', () => {
+  it('opens with one diary and at most one other line, spaced 2–3 seconds apart', () => {
     expect(driftBatch(true, () => 0)).toEqual(['diary'])
     expect(driftBatch(true, () => 0.5)).toEqual(['diary', 'other'])
-    expect(driftBatch(true, () => 0.99)).toEqual(['diary', 'other', 'other'])
+    expect(driftBatch(true, () => 0.499)).toEqual(['diary'])
+    expect(driftBatch(true, () => 0.999)).toEqual(['diary', 'other'])
+    expect(driftBatch(false, () => 0)).toEqual(['any'])
     expect(driftBatch(false, () => 0.99)).toEqual(['any', 'any'])
     for (const roll of [0, 0.5, 0.999]) {
       const random = () => roll
-      expect(driftDelay(true, true, random)).toBeCloseTo(1000 + roll * 1000)
-      expect(driftDelay(false, true, random)).toBeCloseTo(2000 + roll * 1000)
-      expect(driftDelay(true, false, random)).toBeCloseTo(7000 + roll * 3000)
-      expect(driftDelay(false, false, random)).toBeCloseTo(7000 + roll * 3000)
+      expect(driftDelay(true, random)).toBeCloseTo(2000 + roll * 1000)
+      expect(driftDelay(false, random)).toBeCloseTo(7000 + roll * 3000)
       expect(pickLine(pool, [], active, now, random, 'diary')?.source).toBe('diary')
       expect(pickLine(pool, [], active, now, random, 'other')?.source).not.toBe('diary')
     }

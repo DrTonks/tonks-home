@@ -160,10 +160,9 @@ export function remember(
 
 export type DriftSlot = 'diary' | 'other' | 'any'
 export function driftBatch(opening: boolean, random = Math.random): DriftSlot[] {
-  const extra = Math.floor(random() * (opening ? 3 : 2))
-  return opening
-    ? ['diary', ...Array<DriftSlot>(extra).fill('other')]
-    : Array<DriftSlot>(1 + extra).fill('any')
+  const pair = random() >= .5
+  if (opening) return pair ? ['diary', 'other'] : ['diary']
+  return pair ? ['any', 'any'] : ['any']
 }
 
 // Draw distinct speed ranges per batch, independent of lane or content type.
@@ -175,9 +174,8 @@ export function driftSpeeds(count: number, random = Math.random) {
   })
 }
 
-export function driftDelay(opening: boolean, more: boolean, random = Math.random) {
-  if (!more) return 7000 + random() * 3000
-  return (opening ? 1000 : 2000) + random() * 1000
+export function driftDelay(more: boolean, random = Math.random) {
+  return more ? 2000 + random() * 1000 : 7000 + random() * 3000
 }
 
 function weighted<T extends { weight: number }>(items: T[], random: () => number) {
