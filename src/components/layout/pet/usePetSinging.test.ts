@@ -6,7 +6,7 @@ import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { createPetState, FRAMES } from './state'
-import { usePetAutonomy, WALK_COOLDOWN } from './usePetAutonomy'
+import { usePetAutonomy } from './usePetAutonomy'
 import { usePetLyrics } from './usePetLyrics'
 import { usePetSinging } from './usePetSinging'
 import { usePetWalk } from './usePetWalk'
@@ -197,8 +197,10 @@ describe('singing across an interlude walk', () => {
   it('keeps the cooldown across collapse and remount within the same page', async () => {
     const original = await mountPet()
     await original.stroll()
-    const deadline = usePetEnvStore().nextStrollAt
-    expect(deadline).toBe(WALK_COOLDOWN)
+    const deadline = usePetEnvStore().nextInterludeAt
+    expect(deadline).toBeGreaterThanOrEqual(6500)
+    expect(deadline).toBeLessThanOrEqual(9000)
+    expect(usePetEnvStore().nextStrollAt).toBe(0)
     unmount?.()
     expect(vi.getTimerCount()).toBe(0)
     expect(frames.size).toBe(0)

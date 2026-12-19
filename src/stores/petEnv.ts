@@ -28,6 +28,7 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   })
   // Page-local cooldown survives collapse and pet switching, not a reload.
   const nextStrollAt = ref(0)
+  const nextInterludeAt = ref(0)
   const isRageActive = ref(false)
   /** 主页折叠中（桌面宠根元素淡出） */
   const isCollapsing = ref(false)
@@ -49,6 +50,7 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   return {
     activePetType,
     nextStrollAt,
+    nextInterludeAt,
     isRageActive,
     isCollapsing,
     isLive2DReady,

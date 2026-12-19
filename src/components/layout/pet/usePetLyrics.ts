@@ -10,9 +10,9 @@ import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
 import type { PetState } from './state'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 
-const MIN_BLANK = 6
-const START_MARGIN = 4.5
-const RETURN_MARGIN = 1.5
+// 三步含收麦、转身和收脚约 2.1 秒，留出回麦和播放时钟的余量。
+const START_MARGIN = 3.25
+const RETURN_MARGIN = 1
 
 export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   const store = useMusicStore()
@@ -49,8 +49,7 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
     interlude.value = null
   }
 
-  // 仅在当前没有歌词时调用。以“下一句前六秒是否已收起歌词”复用
-  // currentLyric 的七秒展示规则，避免这里另写一份歌词时长。
+  // 调用前已由 currentLyric 确认上一句展示结束，只需判断下一句还剩多久。
   function blankKey(t: number, margin: number) {
     const media = audioEl.value
     const filename = store.currentSong?.filename
@@ -60,9 +59,7 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
     const i = lyrics.findIndex(line => line.time > t)
     if (i < 2) return null // 前奏、第一句后、尾奏和纯音乐
     const next = lyrics[i].time
-    if (next - t < margin || next >= media.duration) return null
-    // LRC 精度为毫秒。容忍浮点减法在整六秒边界处的舍入误差。
-    if (currentLyric(lyrics, next - MIN_BLANK + 1e-6)) return null
+    if (next - t < margin * (media.playbackRate || 1) || next >= media.duration) return null
     return filename + ':' + next
   }
 

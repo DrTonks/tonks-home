@@ -24,7 +24,7 @@ afterEach(() => {
 
 async function mount(text = lrc, hasLyrics = true) {
   const media = Object.assign(new EventTarget(), {
-    currentTime: 0, paused: false, ended: false, seeking: false, readyState: 4, duration: 80,
+    currentTime: 0, playbackRate: 1, paused: false, ended: false, seeking: false, readyState: 4, duration: 80,
   })
   audioEl.value = media as HTMLAudioElement
   store.isPlaying = true
@@ -57,14 +57,14 @@ describe('pet lyric gaps', () => {
     await time(30)
     expect(interlude.value).toBe('a.mp3:36')
     expect(bubble.hide).toHaveBeenCalled()
-    await time(31.5)
+    await time(32.75)
     expect(canStartInterlude()).toBe(true)
-    media.currentTime = 31.51 // Recheck against the player even before the next timeupdate.
+    media.currentTime = 32.76 // Recheck against the player even before the next timeupdate.
     expect(canStartInterlude()).toBe(false)
     singingState.value = 'singing-2'
-    await time(34.5)
+    await time(35)
     expect(interlude.value).toBe('a.mp3:36')
-    await time(34.51)
+    await time(35.01)
     expect(interlude.value).toBeNull()
     await time(36)
     expect(bubble.showLyric).toHaveBeenLastCalledWith('三', '')
@@ -76,21 +76,31 @@ describe('pet lyric gaps', () => {
     expect(singingState.value).toBe('singing-2')
   })
 
-  it('requires 20 elapsed seconds, two distinct lines and six blank seconds', async () => {
-    const { time, interlude } = await mount('[00:01]A\n[00:05]B\n[00:30.001]C\n[00:43]D\n[00:56]E')
+  it('skips the opening and fits a short walk into a four-second gap', async () => {
+    const { time, interlude } = await mount('[00:01]A\n[00:05]B\n[00:30.001]C\n[00:40.250]D\n[00:51]E')
     await time(19.999)
     expect(interlude.value).toBeNull()
     await time(20)
     expect(interlude.value).toBe('a.mp3:30.001')
-    await time(37.1) // only 5.999 s of silence
+    await time(37.01) // fewer than 3.25 seconds left
     expect(interlude.value).toBeNull()
-    await time(50)
-    expect(interlude.value).toBe('a.mp3:56')
+    await time(47.6)
+    expect(interlude.value).toBe('a.mp3:51')
+  })
+
+  it('uses remaining wall time at faster playback and rechecks before stepping', async () => {
+    const { time, media, canStartInterlude, interlude } = await mount()
+    await time(30)
+    expect(canStartInterlude()).toBe(true)
+    media.playbackRate = 2
+    expect(canStartInterlude()).toBe(false)
+    await time(34.1)
+    expect(interlude.value).toBeNull()
   })
 
   it('avoids a late start, then considers the true seek landing without a new lyric fetch', async () => {
     const { time, interlude, media, singingState } = await mount()
-    await time(32)
+    await time(33)
     expect(interlude.value).toBeNull()
     await time(44)
     expect(interlude.value).toBeTruthy()

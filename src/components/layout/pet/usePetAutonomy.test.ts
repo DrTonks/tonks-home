@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, nextTick, ref } from 'vue'
-import { usePetAutonomy, planAutoWalk, WALK_COOLDOWN } from './usePetAutonomy'
+import { usePetAutonomy, planAutoWalk } from './usePetAutonomy'
 import { usePetTurn } from './usePetTurn'
 import { createPetState, W } from './state'
 import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
 
-const env = { nextStrollAt: 0 }
+const env = { nextStrollAt: 0, nextInterludeAt: 0 }
 const music = { isPlaying: false }
 vi.mock('@/stores/petEnv', () => ({ usePetEnvStore: () => env }))
 vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
@@ -18,6 +18,7 @@ const host = createRenderer<object, object>({
 let dispose: () => void
 beforeEach(() => {
   env.nextStrollAt = 0
+  env.nextInterludeAt = 0
   music.isPlaying = false
   vi.spyOn(performance, 'now').mockReturnValue(0)
   vi.spyOn(Math, 'random').mockReturnValue(.2)
@@ -173,8 +174,14 @@ describe('automatic walks', () => {
     const deadline = env.nextStrollAt
     expect(deadline - 75000).toBeGreaterThanOrEqual(48000)
     expect(deadline - 75000).toBeLessThanOrEqual(70000)
-    expect(auto.check(deadline - 1, false)).toBe(false)
-    expect(auto.check(75000 + WALK_COOLDOWN, false)).toBe(true)
+    expect(auto.check(80000, false)).toBe(true)
+    expect(env.nextStrollAt).toBe(deadline)
+    const retry = env.nextInterludeAt
+    expect(retry - 80000).toBeGreaterThanOrEqual(6500)
+    expect(retry - 80000).toBeLessThanOrEqual(9000)
+    expect(auto.check(retry - 1, false)).toBe(false)
+    expect(auto.check(retry, false)).toBe(true)
+    expect(start.mock.calls[2][0]).toMatchObject({ kind: 'interlude', count: 2 })
     expect(start.mock.calls[1][0].next).toBeUndefined()
     interlude.value = null
     expect(start.mock.calls[1][0].valid()).toBe(false)

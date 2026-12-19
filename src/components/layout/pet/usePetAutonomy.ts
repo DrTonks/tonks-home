@@ -1,4 +1,4 @@
-import { onMounted, onScopeDispose, watch, type Ref } from 'vue'
+import { onMounted, onScopeDispose, type Ref } from 'vue'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { H, W, type PetState } from './state'
@@ -6,7 +6,8 @@ import { landingY } from './petJourney'
 import { planStroll, type Stroll } from './gait'
 import { stride, type AutoWalk, type usePetWalk } from './usePetWalk'
 
-export const WALK_COOLDOWN = 180_000
+// Space short walks within a long break without consuming the idle stroll budget.
+const interludeCooldown = () => 6500 + Math.random() * 2500
 const safeGap = 64
 export function planAutoWalk(kind: AutoWalk['kind'], x: number, cursor: number | null,
   width: number, random = Math.random): Stroll | null {
@@ -47,9 +48,6 @@ export function usePetAutonomy(
   let lastInput = performance.now()
   let idleAfter = 20_000
   let attempted = false
-  let lastGap: string | null = null
-  watch(lyrics.interlude, gap => { if (!gap) lastGap = null })
-
   function occupiedNow() {
     return occupied() || motion.matches || !document.hasFocus() || document.hidden ||
       !!document.querySelector(
@@ -102,7 +100,7 @@ export function usePetAutonomy(
     let kind: AutoWalk['kind']
     const gap = lyrics.interlude.value
     if (music.isPlaying || state.singingState.value) {
-      if (!music.isPlaying || !state.singingState.value || !gap || gap === lastGap ||
+      if (!music.isPlaying || !state.singingState.value || !gap || now < env.nextInterludeAt ||
           !lyrics.canStartInterlude()) return false
       kind = 'interlude'
     } else if (approach && !cooling && c.hasPointer && state.turnDirection.value && state.t.turnOneShot) {
@@ -111,7 +109,7 @@ export function usePetAutonomy(
       if (idle < idleAfter || idle >= 110_000) return false
       kind = 'idle'
     }
-    if (kind !== 'cursor' && now < env.nextStrollAt) return false
+    if (kind === 'idle' && now < env.nextStrollAt) return false
     if ((state.t.blinking && !state.turnDirection.value) || state.action.value !== 'idle' || occupiedNow()) return false
     if (kind === 'idle') {
       // At most two chances before the normal cry/sleep timers take over.
@@ -134,9 +132,8 @@ export function usePetAutonomy(
         ? music.isPlaying && lyrics.interlude.value === gap && (state.walking.value || lyrics.canStartInterlude())
         : !music.isPlaying)
     if (!valid()) return false
-    if (kind === 'interlude') lastGap = gap
     // Reserve the slot before decoding: a slow network should never make us retry every tick.
-    if (kind === 'interlude') env.nextStrollAt = now + WALK_COOLDOWN
+    if (kind === 'interlude') env.nextInterludeAt = now + interludeCooldown()
     if (kind === 'idle') env.nextStrollAt = now + 48_000 + Math.random() * 22_000
     void walk.start({ ...path, kind, valid })
     return true
