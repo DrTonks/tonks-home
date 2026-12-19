@@ -247,6 +247,25 @@ describe('desktop pet walk lifecycle', () => {
     expect(frames.size).toBe(0)
   })
 
+  it('finishes the interrupted walk canvas before a fast drop switches to seated legs', async () => {
+    const { state, walk, frame, visibleX } = mountWalk()
+    await walk.start()
+    frame(midStep)
+    walk.stop()
+    state.dragging.value = true
+    frame(40)
+    expect(state.walking.value).toBe(true)
+    const drop = { x: visibleX() - 30, y: 270 }
+    state.pos.value = drop
+    state.dragging.value = false
+    walk.finishForSeat()
+    expect(state.walking.value).toBe(false)
+    state.seated.value = true
+    frame(300)
+    expect(state.pos.value).toEqual(drop)
+    expect(state.walking.value).toBe(false)
+  })
+
   it('hands the visible position to the drag and never overwrites a later pointer move', async () => {
     const { state, walk, frame, visibleX } = mountWalk()
     await walk.start()
@@ -519,6 +538,7 @@ describe('summoning a moving pet', () => {
 
 it('preserves the pause and return leg after a change of height', async () => {
   const { state, frame, walk, visibleX } = mountWalk()
+  vi.mocked(Math.random).mockReturnValue(.1)
   state.pos.value = { x: 400, y: 80 }
   Object.assign(state.c, { hasPointer: true, mouseX: 1100, mouseY: 740 })
   await walk.start({ kind: 'idle', direction: 1, count: 4,
@@ -528,6 +548,6 @@ it('preserves the pause and return leg after a change of height', async () => {
   frame(1200)
   frame(4000)
   expect(state.pos.value.x).toBeCloseTo(400 + 2 * stride)
-  expect(state.pos.value.y).toBeCloseTo(740 - H / 2)
+  expect(state.pos.value.y).toBeCloseTo(80 + 104)
   expect(state.walking.value).toBe(false)
 })

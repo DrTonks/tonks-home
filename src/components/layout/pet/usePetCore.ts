@@ -39,7 +39,7 @@ export function usePetCore(
     const ap = state.actionProgress.value
     const wave = Math.sin(Math.max(0, ap) * Math.PI * 2)
     const sway = state.action.value === 'sway' ? wave * scale(5) : 0
-    const bounce = state.action.value === 'bounce' ? -Math.abs(wave) * scale(8) : 0
+    const bounce = !state.seated.value && state.action.value === 'bounce' ? -Math.abs(wave) * scale(8) : 0
     return `scale(${(1 + breath) * state.rageScale.value}) translateY(${bob + bounce}px) translateX(${shake + sway}px)`
   }
 
@@ -85,7 +85,7 @@ export function usePetCore(
     if (t.actionTimer) clearTimeout(t.actionTimer)
     t.actionTimer = setTimeout(() => {
       if (state.turnDirection.value !== null || state.dragging.value || state.mood.value === 'sleep' || state.mood.value === 'cry') { scheduleAction(); return }
-      state.action.value = Math.random() < 0.55 ? 'sway' : 'bounce'
+      state.action.value = state.seated.value || Math.random() < 0.55 ? 'sway' : 'bounce'
       state.actionProgress.value = 0
       if (state.mood.value === 'idle' && !state.turnDirection.value) {
         state.showFrame.value = Math.random() < 0.45 ? FRAMES.happy : FRAMES.idle

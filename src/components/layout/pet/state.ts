@@ -75,6 +75,7 @@ export function createPetState() {
   const singingState: Ref<Singing | null> = ref(null)
   const turnDirection = ref<'left' | 'right' | null>(null)  // null=正面, left=镜面, right=原图
   const walking = ref(false)
+  const seated = ref(false)
   const tracking = ref(false)  // 光标跟踪模式
   const particles = shallowRef<Particle[]>([])
   const sleepZs = shallowRef<SleepZ[]>([])
@@ -113,7 +114,7 @@ export function createPetState() {
     lastTrackingEnd: 0,  // tracking 结束时间戳，用于 1min 冷却
   }
 
-  return { mood, showFrame, pos, dragging, moved, clickScale, action, actionProgress, singingAngry, rageActive, rageScale, singingState, turnDirection, tracking, walking, particles, sleepZs, singingNotes, t, c, tasks: usePetTasks() }
+  return { mood, showFrame, pos, dragging, moved, clickScale, action, actionProgress, singingAngry, rageActive, rageScale, singingState, turnDirection, tracking, walking, seated, particles, sleepZs, singingNotes, t, c, tasks: usePetTasks() }
 }
 
 export type PetState = ReturnType<typeof createPetState>

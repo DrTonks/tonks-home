@@ -45,8 +45,8 @@ export function usePetAutonomy(
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   const env = usePetEnvStore()
   let lastInput = performance.now()
-  let idleAfter = 65_000 + Math.random() * 25_000
-  let idleTried = false
+  let idleAfter = 20_000
+  let attempted = false
   let lastGap: string | null = null
   watch(lyrics.interlude, gap => { if (!gap) lastGap = null })
 
@@ -82,9 +82,9 @@ export function usePetAutonomy(
   }
 
   function resetIdle() {
-    if (!idleTried) return
-    idleTried = false
-    idleAfter = 65_000 + Math.random() * 25_000
+    if (!attempted) return
+    attempted = false
+    idleAfter = 20_000
   }
 
   function pointerMoved() {
@@ -97,7 +97,7 @@ export function usePetAutonomy(
     const idle = now - Math.max(c.mouseLastMove, lastInput)
     if (idle < 1000) resetIdle()
     if (walk.pending.value || state.walking.value || state.tracking.value ||
-        state.dragging.value || state.mood.value !== 'idle' || state.rageActive.value) return false
+        state.seated.value || state.dragging.value || state.mood.value !== 'idle' || state.rageActive.value) return false
 
     let kind: AutoWalk['kind']
     const gap = lyrics.interlude.value
@@ -108,14 +108,16 @@ export function usePetAutonomy(
     } else if (approach && !cooling && c.hasPointer && state.turnDirection.value && state.t.turnOneShot) {
       kind = 'cursor'
     } else {
-      if (cooling || idle < idleAfter || idleTried || idle >= 110_000) return false
+      if (idle < idleAfter || idle >= 110_000) return false
       kind = 'idle'
     }
     if (kind !== 'cursor' && now < env.nextStrollAt) return false
     if ((state.t.blinking && !state.turnDirection.value) || state.action.value !== 'idle' || occupiedNow()) return false
     if (kind === 'idle') {
-      idleTried = true
-      if (Math.random() >= .5) return false
+      // At most two chances before the normal cry/sleep timers take over.
+      idleAfter = attempted ? Infinity : idle + 38_000 + Math.random() * 14_000
+      attempted = true
+      if (Math.random() >= .75) return false
     }
     const { x, y } = state.pos.value
     // The music controls can sit directly below the pet. Only reserve a
@@ -134,7 +136,8 @@ export function usePetAutonomy(
     if (!valid()) return false
     if (kind === 'interlude') lastGap = gap
     // Reserve the slot before decoding: a slow network should never make us retry every tick.
-    if (kind !== 'cursor') env.nextStrollAt = now + WALK_COOLDOWN
+    if (kind === 'interlude') env.nextStrollAt = now + WALK_COOLDOWN
+    if (kind === 'idle') env.nextStrollAt = now + 48_000 + Math.random() * 22_000
     void walk.start({ ...path, kind, valid })
     return true
   }

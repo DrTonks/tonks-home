@@ -116,6 +116,16 @@ async function mountPet() {
 }
 
 describe('singing across an interlude walk', () => {
+  it('keeps the microphone and stays seated through an instrumental break', async () => {
+    const { state, auto } = await mountPet()
+    state.seated.value = true
+    expect(auto.check(performance.now(), false)).toBe(false)
+    frame(320)
+    expect(state.singingState.value).toBeTruthy()
+    expect(state.action.value).toBe('sway')
+    expect(state.walking.value).toBe(false)
+  })
+
   it('returns to the microphone once without reloading the lyrics or restarting the intro', async () => {
     const { state, stroll, pause } = await mountPet()
     await stroll()

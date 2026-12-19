@@ -170,7 +170,10 @@ describe('automatic walks', () => {
     state.singingState.value = 'singing-1'
     music.isPlaying = true
     interlude.value = 'track:210'
-    expect(auto.check(75000 + WALK_COOLDOWN - 1, false)).toBe(false)
+    const deadline = env.nextStrollAt
+    expect(deadline - 75000).toBeGreaterThanOrEqual(48000)
+    expect(deadline - 75000).toBeLessThanOrEqual(70000)
+    expect(auto.check(deadline - 1, false)).toBe(false)
     expect(auto.check(75000 + WALK_COOLDOWN, false)).toBe(true)
     expect(start.mock.calls[1][0].next).toBeUndefined()
     interlude.value = null
@@ -187,9 +190,16 @@ describe('automatic walks', () => {
     expect(start.mock.calls[0][0].kind).toBe('interlude')
   })
 
-  it('allows only one idle chance, waiting for gestures, blinking and other actions', () => {
+  it('first offers a spontaneous stroll at twenty seconds', () => {
+    const { auto, start } = setup()
+    expect(auto.check(19999, false)).toBe(false)
+    expect(auto.check(20000, false)).toBe(true)
+    expect(start.mock.calls[0][0].kind).toBe('idle')
+  })
+
+  it('waits for gestures, blinking and other actions before strolling', () => {
     const { state, auto, motion, occupied, start } = setup()
-    expect(auto.check(64000, false)).toBe(false)
+    expect(auto.check(19999, false)).toBe(false)
     motion.matches = true
     expect(auto.check(71000, false)).toBe(false)
     motion.matches = false
@@ -206,5 +216,15 @@ describe('automatic walks', () => {
     expect(start.mock.calls[0][0].kind).toBe('idle')
     env.nextStrollAt = 0
     expect(auto.check(78000, false)).toBe(false)
+  })
+
+  it('retries a skipped stroll during gaze cooldown but stops before sleep', () => {
+    const { auto, start } = setup()
+    vi.mocked(Math.random).mockReturnValueOnce(0).mockReturnValueOnce(.9)
+    expect(auto.check(20000, true)).toBe(false)
+    expect(auto.check(57999, true)).toBe(false)
+    expect(auto.check(58000, true)).toBe(true)
+    expect(auto.check(110000, false)).toBe(false)
+    expect(start).toHaveBeenCalledOnce()
   })
 })

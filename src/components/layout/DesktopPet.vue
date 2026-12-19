@@ -28,6 +28,9 @@ import {
 } from '@element-plus/icons-vue'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { useAdminStore } from '@/stores/admin'
+import stopLines from '@/data/pet-perch.json'
+import { findPerch } from './pet/perch'
+import SeatedBoots from './pet/SeatedBoots.vue'
 import dialogue from '@/data/pet-dialogue.json'
 import questionsData from '@/data/pet-questions.json'
 import QuestionBubble from './pet/QuestionBubble.vue'
@@ -157,6 +160,8 @@ function greet() {
   reactions.sayLocal('greeting', pick(dialogue.greeting[slot as keyof typeof dialogue.greeting]))
 }
 
+// A drop may replace its own drag protest, never a greeting, song or conversation.
+let dragReaction = -1
 // 情绪变化时说对应情绪的台词（含 threat；空句类自动跳过）
 watch(
   () => state.mood.value,
@@ -170,7 +175,10 @@ watch(
     // 其它情绪：上一个气泡还在显示则不打断（等它说完，再配合结束冷却）
     if (bubble.visible.value) return
     if (m === 'happy') reactions.sayLocal('happy', pick(dialogue.happy))
-    else if (m === 'angry') reactions.sayLocal('angry', pick(dialogue.angry))
+    else if (m === 'angry') {
+      reactions.sayLocal('angry', pick(dialogue.angry))
+      if (state.dragging.value && bubble.visible.value) dragReaction = bubble.revision.value
+    }
     else if (m === 'cry') reactions.sayLocal('cry', pick(dialogue.cry))
     else if (m === 'sleep') reactions.sayLocal('sleep', pick(dialogue.sleep))
   },
@@ -346,11 +354,106 @@ const offerNews = useIdleNews('static', bubble, () =>
 
 const { root: walkRoot, canvas: walkCanvas } = walk
 
+const seated = state.seated
+const rising = ref(false)
+let chair: HTMLElement | undefined
+let releaseTimer = 0
+let nextStopLine = 0
+type Stop = { card: HTMLElement; top: number; left: number; right: number }
+let stops: Stop[] | undefined
+let target: Stop | undefined
+const seatHint = ref<{ left: string; top: string }>()
+function mark(stop?: Stop) {
+  if (target === stop) return
+  target?.card.removeAttribute('data-perch')
+  target = stop
+  seatHint.value = stop ? { left: stop.left + 8 + 'px', top: stop.top + 8 + 'px' } : undefined
+  if (stop) stop.card.dataset.perch = 'ready'
+}
+function leaveSeat() {
+  clearTimeout(releaseTimer)
+  rising.value = false
+  seated.value = false
+  chair?.removeAttribute('data-perch')
+  chair = undefined
+}
+function standUp() {
+  if (!seated.value || rising.value) return
+  clearTimeout(releaseTimer)
+  chair?.removeAttribute('data-perch')
+  chair = undefined
+  rising.value = true
+  releaseTimer = window.setTimeout(leaveSeat, 400)
+}
+function restOnCard() {
+  if (!seated.value || rising.value) return
+  clearTimeout(releaseTimer)
+  releaseTimer = window.setTimeout(standUp, 30_000)
+}
+function cancelSeat() {
+  mark()
+  stops = undefined
+  leaveSeat()
+}
+onMounted(() => window.addEventListener('resize', cancelSeat))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', cancelSeat)
+  cancelSeat()
+})
+watch([state.walking, state.turnDirection, state.rageActive, () => petEnv.isCollapsing], values => {
+  if (values.some(Boolean)) cancelSeat()
+})
+function drag(e: PointerEvent) {
+  core.onPointerMove(e)
+  if (!state.dragging.value || !state.moved.value || petEnv.isCollapsing) return
+  if (!stops) {
+    standUp()
+    // Read layout once for this drag, never per pointermove.
+    stops = Array.from(document.querySelectorAll<HTMLElement>('[data-pet-stop] .region-inner.visible .card-3d'), card => {
+      const { top, left, right } = card.getBoundingClientRect()
+      return { card, top, left, right }
+    })
+  }
+  const { x, y } = state.pos.value
+  mark(findPerch(stops, x, y))
+}
+function release(e: PointerEvent) {
+  const dropped = state.dragging.value && state.moved.value && e.type === 'pointerup'
+  core.onPointerUp()
+  const stop = target
+  mark()
+  stops = undefined
+  if (!dropped || !stop || !stop.card.isConnected || petEnv.isCollapsing) return
+  const { top } = stop.card.getBoundingClientRect()
+  if (Math.abs(top - stop.top) > 12 || top < H) return
+  walk.finishForSeat()
+  if (state.walking.value) return
+  clearTimeout(releaseTimer)
+  rising.value = false
+  const delta = state.pos.value.y - (top - H)
+  walkRoot.value?.style.setProperty('--seat-delta', delta + 'px')
+  state.pos.value = { x: state.pos.value.x, y: top - H }
+  chair = stop.card
+  chair.dataset.perch = ''
+  seated.value = true
+  restOnCard()
+  const key = chair.closest<HTMLElement>('[data-pet-stop]')?.dataset.petStop
+  const now = performance.now()
+  const free = !bubble.visible.value || bubble.revision.value === dragReaction
+  const lines = key && stopLines[key as keyof typeof stopLines]
+  if (lines && lines.length && now >= nextStopLine && canDailyTalk() && free &&
+      !walkBlocked() && bubble.say(pick(lines))) nextStopLine = now + 20_000
+}
+
 function grab(e: PointerEvent) {
+  dragReaction = -1
   walk.stop()
   wakeGlance.end()
   if (state.t.turnOneShot) turn.resetMouseTracking()
-  if (e.button === 0) core.onPointerDown(e)
+  if (e.button === 0) {
+    restOnCard()
+    core.onPointerDown(e)
+  }
 }
 
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
@@ -713,13 +816,16 @@ onBeforeUnmount(() => {
       height: `${H}px`,
     }"
     @pointerdown="grab"
-    @pointermove="core.onPointerMove"
-    @pointerup="core.onPointerUp"
-    @pointercancel="core.onPointerUp"
+    @pointermove="drag"
+    @pointerup="release"
+    @pointercancel="release"
     @click="handleClick"
     @contextmenu="onContextMenu"
     @dragstart.prevent
   >
+    <Teleport to="body">
+      <span v-if="seatHint" class="seat-hint" :style="seatHint">松手坐下</span>
+    </Teleport>
     <div class="drop-enter drop-layer">
       <div ref="petRef" class="relative !overflow-visible">
         <!-- 对话气泡 -->
@@ -748,7 +854,7 @@ onBeforeUnmount(() => {
           :permanent-reject="questions.currentQuestion.value?.allowPermanentReject ?? true"
           placement="top"
           :vertical-offset="60"
-          @activity="core.resetIdleTimers()"
+          @activity="core.resetIdleTimers(); restOnCard()"
           @submit="onQuestionSubmit"
           @recommend="recommendation.recommend"
           @reject="onQuestionReject"
@@ -810,7 +916,7 @@ onBeforeUnmount(() => {
         </span>
         <!-- 桌宠本体 -->
         <span :class="state.clickScale.value ? 'click-bounce' : ''" class="inline-block">
-          <span class="pet-breathe block">
+          <span class="pet-breathe block" :class="{ sitting: seated, rising }">
             <canvas
               ref="walkCanvas"
               v-show="state.walking.value"
@@ -820,14 +926,16 @@ onBeforeUnmount(() => {
               :style="{ width: `${W}px`, height: `${H}px` }"
               aria-label="桌宠"
             />
-            <img
-              v-show="!state.walking.value"
+            <span class="perch-body" v-show="!state.walking.value">
+              <img
               :src="mirrorTurn ? mirroredTurnSrc : state.showFrame.value"
               alt="桌宠"
               class="pointer-events-none select-none"
               :style="{ width: `${W}px`, height: `${H}px`, objectFit: 'contain', clipPath: frameClip }"
               draggable="false"
             />
+            </span>
+            <SeatedBoots v-if="seated" :class="{ darkened: state.mood.value === 'threat' }" />
           </span>
         </span>
         <!-- 唱歌拖拽生气标记 -->
@@ -868,6 +976,77 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.perch-body {display:block}
+.pet-breathe {position:relative}
+.sitting .perch-body {
+  clip-path:inset(0 0 var(--leg-cut, 28%) 0);
+  transform-origin:50% 70%;
+  animation:lean-in .62s ease-out both;
+}
+.sitting :deep(.boots) {
+  visibility:var(--boot-visibility, visible);
+  animation:tuck .62s both;
+}
+.sitting :deep(.boots.darkened) {filter:brightness(.42)}
+.pet-breathe.sitting {
+  translate:0 25%;
+  transform-origin:50% 75%;
+  animation:perch-down .62s both,pet-breathe 2.5s .62s ease-in-out infinite;
+}
+/* One clock switches the original legs and the folded legs on the same frame.
+   Reversing an already-finished child animation would reuse its elapsed time. */
+@keyframes perch-down {
+  0%{translate:0 var(--seat-delta,0px)}
+  0%,17%{--leg-cut:0%;--boot-visibility:hidden}
+  18%{translate:0 calc(var(--seat-delta,0px) + 3px)}
+  18%,100%{--leg-cut:28%;--boot-visibility:visible}
+  65%{translate:0 26%}
+  83%{translate:0 24.5%}
+  100%{translate:0 25%}
+}
+@keyframes lean-in {
+  0%,17%{transform:none}
+  51%{transform:translateX(-2px) rotate(-2deg) scaleY(.966)}
+  80%{transform:rotate(.6deg)}
+  100%{transform:none}
+}
+@keyframes tuck {
+  0%,18%{transform:scale(.91,1.26)}
+  64%{transform:scale(1,.92)}
+  100%{transform:none}
+}
+.pet-breathe.sitting.rising {animation:stand-up .4s both}
+.sitting.rising .perch-body {animation:straighten .4s both}
+.sitting.rising :deep(.boots) {animation:unfold .4s both}
+@keyframes stand-up {
+  0%{translate:0 25%}
+  22%{translate:0 26%}
+  0%,82%{--leg-cut:28%;--boot-visibility:visible}
+  83%,100%{--leg-cut:0%;--boot-visibility:hidden}
+  100%{translate:0 0}
+}
+@keyframes straighten {
+  0%,100%{transform:none}
+  45%{transform:translateX(-2px) rotate(-2deg) scaleY(.966)}
+}
+@keyframes unfold {
+  0%{transform:none}
+  25%{transform:scale(1,.94)}
+  82%,100%{transform:scale(.93,1.24)}
+}
+:global([data-pet-stop] .card-3d[data-perch]){
+  outline:2px solid hsl(var(--primary) / .85);
+  box-shadow:0 0 24px hsl(var(--primary) / .35);
+}
+.seat-hint{
+  position:fixed;padding:4px 10px;font-size:13px;font-weight:600;border-radius:12px;
+  pointer-events:none;z-index:80;box-shadow:0 2px 8px #18234533;
+  background:hsl(var(--primary));color:hsl(var(--primary-foreground));
+}
+@media(prefers-reduced-motion:reduce){
+  .pet-breathe,.pet-breathe.sitting{transition:none;animation:none!important}
+  .sitting .perch-body,.sitting :deep(.boots){animation:none!important}
+}
 .pet-breathe {
   animation: pet-breathe 2.5s ease-in-out infinite;
   transform-origin: bottom center;

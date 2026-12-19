@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { H } from './state'
-import { planJourney, sampleJourney } from './petJourney'
+import { planJourney, sampleJourney, strollHeight } from './petJourney'
+
+describe('nearby strolls', () => {
+  const from = { x: 130, y: 300 }
+  it('sometimes walks straight, sometimes hops a short distance without a mouse', () => {
+    expect(strollHeight(from, 1, null, 900, () => .6)).toBe(300)
+    expect(strollHeight(from, 1, null, 900, () => 0)).toBe(246)
+    expect(strollHeight({ ...from, y: 0 }, -1, null, 900, () => 0)).toBe(54)
+  })
+  it('keeps pointer-biased strolls local and respects the height band', () => {
+    const y = (mouseY: number) => strollHeight(from, 1, { x: 800, y: mouseY }, 900, () => .1)
+    expect(y(300)).toBe(300)
+    expect(y(300 + H)).toBe(300)
+    expect(y(0)).toBe(196)
+    expect(y(899)).toBe(404)
+  })
+})
 
 describe('jump route', () => {
   const plan = (y: number) => planJourney({ x: 30, y: 420 }, { x: 1480, y }, 33, 1600, 900)

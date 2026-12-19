@@ -56,7 +56,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
       state.showFrame.value = FRAMES[next]
       spawnSingingNotes(3)
       if (Math.random() < 0.5) {
-        state.action.value = Math.random() < 0.5 ? 'sway' : 'bounce'
+        state.action.value = state.seated.value || Math.random() < 0.5 ? 'sway' : 'bounce'
         state.actionProgress.value = 0
         if (t.singingRafId !== null) cancelAnimationFrame(t.singingRafId)
         const dur = 1200
@@ -101,7 +101,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     if (!state.singingState.value || !store.isPlaying || state.rageActive.value) return
     state.showFrame.value = FRAMES['singing-1']
     spawnSingingNotes(5)
-    state.action.value = 'bounce'
+    state.action.value = state.seated.value ? 'sway' : 'bounce'
     state.actionProgress.value = 0
     if (t.singingRafId !== null) cancelAnimationFrame(t.singingRafId)
     ;(function tick() {

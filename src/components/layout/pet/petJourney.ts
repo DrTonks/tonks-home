@@ -19,13 +19,33 @@ export function landingY(y: number, pointer: number, viewport: number) {
   return clamp(pointer - H / 2, 0, Math.max(0, viewport - H))
 }
 
+// Strolls sample a nearby height once. A glance at the pointer can bias
+// the route but never sends an idle pet across the entire viewport.
+export function strollHeight(from: Point, direction: number, pointer: Point | null,
+  height: number, random = Math.random) {
+  const roll = random()
+  if (roll >= (pointer ? .55 : .25)) return from.y
+  const toward = pointer && (pointer.x - from.x - W / 2) * direction > 0
+  const maxY = Math.max(0, height - H)
+  if (pointer && toward && roll < .35) {
+    const target = landingY(from.y, pointer.y, height)
+    return from.y + clamp(target - from.y, -104, 104)
+  }
+  const step = 54 + Math.round(random() * 46)
+  const up = from.y >= step && (maxY - from.y < step || random() < .5)
+  return clamp(from.y + (up ? -step : step), 0, maxY)
+}
+
 export function planJourney(from: Point, target: Point, stride: number, width: number, height: number,
   mode: 'call' | 'cursor' | 'stroll' = 'call') {
   const dx = target.x - from.x - W / 2
   const side = dx < 0 ? -1 : 1
   const margin = mode === 'stroll' ? 0 : W / 2 + (mode === 'cursor' ? 64 : 14)
   const endX = clamp(from.x + side * Math.max(0, Math.abs(dx) - margin), 0, Math.max(0, width - W))
-  const rise = from.y - landingY(from.y, target.y, height)
+  // A stroll has an explicit destination centre. Calls use the pointer band.
+  const rise = from.y - (mode === 'stroll'
+    ? clamp(target.y - H / 2, 0, Math.max(0, height - H))
+    : landingY(from.y, target.y, height))
   const hops = rise > 0 ? Math.ceil(rise / 104) : Number(rise < 0)
   let { x, y } = from
   let total = 0

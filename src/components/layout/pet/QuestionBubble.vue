@@ -114,7 +114,7 @@ const resolvedIcon = computed(() => iconMap[props.iconName] || User)
 
 // ===== 拖拽 =====
 const dragOffset = ref({ x: 0, y: 0 })
-let isDragging = false
+const isDragging = ref(false)
 let dragStart = { x: 0, y: 0 }
 let dragBase = { x: 0, y: 0 }
 
@@ -124,7 +124,7 @@ function onDragPointerDown(e: PointerEvent) {
   const target = e.target as HTMLElement
   if (target.closest('input, button')) return
   e.stopPropagation()
-  isDragging = true
+  isDragging.value = true
   dragStart = { x: e.clientX, y: e.clientY }
   dragBase = { x: dragOffset.value.x, y: dragOffset.value.y }
   // 捕获指针以便在元素外移动时仍能收到事件
@@ -132,7 +132,7 @@ function onDragPointerDown(e: PointerEvent) {
 }
 
 function onDragPointerMove(e: PointerEvent) {
-  if (!isDragging) return
+  if (!isDragging.value) return
   dragOffset.value = {
     x: dragBase.x + e.clientX - dragStart.x,
     y: dragBase.y + e.clientY - dragStart.y,
@@ -140,7 +140,7 @@ function onDragPointerMove(e: PointerEvent) {
 }
 
 function onDragPointerUp() {
-  isDragging = false
+  isDragging.value = false
 }
 
 // visible 变化时重置拖拽位置
@@ -148,6 +148,7 @@ watch(
   () => props.visible,
   (v) => {
     if (v) {
+      isDragging.value = false
       dragOffset.value = { x: 0, y: 0 }
     }
   },
@@ -157,7 +158,7 @@ watch(
 
 function onCloudClick(e: MouseEvent) {
   e.stopPropagation()
-  if (isClosing.value || isDragging) return
+  if (isClosing.value || isDragging.value) return
   if (!isExpanded.value) {
     isExpanded.value = true
   }
@@ -217,7 +218,8 @@ function handleClose() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter') submitAnswer()
+  if (e.isComposing) return
+  if (e.key === 'Enter' && e.target instanceof HTMLInputElement) submitAnswer()
   if (e.key === 'Escape') {
     if (isExpanded.value) {
       // expanded 态 Escape → 等同于拒绝，通知父组件清理状态
@@ -245,8 +247,8 @@ function selectChoice(c: string) {
         ...(placement === 'top'
           ? { top: `-${verticalOffset}px` }
           : { bottom: `-${verticalOffset - 10}px` }),
-        transform: `translateX(-50%) translate(${dragOffset.x}px, ${dragOffset.y}px)`,
-        animation: isDragging ? 'none' : undefined,
+        translate: `${dragOffset.x}px ${dragOffset.y}px`,
+        animation: isExpanded ? 'none' : undefined,
       }"
       role="dialog"
       aria-label="桌宠提问"
@@ -305,7 +307,6 @@ function selectChoice(c: string) {
             class="cloud-input"
             :placeholder="placeholder || '输入...'"
             :maxlength="maxLength"
-            @keydown="onKeydown"
             @click.stop
             @pointerdown.stop="stopPointer"
           />

@@ -3,7 +3,7 @@ import { type PetState, W, H, FRAMES, TURN_FRAME_PATH } from './state'
 import { clampPetPosition } from './usePetPlacement'
 import { planStroll, type Stroll, duration, FRAME_H, FRAME_W, gait, settle, SIDE_SCALE, STEP, turnAt, CROSS_MS, TURN_MS, REST_MS, type Pose } from './gait'
 
-import { landingY, planJourney, sampleJourney, type Point } from './petJourney'
+import { landingY, strollHeight, planJourney, sampleJourney, type Point } from './petJourney'
 
 const scaleX = W * SIDE_SCALE / FRAME_W
 export const stride = STEP * scaleX
@@ -112,6 +112,12 @@ export function usePetWalk(
     interrupt = { at: performance.now(), pose: lastPose, facing }
   }
 
+  // A valid drop takes over the costume too, even if the pointer moved faster
+  // than the last walking pose could settle.
+  function finishForSeat() {
+    if (interrupt) finish()
+  }
+
   function summon(point: Point) {
     if (isBusy() || document.hidden) return
     // A pointerdown can already be closing an idle/cursor step. Keep the
@@ -149,13 +155,20 @@ export function usePetWalk(
       let braking: { time: number; pose: Pose } | undefined
       let landAt = 0
       const { c } = state
-      if (!destination && request?.kind !== 'interlude' && c.hasPointer &&
-          !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches &&
-          landingY(startY, c.mouseY, window.innerHeight) !== startY) {
-        const cursor = request?.kind === 'cursor'
-        journey = planJourney({ x: startX, y: startY }, {
-          x: cursor ? c.mouseX : startX + W / 2 + direction * count * stride, y: c.mouseY,
-        }, stride, window.innerWidth, window.innerHeight, cursor ? 'cursor' : 'stroll')
+      if (!destination && request?.kind !== 'interlude' &&
+          !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        const from = { x: startX, y: startY }
+        const pointer = c.hasPointer ? { x: c.mouseX, y: c.mouseY } : null
+        const height = window.innerHeight
+        if (request?.kind === 'cursor') {
+          if (pointer && landingY(startY, pointer.y, height) !== startY)
+            journey = planJourney(from, pointer, stride, window.innerWidth, height, 'cursor')
+        } else {
+          const y = strollHeight(from, direction, pointer, height)
+          if (y !== startY) journey = planJourney(from, {
+            x: startX + W / 2 + direction * count * stride, y: y + H / 2,
+          }, stride, window.innerWidth, height, 'stroll')
+        }
       }
       let resting: {
         at: number; until: number; from: number; gaze: number
@@ -372,5 +385,5 @@ export function usePetWalk(
     document.removeEventListener('visibilitychange', visibility)
     finish()
   })
-  return { root, canvas, start, stop, summon, pending, busy, steps, automatic, offsetX: () => offset, offsetY: () => offsetY }
+  return { root, canvas, start, stop, finishForSeat, summon, pending, busy, steps, automatic, offsetX: () => offset, offsetY: () => offsetY }
 }

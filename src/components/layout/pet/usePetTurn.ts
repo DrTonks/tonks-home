@@ -157,7 +157,7 @@ export function usePetTurn(
   }
 
   function checkMouseIdle() {
-    if (document.hidden || state.walking.value || state.rageActive.value || state.tracking.value ||
+    if (document.hidden || state.seated.value || state.walking.value || state.rageActive.value || state.tracking.value ||
         state.dragging.value || state.mood.value !== 'idle') return
     const now = performance.now()
     const cooling = c.lastTrackingEnd > 0 && now - c.lastTrackingEnd < TURN_COOLDOWN_MS
