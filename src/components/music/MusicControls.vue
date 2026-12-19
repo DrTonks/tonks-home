@@ -188,8 +188,10 @@ function onEnded() {
 }
 
 function seek(e: Event) {
-  const target = e.target as HTMLInputElement
-  const value = Number(target.value)
+  seekSeconds(Number((e.target as HTMLInputElement).value))
+}
+defineExpose({ seekSeconds })
+function seekSeconds(value: number) {
   if (audio.value && isFinite(value)) {
     audio.value.currentTime = value
     // Keep the lyric gate in sync before the next native timeupdate.

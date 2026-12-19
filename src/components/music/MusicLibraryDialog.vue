@@ -1,20 +1,49 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ChevronDown, ChevronUp, Disc3, ImagePlus, LoaderCircle, Trash2, Upload } from 'lucide-vue-next'
+import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
+import {
+  Play,
+  Pause,
+  SkipForward,
+  SkipBack,
+  ChevronDown,
+  ChevronUp,
+  Disc3,
+  ImagePlus,
+  LoaderCircle,
+  Trash2,
+  Upload,
+} from 'lucide-vue-next'
 import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import MusicUploadDialog from './MusicUploadDialog.vue'
 
-const open = defineModel<boolean>('open')
+defineProps<{ returning: boolean }>()
+const open = defineModel<boolean>('open', { required: true })
 const store = useMusicStore()
+const emit = defineEmits<{ dock: [node: HTMLElement | null]; seek: [seconds: number] }>()
+function attach(el: Element | ComponentPublicInstance | null) {
+  emit('dock', el instanceof HTMLElement ? el : null)
+}
+const heading = ref<HTMLElement>()
+function focusTitle(event: Event) {
+  event.preventDefault()
+  heading.value?.focus({ preventScroll: true })
+}
+const filter = ref('')
+const tracks = computed(() =>
+  store.songs
+    .map((song, idx) => ({ song, idx }))
+    .filter(({ song }) =>
+      (song.title + ' ' + song.artist).toLowerCase().includes(filter.value.trim().toLowerCase()),
+    ),
+)
+const time = (v: number) => Math.floor(v / 60) + ':' + String(Math.floor(v % 60)).padStart(2, '0')
+watch(open, () => {
+  filter.value = ''
+  pendingDelete.value = null
+})
 const admin = useAdminStore()
 const showUpload = ref(false)
 const coverUploadingFor = ref<string | null>(null)
@@ -26,7 +55,7 @@ function selectSong(filename: string) {
   const song = store.songs.find((item) => item.filename === filename)
   if (!song) return
   store.playSong(song)
-  open.value = false
+  // Keep the deck open while listening or browsing.
 }
 
 function moveTrack(idx: number, dir: -1 | 1) {
@@ -79,140 +108,562 @@ async function confirmDelete(filename: string) {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-h-[85vh] max-w-2xl overflow-hidden p-0">
-      <DialogHeader class="border-b border-border px-6 pb-4 pt-6">
-        <DialogTitle class="flex items-center gap-2">
-          <Disc3 class="h-5 w-5 text-primary" aria-hidden="true" />
-          唱片曲库
-        </DialogTitle>
-        <DialogDescription>
-          {{ admin.isLoggedIn ? '管理歌曲、补充唱片封面或上传新的音乐。' : '查看当前曲库中的所有歌曲。' }}
-        </DialogDescription>
-      </DialogHeader>
-
-      <div class="flex items-center justify-between gap-4 border-b border-border bg-muted/30 px-6 py-3">
-        <p class="text-sm text-muted-foreground">共 {{ store.songs.length }} 首歌曲</p>
-        <Button v-if="admin.isLoggedIn" size="sm" @click="showUpload = true">
-          <Upload class="mr-2 h-4 w-4" aria-hidden="true" />
-          上传歌曲
-        </Button>
-      </div>
-
-      <div class="min-h-48 overflow-y-auto px-6 py-4 sm:max-h-[55vh]">
-        <p v-if="error" class="mb-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
-          {{ error }}
-        </p>
-
-        <div v-if="store.loading" class="grid place-items-center gap-2 py-12 text-muted-foreground" role="status">
-          <LoaderCircle class="h-6 w-6 animate-spin" aria-hidden="true" />
-          <p class="text-sm">正在读取曲库…</p>
-        </div>
-        <div v-else-if="store.isEmpty" class="grid place-items-center gap-2 py-12 text-muted-foreground">
-          <Disc3 class="h-8 w-8 opacity-50" aria-hidden="true" />
-          <p class="text-sm">曲库里还没有歌曲</p>
-        </div>
-        <ul v-else class="grid gap-2" aria-label="歌曲列表">
-          <li
-            v-for="(song, idx) in store.songs"
-            :key="song.filename"
-            role="button"
-            tabindex="0"
-            :aria-label="`播放《${song.title}》`"
-            class="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border bg-card p-2.5 shadow-sm transition-[transform,background-color,border-color,box-shadow] duration-200 hover:border-primary/45 hover:bg-primary/10 hover:shadow-md active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            :class="song.filename === store.currentSong?.filename ? 'border-primary/50 bg-primary/10' : 'border-border'"
-            @click="selectSong(song.filename)"
-            @keydown.enter.prevent="selectSong(song.filename)"
-            @keydown.space.prevent="selectSong(song.filename)"
-          >
-            <button
-              v-if="admin.isLoggedIn"
-              type="button"
-              class="group relative grid h-12 w-12 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              :aria-label="song.hasCover ? `替换《${song.title}》的封面` : `为《${song.title}》上传封面`"
-              :disabled="coverUploadingFor === song.filename"
-              @click.stop="pickCover(song.filename)"
-            >
-              <img
-                v-if="song.hasCover"
-                :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
-                alt=""
-                class="h-full w-full object-cover transition-opacity group-hover:opacity-70"
+    <DialogContent :class="returning ? 'record-room returning' : 'record-room'" @open-auto-focus="focusTitle">
+      <header ref="heading" tabindex="-1" class="record-head outline-none">
+        <Disc3 :size="23" />
+        <DialogTitle class="text-lg font-semibold tracking-wide">唱片曲库</DialogTitle>
+        <small>TONKS RECORDS &nbsp; / &nbsp; STEREO &nbsp; 33⅓</small>
+        <DialogDescription class="sr-only">选歌、播放和管理曲库</DialogDescription>
+      </header>
+      <div class="library-body">
+        <aside class="deck">
+          <div class="hardware" />
+          <div class="plinth">
+            <div :ref="attach" class="spindle" />
+          </div>
+          <div class="screen">
+            <div class="truncate">
+              {{ store.currentSong?.title || '等待选曲' }} ·
+              {{ store.currentSong?.artist || 'Tonks' }}
+            </div>
+            <div class="flex items-center gap-3 mt-2">
+              <time>{{ time(store.currentTime) }}</time>
+              <input
+                aria-label="播放进度"
+                type="range"
+                min="0"
+                :max="store.duration || 1"
+                step="0.1"
+                :disabled="!store.duration"
+                :value="store.currentTime"
+                @input="emit('seek', Number(($event.target as HTMLInputElement).value))"
               />
-              <ImagePlus v-else class="h-5 w-5" aria-hidden="true" />
-              <LoaderCircle
-                v-if="coverUploadingFor === song.filename"
-                class="absolute h-5 w-5 animate-spin text-primary"
-                aria-hidden="true"
-              />
+              <time>{{ time(store.duration) }}</time>
+            </div>
+          </div>
+          <div class="keys">
+            <button :disabled="store.isEmpty" @click="store.prev()" aria-label="上一首">
+              <SkipBack :size="16" />
             </button>
-            <div
-              v-else
-              class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground"
-              aria-hidden="true"
+            <button
+              :disabled="store.isEmpty"
+              @click="store.togglePlay()"
+              :aria-label="store.isPlaying ? '暂停' : '播放'"
+              class="play"
             >
-              <img
-                v-if="song.hasCover"
-                :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
-                alt=""
-                class="h-full w-full object-cover"
-              />
-              <Disc3 v-else class="h-5 w-5" />
-            </div>
-
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-medium text-foreground">{{ song.title }}</p>
-              <p class="truncate text-xs text-muted-foreground">{{ song.artist || 'Unknown' }}</p>
-            </div>
-
-            <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col">
-              <button
-                type="button"
-                class="rounded p-1 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
-                :disabled="idx === 0"
-                :aria-label="`上移《${song.title}》`"
-                @click.stop="moveTrack(idx, -1)"
-              >
-                <ChevronUp class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                class="rounded p-1 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
-                :disabled="idx === store.songs.length - 1"
-                :aria-label="`下移《${song.title}》`"
-                @click.stop="moveTrack(idx, 1)"
-              >
-                <ChevronDown class="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div v-if="admin.isLoggedIn && pendingDelete === song.filename" class="flex shrink-0 items-center gap-1">
-              <Button
-                size="sm"
-                variant="destructive"
-                :disabled="deleting === song.filename"
-                @click.stop="confirmDelete(song.filename)"
-              >
-                {{ deleting === song.filename ? '删除中…' : '确认' }}
-              </Button>
-              <Button size="sm" variant="ghost" :disabled="deleting === song.filename" @click.stop="pendingDelete = null">
-                取消
-              </Button>
-            </div>
-            <Button
-              v-else-if="admin.isLoggedIn"
-              size="icon"
-              variant="ghost"
-              class="shrink-0 text-muted-foreground hover:text-destructive"
-              :aria-label="`删除歌曲《${song.title}》`"
-              @click.stop="pendingDelete = song.filename"
-            >
-              <Trash2 class="h-4 w-4" aria-hidden="true" />
+              <component :is="store.isPlaying ? Pause : Play" :size="17" fill="currentColor" />
+            </button>
+            <button :disabled="store.isEmpty" @click="store.next()" aria-label="下一首">
+              <SkipForward :size="16" />
+            </button>
+            <small>● {{ store.isPlaying ? 'PLAY' : 'STANDBY' }}</small>
+          </div>
+        </aside>
+        <section class="library">
+          <div class="index">
+            <b>Side A</b>
+            <span class="text-xs">{{ tracks.length }} 首</span>
+            <input
+              v-model="filter"
+              aria-label="搜索歌曲、歌手"
+              placeholder="搜索歌曲、歌手"
+              type="search"
+            />
+            <Button v-if="admin.isLoggedIn" size="sm" @click="showUpload = true">
+              <Upload class="mr-2 h-4 w-4" />
+              上传歌曲
             </Button>
-          </li>
-        </ul>
+          </div>
+          <div class="tracks">
+            <p
+              v-if="error"
+              class="mb-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+              role="alert"
+            >
+              {{ error }}
+            </p>
+
+            <div
+              v-if="store.loading"
+              class="grid place-items-center gap-2 py-12 text-muted-foreground"
+              role="status"
+            >
+              <LoaderCircle class="h-6 w-6 animate-spin" aria-hidden="true" />
+              <p class="text-sm">正在读取曲库…</p>
+            </div>
+            <div
+              v-else-if="store.isEmpty"
+              class="grid place-items-center gap-2 py-12 text-muted-foreground"
+            >
+              <Disc3 class="h-8 w-8 opacity-50" aria-hidden="true" />
+              <p class="text-sm">曲库里还没有歌曲</p>
+            </div>
+            <p v-else-if="!tracks.length">没有匹配的歌曲</p>
+            <ul v-else aria-label="歌曲列表">
+              <li
+                v-for="{ song, idx } in tracks"
+                :key="song.filename"
+                role="button"
+                tabindex="0"
+                :aria-label="`播放《${song.title}》`"
+                :class="{ chosen: song.filename === store.currentSong?.filename }"
+                @click="selectSong(song.filename)"
+                @keydown.enter.self.prevent="selectSong(song.filename)"
+                @keydown.space.self.prevent="selectSong(song.filename)"
+              >
+                <span class="text-xs font-mono">{{ String(idx + 1).padStart(2, '0') }}</span>
+                <button
+                  v-if="admin.isLoggedIn"
+                  type="button"
+                  class="group relative grid h-12 w-12 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  :aria-label="
+                    song.hasCover ? `替换《${song.title}》的封面` : `为《${song.title}》上传封面`
+                  "
+                  :disabled="coverUploadingFor === song.filename"
+                  @click.stop="pickCover(song.filename)"
+                >
+                  <img
+                    loading="lazy"
+                    v-if="song.hasCover"
+                    :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
+                    alt=""
+                    class="h-full w-full object-cover transition-opacity group-hover:opacity-70"
+                  />
+                  <ImagePlus v-else class="h-5 w-5" aria-hidden="true" />
+                  <LoaderCircle
+                    v-if="coverUploadingFor === song.filename"
+                    class="absolute h-5 w-5 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
+                </button>
+                <div
+                  v-else
+                  class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <img
+                    loading="lazy"
+                    v-if="song.hasCover"
+                    :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
+                    alt=""
+                    class="h-full w-full object-cover"
+                  />
+                  <Disc3 v-else class="h-5 w-5" />
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <p class="truncate text-sm font-medium text-foreground">{{ song.title }}</p>
+                  <p class="truncate text-xs text-muted-foreground">
+                    {{ song.artist || 'Unknown' }}
+                  </p>
+                </div>
+
+                <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col">
+                  <button
+                    type="button"
+                    class="rounded p-1 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
+                    :disabled="idx === 0"
+                    :aria-label="`上移《${song.title}》`"
+                    @click.stop="moveTrack(idx, -1)"
+                  >
+                    <ChevronUp class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded p-1 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
+                    :disabled="idx === store.songs.length - 1"
+                    :aria-label="`下移《${song.title}》`"
+                    @click.stop="moveTrack(idx, 1)"
+                  >
+                    <ChevronDown class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div
+                  v-if="admin.isLoggedIn && pendingDelete === song.filename"
+                  class="flex shrink-0 items-center gap-1"
+                >
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    :disabled="deleting === song.filename"
+                    @click.stop="confirmDelete(song.filename)"
+                  >
+                    {{ deleting === song.filename ? '删除中…' : '确认' }}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    :disabled="deleting === song.filename"
+                    @click.stop="pendingDelete = null"
+                  >
+                    取消
+                  </Button>
+                </div>
+                <Button
+                  v-else-if="admin.isLoggedIn"
+                  size="icon"
+                  variant="ghost"
+                  class="shrink-0 text-muted-foreground hover:text-destructive"
+                  :aria-label="`删除歌曲《${song.title}》`"
+                  @click.stop="pendingDelete = song.filename"
+                >
+                  <Trash2 class="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </li>
+            </ul>
+          </div>
+        </section>
       </div>
     </DialogContent>
   </Dialog>
 
   <MusicUploadDialog v-model:open="showUpload" />
 </template>
+
+<style scoped>
+:global(.record-room) {
+  --paper: #f9f5ec;
+  --body: #e9e1d4;
+  --ink: #392f29;
+  --sub: #736451;
+  --trim: #bfaf9c;
+  --accent: #a7422e;
+  --ridge: #ffffff90;
+  width: min(950px, 94vw);
+  max-width: none;
+  max-height: 92dvh;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  gap: 0;
+  border-radius: 15px;
+  color: var(--ink);
+  isolation: isolate;
+}
+:global(.dark .record-room) {
+  --paper: #211f1f;
+  --body: #39332e;
+  --ink: #f8ebd7;
+  --sub: #c5b4a3;
+  --trim: #65594c;
+  --accent: #ffad75;
+  --ridge: #ffffff15;
+}
+:global(.record-room.returning) {
+  pointer-events: none !important;
+}
+:global(.record-room[data-state]) {
+  animation: none !important;
+}
+:global(.record-room::before) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  background: var(--paper);
+  box-shadow:
+    0 28px 70px #110a0866,
+    0 3px 0 var(--trim);
+}
+.record-head,
+.library,
+.hardware,
+.screen,
+.keys,
+:global(.record-room .dialog-default-close) {
+  animation: reveal 0.38s 0.24s both;
+}
+:global(.record-room::before) {
+  animation: record-surface 0.38s 0.21s both;
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.record-head {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  border-radius: 15px 15px 0 0;
+  padding: 20px 64px 20px 25px;
+  background: linear-gradient(var(--ridge), transparent), var(--body);
+  border-bottom: 1px solid var(--trim);
+}
+.record-head small,
+.keys small,
+.screen small {
+  font:
+    12px Consolas,
+    monospace;
+  letter-spacing: 1.7px;
+}
+.record-head small {
+  margin-left: auto;
+  color: var(--sub);
+}
+.library-body {
+  display: grid;
+  grid-template-columns: 44% 56%;
+  min-height: 0;
+}
+.deck {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 18px;
+  min-width: 0;
+}
+.hardware {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 0 0 0 15px;
+  border-right: 1px solid var(--trim);
+  background:
+    repeating-linear-gradient(0deg, #ffffff09 0 1px, #42382808 1px 2px),
+    linear-gradient(125deg, var(--ridge), #0001), var(--body);
+}
+.hardware::before,
+.hardware::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #a39785 44%, #554c42 45% 56%, #ddd6c7 57%);
+  box-shadow:
+    0 1px 1px #fff7,
+    inset 0 1px 2px #1f160b55;
+}
+.hardware::after {
+  left: auto;
+  right: 12px;
+}
+.plinth {
+  position: relative;
+  aspect-ratio: 1.18;
+  width: 100%;
+  margin: auto;
+  max-width: 54dvh;
+}
+.spindle {
+  width: 76%;
+  aspect-ratio: 1;
+  position: absolute;
+  left: 5%;
+  top: 5.5%;
+}
+.spindle::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #252423;
+  box-shadow:
+    0 0 0 3px #1b1a1b,
+    0 0 0 6px #686365,
+    0 0 0 8px #b9b4ac,
+    0 0 0 9px #665e55,
+    0 7px 11px 10px #211a1252;
+  animation: reveal 0.3s 0.33s both;
+}
+.screen {
+  background: #282b27;
+  color: #ffda97;
+  padding: 10px 14px;
+  box-shadow:
+    inset 0 3px 4px #111b,
+    0 1px 1px #fffa;
+  border-radius: 6px;
+  margin: 8px 7px;
+  font:
+    14px Consolas,
+    monospace;
+}
+.screen input {
+  min-width: 0;
+  flex: 1;
+  accent-color: #eb9d6c;
+  height: 4px;
+}
+.keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 13px 7px 5px;
+}
+.keys button {
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  width: 42px;
+  height: 35px;
+  color: #39332e;
+  border: 1px solid #b1a699;
+  box-shadow:
+    0 3px 0 #9d9488,
+    0 5px 6px #40382944,
+    inset 0 1px #fff;
+  background: linear-gradient(#fbf9f3, #dcd5c7);
+}
+.keys .play {
+  background: linear-gradient(#c9694f, #a7432e);
+  color: white;
+  box-shadow:
+    0 3px #873722,
+    0 5px 6px #40382944,
+    inset 0 1px #ffa392;
+}
+.keys button:active {
+  transform: translateY(2px);
+}
+.keys small {
+  color: var(--accent);
+  margin-left: auto;
+}
+.library {
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  max-height: min(75dvh, 530px);
+}
+.index {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  margin-bottom: 13px;
+  flex-wrap: wrap;
+}
+.index b {
+  font: italic bold 27px Georgia;
+  color: var(--accent);
+}
+.index input::placeholder {
+  color: var(--sub);
+}
+.index input {
+  margin-left: auto;
+  width: 140px;
+  background: transparent;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--trim);
+  font-size: 13px;
+}
+.tracks {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.tracks li {
+  border-bottom: 1px solid color-mix(in srgb, var(--trim), transparent 48%);
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tracks li:hover,
+.tracks li:focus-visible,
+.tracks li.chosen {
+  background: var(--body);
+  border-radius: 7px;
+  color: var(--accent);
+}
+.tracks li .text-foreground {
+  color: inherit;
+}
+.tracks li .text-muted-foreground,
+.index span {
+  color: var(--sub);
+}
+.tracks li .h-12 {
+  width: 42px;
+  height: 42px;
+  border-radius: 4px;
+}
+.tracks li button:disabled {
+  opacity: 0.4;
+}
+.tracks li:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Keep the deck next to the track list in short landscape windows.
+   A stacked full-width deck would push the final tracks below the screen. */
+@media (min-width: 721px) and (max-height: 480px) {
+  .deck { padding: 8px; }
+  .plinth { max-width: clamp(78px, 100dvh - 240px, 50dvh); }
+  .screen, .keys { margin-block: 3px; }
+  .library { padding-block: 10px; }
+}
+@media (max-width: 720px) {
+  .record-head {
+    padding: 16px 48px 16px 15px;
+  }
+  .record-head small {
+    display: none;
+  }
+  .library-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .deck {
+    display: grid;
+    grid-template-columns: 28% minmax(0, 1fr);
+    padding: 12px;
+  }
+  .plinth {
+    grid-row: span 2;
+  }
+  .hardware {
+    border-radius: 0;
+  }
+  .library {
+    padding: 10px;
+    max-height: 50dvh;
+  }
+  .screen,
+  .keys {
+    margin: 4px;
+  }
+  .keys small {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-head,
+  .library,
+  .hardware,
+  .screen,
+  .keys,
+  .spindle::before,
+  :global(.record-room::before),
+  :global(.record-room .dialog-default-close) {
+    animation: none;
+  }
+}
+</style>
+<style>
+@keyframes record-surface {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+</style>
