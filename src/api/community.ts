@@ -370,10 +370,10 @@ export function getCommunityAvatarUrl(commentId: number): string {
   return `/api/blog/community/avatar/${commentId}`
 }
 
-export async function getCommunityAvatarPreview(email: string): Promise<string> {
+export async function getCommunityAvatarPreview(email: string, website = '', fallback = false): Promise<string> {
   const { data } = await communityApi.post<CommunityAvatarPreviewResponse>(
     '/blog/community/avatar-preview',
-    { email: email.trim() },
+    { email: email.trim(), website: website.trim(), fallback },
   )
   ensureSuccess(data)
   return data.avatar_url

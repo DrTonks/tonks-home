@@ -304,17 +304,27 @@ function readIdentity() {
   void syncProfileAvatar()
 }
 
-async function syncProfileAvatar() {
-  const email = identity.value.email.trim()
-  if (!email) {
-    profileAvatarUrl.value = DEFAULT_PROFILE_AVATAR
-    return
-  }
+let avatarRevision = 0
+async function syncProfileAvatar(fallback = false) {
+  const revision = ++avatarRevision
+  const { email, website } = identity.value
+  profileAvatarUrl.value = DEFAULT_PROFILE_AVATAR
+  if (!email.trim()) return
   try {
-    profileAvatarUrl.value = await getCommunityAvatarPreview(email)
+    const url = await getCommunityAvatarPreview(email, website, fallback)
+    // Older servers may ignore fallback and return the same broken QQ URL.
+    if (fallback && !url.startsWith('data:image/svg+xml,')) return
+    if (revision === avatarRevision) profileAvatarUrl.value = url
   } catch {
-    profileAvatarUrl.value = DEFAULT_PROFILE_AVATAR
+    // Keep the local placeholder when the preview service is unavailable.
   }
+}
+
+function profileAvatarError(event: Event) {
+  const url = (event.target as HTMLImageElement).getAttribute('src')
+  if (url !== profileAvatarUrl.value || url === DEFAULT_PROFILE_AVATAR) return
+  if (url.startsWith('data:image/svg+xml,')) profileAvatarUrl.value = DEFAULT_PROFILE_AVATAR
+  else void syncProfileAvatar(true)
 }
 
 function saveIdentity(nextIdentity: VisitorIdentity, remember: boolean) {
@@ -649,7 +659,7 @@ onBeforeUnmount(() => {
           alt=""
           draggable="false"
           referrerpolicy="no-referrer"
-          @error="profileAvatarUrl = DEFAULT_PROFILE_AVATAR"
+          @error="profileAvatarError"
         />
         <div class="min-w-0 flex-1">
           <strong>Tonks' Chat</strong>

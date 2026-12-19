@@ -13,8 +13,8 @@ const source = computed(() => {
 </script>
 
 <template>
-  <img v-if="stage < 3" :src="source" alt="" draggable="false" referrerpolicy="no-referrer"
-    @error="stage = Math.min(stage + 1, 3)" />
+  <img v-if="stage < 2" :src="source" alt="" draggable="false" referrerpolicy="no-referrer"
+    @error="stage = Math.min(stage + 1, 2)" />
   <span v-else>{{ name?.trim().slice(0, 2).toUpperCase() || '访客' }}</span>
 </template>
 

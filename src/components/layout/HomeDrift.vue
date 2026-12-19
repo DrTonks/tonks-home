@@ -23,6 +23,13 @@ let nextAt = 0
 const introDeadline = performance.now() + 10_000
 let busy = false
 const paused = ref(document.hidden)
+function avatarError(event: Event, entry: Line) {
+  const image = event.target as HTMLImageElement
+  if (!entry.day && !image.dataset.local) {
+    image.dataset.local = '1'
+    image.src = entry.avatar + '?fallback=1'
+  } else image.hidden = true
+}
 function canStart() {
   // A slow initial response may finish after automatic expansion. Let only
   // this opening batch through, with all in-flight lines already inert.
@@ -140,7 +147,7 @@ onBeforeUnmount(() => {
             draggable="false"
             alt=""
             referrerpolicy="no-referrer"
-            @error="($event.target as HTMLImageElement).hidden = true"
+            @error="avatarError($event, v)"
           />
         </span>
         <b>{{ v.name }}</b>
@@ -176,11 +183,7 @@ onBeforeUnmount(() => {
   border: none;
   background: transparent;
   color: #172e47;
-  --halo: #fffe;
-  text-shadow:
-    0 0 2px var(--halo),
-    0 0 5px var(--halo),
-    0 1px 8px var(--halo);
+  text-shadow: none;
   font-weight: 600;
   font-size: 16px;
   animation: pass linear both;
@@ -191,6 +194,10 @@ onBeforeUnmount(() => {
   --drift-author: hsl(var(--primary));
   color: #f6f8ff;
   --halo: #061121f5;
+  text-shadow:
+    0 0 2px var(--halo),
+    0 0 5px var(--halo),
+    0 1px 8px var(--halo);
 }
 .face {
   background: #91acbf47;
