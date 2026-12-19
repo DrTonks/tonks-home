@@ -7,6 +7,8 @@ import {
   Gamepad2,
   Inbox,
   Library,
+  PanelLeftClose,
+  PanelLeftOpen,
   MonitorCog,
   Music2,
   Radio,
@@ -44,10 +46,11 @@ interface StatusDisplay {
 
 const props = defineProps<{
   visible: boolean
+  startInInbox?: RecommendationCategory | 'all'
   status: StatusDisplay
   timestamp: number | null
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; restoreFocus: [event: Event] }>()
 const theme = useThemeStore()
 const admin = useAdminStore()
 const memory = usePetMemory()
@@ -70,7 +73,8 @@ const commandPlaceholder = ref('输入 /help 查看命令')
 const userName = computed(() => memory.getValue('user_name')?.trim() || '')
 const bootLines = ref<string[]>([])
 const inputRef = ref<HTMLInputElement | null>(null)
-const waitAnimationActive = ref(true)
+const waitAnimationActive = ref(false)
+const allowMotion = ref(false)
 const waitFinalReady = ref(false)
 const bulletinText = ref('')
 const recommendations = ref<Recommendation[]>([])
@@ -167,7 +171,7 @@ const categoryItems: Array<{ id: CategoryFilter; label: string; icon: typeof Mus
 ]
 
 const visibleRecommendations = computed(() => recommendations.value.slice(0, 10))
-const relativeStatusTime = computed(() => (props.timestamp ? timeAgo(props.timestamp) : '等待数据'))
+const railOpen = ref(false)
 const absoluteStatusTime = computed(() =>
   props.timestamp ? formatTimestamp(props.timestamp) : '未知',
 )
@@ -441,8 +445,9 @@ async function executeRecommendationCommand(raw: string) {
     commandFeedback.value = { kind: 'success', message: `推荐已送达：${parsed.content}` }
     category.value = categoryMap[match[1].toLowerCase()]
     activateModule('inbox')
-  } catch (error: any) {
-    const code = error?.code || error?.response?.data?.code
+  } catch (error) {
+    const failure = error as {code?: string; response?: {data?: {code?: string}}} | null
+    const code = failure?.code || failure?.response?.data?.code
     commandFeedback.value = {
       kind: 'error',
       message:
@@ -534,15 +539,17 @@ function selectModule(module: ModuleName, commandText: string) {
 }
 
 function startBoot() {
+  railOpen.value = false
   ++transitionGeneration
   clearTimers()
   bootLines.value = []
   activeModule.value = 'empty'
   phase.value = 'boot'
   command.value = ''
-  category.value = 'all'
+  category.value = props.startInInbox ?? 'all'
   commandFeedback.value = null
-  waitAnimationActive.value = true
+  allowMotion.value = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  waitAnimationActive.value = allowMotion.value
   waitFinalReady.value = false
   void preloadFinalFrame()
   void nextTick(() => {
@@ -551,9 +558,8 @@ function startBoot() {
       waitAnimationActive.value = false
     }, WAIT_ANIMATION_MS)
   })
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduceMotion) {
-    runCommand('/status', false)
+  if (!allowMotion.value || props.startInInbox) {
+    runCommand(props.startInInbox ? '/inbox' : '/status', false)
     return
   }
   const today = new Intl.DateTimeFormat('en-CA').format(new Date())
@@ -592,12 +598,17 @@ watch(commandFeedback, (feedback) => {
     : null
 })
 
+// Freeze the current notice through the rail's closing fade.
+watch(() => props.visible && railOpen.value, (show) => {
+  if (show) startBulletin()
+  else stopBulletin()
+})
+
 watch(
   () => props.visible,
   (visible) => {
     if (visible) {
       startBoot()
-      startBulletin()
       clockTimer = setInterval(() => {
         now.value = new Date()
       }, 1000)
@@ -624,12 +635,13 @@ onBeforeUnmount(() => {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
+      @close-auto-focus="emit('restoreFocus', $event)"
       class="status-console max-w-none gap-0 overflow-hidden border-0 p-0 sm:rounded-[18px]"
     >
-      <header class="console-titlebar">
+      <header class="console-titlebar" @pointerdown="railOpen = false">
         <div class="flex min-w-0 items-center gap-2.5">
           <TerminalSquare class="h-4 w-4 text-[var(--console-prompt)]" aria-hidden="true" />
-          <span class="truncate font-semibold tracking-[0.08em]">TONKS CONSOLE</span>
+          <span class="truncate font-semibold tracking-[0.08em]">TONKS / TTY-01</span>
           <span class="hidden text-[var(--console-muted)] sm:inline">/ {{ activeModule }}</span>
         </div>
         <div
@@ -645,24 +657,28 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="console-layout">
-        <aside class="console-sidebar" aria-label="控制台模块">
+        <aside class="console-sidebar" :class="{ expanded: railOpen }" aria-label="控制台模块">
+          <button type="button" class="rail-toggle" :aria-label="railOpen ? '收起侧栏' : '展开侧栏'" :aria-expanded="railOpen" @click="railOpen = !railOpen">
+            <component :is="railOpen ? PanelLeftClose : PanelLeftOpen" :size="18" aria-hidden="true" />
+            <span class="rail-path" aria-hidden="true">~/{{ activeModule === 'empty' ? '' : activeModule }}</span>
+          </button>
           <nav class="console-nav">
-            <p class="console-eyebrow">MODULES</p>
             <button
               v-for="item in moduleItems"
               :key="item.id"
               type="button"
               class="console-nav-item"
+              :aria-label="item.label"
               :class="{ active: activeModule === item.id }"
               :aria-current="activeModule === item.id ? 'page' : undefined"
-              @click="selectModule(item.id, item.command)"
+              @click="railOpen = false; selectModule(item.id, item.command)"
             >
               <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
               <span class="min-w-0 flex-1 text-left">
                 <strong>{{ item.label }}</strong>
                 <small>{{ item.command }}</small>
               </span>
-              <span class="nav-caret">›</span>
+              <span class="nav-caret" aria-hidden="true">{{ activeModule === item.id ? '◂' : '' }}</span>
             </button>
           </nav>
 
@@ -687,11 +703,12 @@ onBeforeUnmount(() => {
           </div>
         </aside>
 
-        <section class="console-terminal" aria-live="polite">
+        <section class="console-terminal" aria-live="polite" @pointerdown="railOpen = false">
           <img
+            v-if="allowMotion && (waitAnimationActive || !waitFinalReady)"
             src="/assets/terminal/wait.gif"
             class="terminal-wait-background terminal-wait-gif"
-            :class="{ hidden: !waitAnimationActive && waitFinalReady }"
+
             alt=""
             aria-hidden="true"
             draggable="false"
@@ -704,6 +721,7 @@ onBeforeUnmount(() => {
             aria-hidden="true"
             draggable="false"
           />
+          <div class="screen-tint" aria-hidden="true" />
           <div class="terminal-viewport">
             <Transition name="console-content" mode="out-in">
               <div v-if="phase === 'boot'" key="boot" class="boot-screen">
@@ -736,22 +754,14 @@ onBeforeUnmount(() => {
                   <span>tonks@home:~ $</span>
                   /status
                 </div>
-                <div class="module-heading">
-                  <div>
-                    <p class="console-eyebrow">CURRENT SESSION</p>
-                  </div>
-                  <span class="status-sync">SYNC {{ relativeStatusTime }}</span>
-                </div>
-
                 <article class="current-status-panel">
                   <div
                     class="status-beacon"
-                    :style="{ '--status-color': status.color }"
                     :class="{ pulse: status.pulse }"
                   />
                   <div class="min-w-0 flex-1">
                     <p class="status-kicker">NOW RUNNING</p>
-                    <h3 :style="{ color: status.color }">{{ status.appName }}</h3>
+                    <h3>{{ status.appName }}</h3>
                     <p>{{ status.desc }}</p>
                   </div>
                   <div class="status-time">
@@ -760,11 +770,7 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
-                <section class="timeline-panel">
-                  <div class="panel-label">
-                    <span>SESSION TRACE</span>
-                    <small>LATEST 5</small>
-                  </div>
+                <section class="timeline-panel" aria-label="最近活动">
                   <p v-if="historyLoading" class="history-state">正在读取状态记录…</p>
                   <p v-else-if="!statusHistory.length" class="history-state">暂无历史状态。</p>
                   <ol v-else>
@@ -984,7 +990,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 :global(.status-console) {
-  width: min(960px, calc(100vw - 96px));
+  width: min(824px, calc(100vw - 96px));
   height: min(650px, calc(100dvh - 88px));
   color: var(--console-text);
   background: var(--console-shell);
@@ -1032,7 +1038,8 @@ onBeforeUnmount(() => {
 }
 .console-layout {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  --rail: 54px;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
   min-height: 0;
   height: auto;
 }
@@ -1044,7 +1051,7 @@ onBeforeUnmount(() => {
   background: var(--console-sidebar);
 }
 .console-nav {
-  padding: 13px 10px 8px;
+  padding: 0 0 8px;
 }
 .console-eyebrow {
   margin: 0 0 9px;
@@ -1194,8 +1201,13 @@ onBeforeUnmount(() => {
   user-select: none;
   transition: opacity 180ms ease;
 }
-.terminal-wait-gif.hidden {
-  opacity: 0;
+.screen-tint {
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:
+    repeating-linear-gradient(transparent 0 3px, var(--console-grid) 3px 4px),
+    linear-gradient(97deg, var(--glass-ink) 2%, transparent 110%);
 }
 .terminal-wait-final {
   opacity: 0;
@@ -1311,22 +1323,6 @@ onBeforeUnmount(() => {
   margin-top: 13px;
   border-radius: 12px;
   padding: 17px 20px 14px;
-}
-.panel-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 11px;
-  color: var(--console-muted);
-  font-size: 8px;
-  letter-spacing: 0.14em;
-}
-.panel-label small {
-  border: 1px solid var(--console-border);
-  border-radius: 4px;
-  padding: 3px 5px;
-  color: var(--console-faint);
-  font-size: 7px;
 }
 .timeline-panel ol {
   margin: 0;
@@ -1741,48 +1737,122 @@ onBeforeUnmount(() => {
     opacity: 0;
   }
 }
+
+/* The rail overlays the viewport. Its grid track never changes width. */
+:global(.status-console) {
+  --glass-ink:#f3f7fcf7;
+  --console-prompt:color-mix(in srgb, hsl(var(--primary)), #0b243e 42%);
+  --console-muted:#435461;
+  --console-faint:#526172;
+  --console-success:var(--console-prompt);
+  --console-pane:#eff4fa;
+  --console-sidebar:#e7eef8;
+  --console-titlebar:#d8e4f1;
+  border-radius:11px;
+}
+:global(.dark .status-console) {
+  --glass-ink:#12141af5;
+  --console-prompt:hsl(var(--primary));
+  --console-muted:#c2c5cd;
+  --console-faint:#a0a5af;
+  --console-pane:#111319;
+  --console-sidebar:#1b1e24;
+  --console-titlebar:#24272e;
+}
+.console-titlebar { box-shadow:inset 0 1px #ffffff24; }
+.console-titlebar time,.console-online,.console-eyebrow,.status-kicker,.status-time span,
+.feed-header,.bulletin-label,.status-sync {font-size:11px}
+.console-sidebar {
+  position:relative;
+  z-index:2;
+  width:var(--rail);
+  overflow-x:clip;
+  overflow-y:hidden;
+  scrollbar-width:none;
+  --rail-duration:190ms;
+  transition:width var(--rail-duration) ease-out;
+}
+.console-sidebar > :not(.rail-toggle) {width:219px;flex-shrink:0}
+.console-sidebar .sidebar-bulletin {width:198px}
+.console-sidebar .console-nav-item {gap:calc(var(--rail) / 2 - 5px)}
+.console-sidebar.expanded {
+  width:220px;
+  overflow-y:auto;
+  scrollbar-width:thin;
+}
+.rail-toggle {
+  display:grid;
+  grid-template-columns:var(--rail) auto;
+  align-items:center;
+  justify-items:center;
+  width:100%;
+  overflow:hidden;
+  flex:none;
+  height:41px;
+  color:var(--console-muted);
+  border-bottom:1px solid var(--console-border);
+  transition:background-color .15s ease, color .15s ease;
+}
+.rail-path {
+  justify-self:start;
+  padding-left:5px;
+  font-size:12px;
+  letter-spacing:.04em;
+  white-space:nowrap;
+  color:var(--console-prompt);
+}
+.rail-toggle:hover,.rail-toggle:focus-visible {
+  color:var(--console-prompt);
+  background:var(--console-selected);
+}
+/* Keep the artwork in place as the rail clips it, then fade the remaining strip. */
+.console-sidebar :is(.avatar-feed,.sidebar-bulletin) {
+  opacity:0;
+  visibility:hidden;
+  transition:opacity 150ms ease var(--rail-duration), visibility 0s calc(var(--rail-duration) + 150ms);
+}
+.console-sidebar:where(.expanded) :is(.avatar-feed,.sidebar-bulletin) {
+  opacity:1;
+  visibility:visible;
+  transition:opacity .16s ease;
+}
+.console-nav-item {
+  border-radius:0;
+  padding:6px 16px 6px calc(var(--rail) / 2 - 9px);
+}
+.console-nav-item svg {width:18px;height:18px}
+.console-nav-item.active {background:linear-gradient(90deg,var(--console-selected),transparent)}
+.console-nav-item.active::before {left:0;border-radius:0}
+.console-nav-item small{font-size:11px}
+.console-nav-item strong{font-size:14px}
+.nav-caret{color:var(--console-prompt);opacity:1}
+.avatar-viewport{border-radius:0;position:relative;background-color:var(--console-pane);background-image:radial-gradient(var(--console-border) 1px,transparent 1px);background-size:7px 7px}
+.avatar-viewport::after{content:'';position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 3px,#14272417 3px 4px)}
+.avatar-feed{padding:12px 18px}
+.sidebar-bulletin p{font-size:12px}
+.terminal-wait-background,.terminal-wait-final.visible{opacity:.4;image-rendering:pixelated}
+.terminal-wait-final:not(.visible){opacity:0}
+.terminal-input-row input,.terminal-input-row .prompt-label{font-size:13px}
+.command-echo {font-size:14px;border-bottom:1px dashed var(--console-border);padding-bottom:16px}
+.current-status-panel,.timeline-panel,.manifest-block,.system-grid article {
+  background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border:0;border-radius:0;
+}
+.current-status-panel {padding:14px 0 24px;gap:14px}
+.status-beacon {--status-color:var(--console-prompt);border-radius:2px;transform:rotate(45deg)}
+.current-status-panel h3{font:600 clamp(23px,2.4vw,32px)/1.3 'Cascadia Mono',Consolas,'Microsoft Yahei',monospace}
+.current-status-panel p:last-child {font-size:14px}
+.timeline-panel{padding:14px 0 0;border-top:1px dashed var(--console-border)}
+.timeline-panel li {min-height:41px;grid-template-columns:60px 22px minmax(0,1fr)}
+.timeline-panel li time,.status-time strong{font-size:12px}
+.timeline-panel li strong{font-size:14px}
+.timeline-panel li span{font-size:11px}
+.terminal-input-row{border-top:1px solid var(--console-prompt);background:var(--console-sidebar)}
 @media (max-width: 700px) {
   :global(.status-console) {
     width: calc(100vw - 16px);
     height: calc(100dvh - 18px);
   }
-  .console-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .console-sidebar {
-    border-right: 0;
-    border-bottom: 1px solid var(--console-border);
-  }
-  .console-nav {
-    display: flex;
-    gap: 5px;
-    overflow-x: auto;
-    padding: 8px 10px;
-  }
-  .console-nav > .console-eyebrow,
-  .avatar-feed,
-  .sidebar-bulletin {
-    display: none;
-  }
-  .console-nav-item {
-    min-width: 46px;
-    min-height: 42px;
-    flex: 1 0 46px;
-    justify-content: center;
-    padding: 7px;
-  }
-  .console-nav-item span {
-    display: none;
-  }
-  .console-nav-item.active::before {
-    top: auto;
-    right: 9px;
-    bottom: 2px;
-    left: 9px;
-    width: auto;
-    height: 2px;
-  }
+  .console-layout {--rail:44px}
   .console-terminal {
     grid-template-rows: minmax(0, 1fr) 46px;
   }
@@ -1802,7 +1872,12 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+@media (max-width:700px) {
+  .command-echo {font-size:12px}
+  .status-sync {font-size:9px}
+}
 @media (prefers-reduced-motion: reduce) {
+  .console-sidebar, .rail-toggle, .console-sidebar :is(.avatar-feed,.sidebar-bulletin) {transition:none}
   .status-beacon.pulse,
   .spinner,
   .sidebar-bulletin i {

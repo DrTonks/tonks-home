@@ -5,11 +5,30 @@ import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { useDevicePoll } from '@/composables/useDevicePoll'
 import { formatTimestamp, timeAgo, cn } from '@/lib/utils'
+import type { RecommendationCategory } from '@/api/recommendations'
 import StatusDot from './StatusDot.vue'
 import StatusConsoleDialog from './StatusConsoleDialog.vue'
 
 const { isRefreshing, refresh, store } = useDevicePoll()
+const trigger = ref<InstanceType<typeof Card>>()
 const consoleVisible = ref(false)
+const startInInbox = ref<RecommendationCategory | 'all'>()
+function restoreInboxFocus(event: Event) {
+  if (!startInInbox.value || consoleVisible.value) return
+  startInInbox.value = undefined
+  // The original recommendation is now inert and may have left the viewport.
+  const card = trigger.value?.$el
+  if (card instanceof HTMLElement && card.isConnected && !card.closest('[inert]')) {
+    event.preventDefault()
+    card.focus({ preventScroll: true })
+  }
+}
+defineExpose({
+  openInbox(category?: RecommendationCategory) {
+    startInInbox.value = category ?? 'all'
+    consoleVisible.value = true
+  },
+})
 
 // 状态色映射
 const colorMap: Record<string, string> = {
@@ -33,7 +52,7 @@ const appDescMap: Record<string, string> = {
   锁屏: '暂时离开',
   '电脑-手机助手': '正在看手机？',
   照片查看器: '浏览照片中...',
-  关机中: '电脑已关机，暂时无法获取使用状态。',
+  关机中: '电脑长时间未操作，或已离线。',
   Terminal: '很有可能在Vibe coding',
   命令提示符: '命令行操作中！',
   视频: '在看视频~',
@@ -136,6 +155,7 @@ const absoluteTime = computed(() => (timestamp.value ? formatTimestamp(timestamp
 
 <template>
   <Card
+    ref="trigger"
     class="interactive-card-outline w-[clamp(220px,18vw,280px)] p-5 relative group cursor-pointer status-card-trigger"
     role="button"
     tabindex="0"
@@ -191,9 +211,11 @@ const absoluteTime = computed(() => (timestamp.value ? formatTimestamp(timestamp
   </Card>
   <StatusConsoleDialog
     :visible="consoleVisible"
+    :start-in-inbox="startInInbox"
     :status="currentState"
     :timestamp="timestamp"
     @close="consoleVisible = false"
+    @restore-focus="restoreInboxFocus"
   />
 </template>
 
