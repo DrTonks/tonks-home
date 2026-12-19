@@ -78,15 +78,13 @@ onBeforeUnmount(() => {
           class="record-copy"
           :style="{ left: (i ? offset : 0) + '%' }"
         >
-          <div
-            class="vinyl-disc absolute inset-[2px] overflow-hidden rounded-full motion-reduce:animate-none"
-            :style="{ animationPlayState: spinning ? 'running' : 'paused' }"
-          >
+          <div class="vinyl-disc absolute inset-[2px] overflow-hidden rounded-full">
             <div class="vinyl-grooves absolute inset-0 rounded-full" aria-hidden="true" />
             <div class="vinyl-rim absolute inset-[1px] rounded-full" aria-hidden="true" />
 
             <div
-              class="vinyl-label absolute left-1/2 top-1/2 grid -translate-x-1/2 -translate-y-1/2 place-items-center overflow-hidden rounded-full"
+              class="vinyl-label absolute grid place-items-center overflow-hidden rounded-full"
+              :style="{ animationPlayState: spinning ? 'running' : 'paused' }"
             >
               <div
                 class="default-label absolute inset-0 grid place-items-center bg-primary dark:bg-[#b53a31]"
@@ -107,10 +105,8 @@ onBeforeUnmount(() => {
                 @load="($event.target as HTMLImageElement).classList.add('loaded')"
                 @error="($event.target as HTMLImageElement).hidden = true"
               />
-              <span
-                class="vinyl-spindle absolute left-1/2 top-1/2 h-[5px] w-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-              />
             </div>
+            <span class="vinyl-spindle absolute rounded-full" aria-hidden="true" />
           </div>
           <!-- 光源固定在页面空间中，不随唱片本体旋转。 -->
           <div
@@ -144,75 +140,136 @@ onBeforeUnmount(() => {
   inset: 0 calc(100% / 12);
 }
 .record-copy {
+  --pitch: var(--groove-pitch, 2.1px);
   position: absolute;
   inset: 0 auto 0 0;
   width: 100%;
 }
 
 .vinyl-disc {
-  background:
-    radial-gradient(
-      circle at center,
-      transparent 0 31%,
-      rgb(0 0 0 / 0.14) 31.5% 32%,
-      transparent 32.5%
-    ),
-    radial-gradient(circle at center, #242424 0%, #151515 46%, #090909 77%, #020202 100%);
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.06),
-    inset 0 0 18px rgb(0 0 0 / 0.4);
-  animation: vinyl-spin 8s linear infinite;
+  background: radial-gradient(
+    circle closest-side,
+    #09090b 58%,
+    #18181b 64%,
+    #0c0d10 78%,
+    #16171b 96%,
+    #060608 98%
+  );
+  box-shadow: inset 0 0 0 0.5px #55545c;
 }
 
+/* The cuts are circularly symmetric. Keep them stationary to avoid shimmer
+   when the player is scaled, and rotate only the printed label. */
 .vinyl-grooves {
-  background: repeating-radial-gradient(
-    circle at center,
-    transparent 0 3px,
-    rgb(255 255 255 / 0.045) 3.6px 4.2px,
-    rgb(0 0 0 / 0.2) 4.7px 5.4px
-  );
-  mask: radial-gradient(circle, transparent 0 31%, #000 32% 97%, transparent 98%);
+  background:
+    radial-gradient(
+      circle closest-side,
+      transparent 60%,
+      #040406 60.6%,
+      #222226 61.6%,
+      #060608 62.3%,
+      transparent 63.5% 69%,
+      #030406 70%,
+      #27272b 70.6%,
+      transparent 71.2% 79%,
+      #050507 79.6%,
+      #25262a 80.2%,
+      transparent 80.7% 86.5%,
+      #050508 87.2%,
+      #27272b 87.7%,
+      transparent 88.2% 94.5%,
+      #060609 95.3%,
+      #29292c 95.8%,
+      transparent 96.5%
+    ),
+    repeating-radial-gradient(
+      circle closest-side,
+      #0005 0,
+      #0003 calc(var(--pitch) * 0.22),
+      #ffffff14 calc(var(--pitch) * 0.55),
+      #ffffff07 calc(var(--pitch) * 0.75),
+      #0005 var(--pitch)
+    );
+  mask: radial-gradient(circle closest-side, transparent 59%, #000 60% 96%, transparent 97%);
 }
 
 .vinyl-sheen {
   z-index: 1;
-  background:
-    conic-gradient(
-      from 205deg,
-      transparent 0 7%,
-      rgb(255 255 255 / 0.12) 12%,
-      transparent 20% 47%,
-      rgb(255 255 255 / 0.06) 54%,
-      transparent 63%
+  /* Keep the paired reflections off the label and vary their intensity with the cuts. */
+  background: conic-gradient(
+    from 307deg,
+    #e0edff6b,
+    #e2efff38 4deg,
+    #b3cff813 12deg,
+    #baccff05 25deg,
+    transparent 35deg 64deg,
+    #eee4da0b 84deg,
+    #f2ebe71f 92deg,
+    #e1e5f60e 98deg,
+    transparent 120deg 151deg,
+    #ffede221 170deg,
+    #fff9e956 179deg,
+    #f0edff2d 185deg,
+    transparent 208deg 245deg,
+    #c2d3ed22 275deg,
+    transparent 305deg 329deg,
+    #b4c7e927 345deg,
+    #deeaff38 356deg,
+    #e0edff6b
+  );
+  mask:
+    radial-gradient(
+      circle closest-side,
+      transparent 59%,
+      #0006 61%,
+      #000 65% 94%,
+      #0006 96%,
+      transparent 98%
     ),
-    linear-gradient(128deg, transparent 18%, rgb(255 255 255 / 0.08) 37%, transparent 53%);
-  filter: blur(0.3px);
-  opacity: 0.8;
-  mask: radial-gradient(circle, transparent 0 31%, #000 33% 96%, transparent 98%);
-  box-shadow:
-    inset -8px -10px 18px rgb(0 0 0 / 0.42),
-    inset 7px 6px 12px rgb(255 255 255 / 0.04);
+    repeating-radial-gradient(
+      circle closest-side,
+      #0006 0,
+      #0007 calc(var(--pitch) * 0.23),
+      #000 calc(var(--pitch) * 0.55),
+      #0006 var(--pitch)
+    );
+  mask-composite: intersect;
 }
 
 .vinyl-rim {
-  border: 1px solid rgb(255 255 255 / 0.08);
-  box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.36);
+  border: 0.55px solid rgb(255 255 255 / 0.15);
+  box-shadow: inset 0 0 0 0.55px #000b;
 }
 
 .vinyl-label {
-  width: 59%;
-  height: 59%;
-  background: hsl(var(--primary));
+  inset: 20.5%;
+  background: #141416;
   box-shadow:
-    0 0 0 2px rgb(0 0 0 / 0.44),
-    inset 0 0 9px rgb(0 0 0 / 0.16);
+    0 0 0 0.5px #000,
+    0 0 0 1px #ffffff17;
+  animation: vinyl-spin 8s linear infinite;
 }
 
 .vinyl-spindle {
-  background: #e9e7e2;
+  inset: calc(50% - 2.5px);
+  background: radial-gradient(
+    circle at 32% 24%,
+    #fff,
+    #e6e5de 24%,
+    #abaea9 50%,
+    #626163 70%,
+    #f0eadf 87%
+  );
   box-shadow:
-    0 0 0 1px rgb(0 0 0 / 0.2),
-    0 1px 2px rgb(0 0 0 / 0.45);
+    0 0 0 0.45px #343435,
+    0 0 0 0.85px #e2ded982,
+    0.6px 1px 1.2px #0009;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vinyl-label {
+    animation: none;
+  }
 }
 
 @keyframes vinyl-spin {

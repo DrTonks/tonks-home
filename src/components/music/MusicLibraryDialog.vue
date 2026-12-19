@@ -459,6 +459,7 @@ async function confirmDelete(filename: string) {
   max-width: 54dvh;
 }
 .spindle {
+  --groove-pitch: 1.05px;
   width: 76%;
   aspect-ratio: 1;
   position: absolute;
@@ -468,15 +469,14 @@ async function confirmDelete(filename: string) {
 .spindle::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -8px;
   border-radius: 50%;
-  background: #252423;
+  background:
+    radial-gradient(circle closest-side, #222225 94%, #0d0d10 94.5% 96%, transparent 96.5% 98%, #26262a 98.4% 99%, transparent 99.4%),
+    conic-gradient(from 40deg, #575657, #e7e1d5 16%, #6e6d6d 28%, #b8b3a8 47%, #555254 62%, #eeeae0 82%, #575657);
   box-shadow:
-    0 0 0 3px #1b1a1b,
-    0 0 0 6px #686365,
-    0 0 0 8px #b9b4ac,
-    0 0 0 9px #665e55,
-    0 7px 11px 10px #211a1252;
+    0 0 0 1px #514e4a,
+    0 7px 11px 2px #211a1252;
   --reveal-delay: 330ms;
   transition-duration: var(--platter-fade, 300ms);
 }

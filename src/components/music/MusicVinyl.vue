@@ -4,6 +4,7 @@ import { Library } from 'lucide-vue-next'
 import { useMusicStore } from '@/stores/music'
 import { Card } from '@/components/ui/card'
 import VinylDisc from './VinylDisc.vue'
+import VinylTonearm from './VinylTonearm.vue'
 import MusicLibraryDialog from './MusicLibraryDialog.vue'
 
 const emit = defineEmits<{ seek: [value: number] }>()
@@ -147,21 +148,7 @@ onBeforeUnmount(() => {
               :direction="store.slideDirection"
               @changing="changingRecord = $event"
             />
-            <svg class="tonearm" viewBox="0 0 140 128" aria-hidden="true">
-              <circle cx="132" cy="55" r="9" class="tonearm-base" />
-              <circle cx="132" cy="55" r="4.5" class="tonearm-pivot" />
-              <g :class="['tonearm-moving', { playing: store.isPlaying && !changingRecord, lifted: changingRecord }]">
-                <path
-                  d="M 130 59 C 124 66, 116 74, 112 83 C 109 91, 108 99, 106 108"
-                  class="tonearm-shadow"
-                />
-                <path
-                  d="M 130 59 C 124 66, 116 74, 112 83 C 109 91, 108 99, 106 108"
-                  class="tonearm-arm"
-                />
-                <path d="M 102 104 L 111 106 L 109 119 L 99 117 Z" class="tonearm-head" />
-              </g>
-            </svg>
+            <VinylTonearm :playing="store.isPlaying" :lifted="changingRecord" />
           </div>
         </div>
       </Teleport>
@@ -210,73 +197,5 @@ onBeforeUnmount(() => {
 
 .vinyl-action-hint {
   right: -5px;
-}
-
-.tonearm {
-  position: absolute;
-  z-index: 2;
-  left: -3px;
-  /* The disc starts 8px below the top edge of the original player. */
-  top: -5px;
-  width: 140px;
-  height: 128px;
-  overflow: visible;
-  pointer-events: none;
-  filter: drop-shadow(1px 2px 2px rgb(0 0 0 / 0.28));
-}
-
-.tonearm-base {
-  fill: hsl(var(--muted));
-  stroke: rgb(80 80 86 / 0.38);
-  stroke-width: 1.5;
-}
-
-.tonearm-pivot {
-  fill: #f7f6f2;
-  stroke: #d6d3cf;
-  stroke-width: 2.5;
-}
-
-.tonearm-moving {
-  transform-box: view-box;
-  transform-origin: 132px 55px;
-  transform: rotate(-4deg);
-  transition: transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.tonearm-moving.playing {
-  transform: rotate(25deg);
-}
-
-.tonearm-shadow,
-.tonearm-arm {
-  fill: none;
-  stroke-linecap: round;
-}
-
-.tonearm-moving.lifted {
-  transition-duration: 155ms;
-}
-
-.tonearm-shadow {
-  stroke: rgb(0 0 0 / 0.18);
-  stroke-width: 7;
-}
-
-.tonearm-arm {
-  stroke: #f7f6f2;
-  stroke-width: 5;
-}
-
-.tonearm-head {
-  fill: #f4f2ee;
-  stroke: #d1ceca;
-  stroke-width: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tonearm-moving {
-    transition: none;
-  }
 }
 </style>
