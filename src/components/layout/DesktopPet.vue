@@ -9,6 +9,7 @@ import { usePetCore } from './pet/usePetCore'
 import { usePetSinging } from './pet/usePetSinging'
 import { usePetTurn } from './pet/usePetTurn'
 import SpeechBubble from './pet/SpeechBubble.vue'
+import { useDiarySpeaker } from './pet/useDiaryVoice'
 import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
@@ -130,7 +131,7 @@ function pick(arr: string[]): string {
 }
 
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
-function canDailyTalk(): boolean {
+function canDailyTalk(diary = false): boolean {
   return (
     !state.singingState.value &&
     !state.walking.value &&
@@ -138,8 +139,7 @@ function canDailyTalk(): boolean {
     state.mood.value !== 'sleep' && !wakeGlance.active.value &&
     state.mood.value !== 'threat' &&
     !bubble.isMusicMode() &&
-    !questions.isActive.value &&
-    !weatherBubbleVisible.value
+    (diary || (!questions.isActive.value && !weatherBubbleVisible.value))
   )
 }
 
@@ -348,6 +348,11 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', clearCuriosity)
   clearCuriosity()
 })
+
+useDiarySpeaker('static', bubble, () =>
+  !petEnv.dialogPanel?.classList.contains('diary-book') || !canDailyTalk(true) || petEnv.isMusicPlaying || state.mood.value !== 'idle' || state.dragging.value ||
+  walk.pending.value || petEnv.isCollapsing || introPlaying.value,
+)
 
 const offerNews = useIdleNews('static', bubble, () =>
   disposed || state.mood.value !== 'idle' || !canDailyTalk() || state.dragging.value ||

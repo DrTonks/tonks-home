@@ -564,7 +564,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-      <DiaryNotebook :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
+      <DiaryNotebook :active="diaryOpen" :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
     </Dialog>
 
     <!-- 提示文字 -->

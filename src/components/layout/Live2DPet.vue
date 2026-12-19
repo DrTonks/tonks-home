@@ -3,6 +3,7 @@
  * Live2D 桌宠组件 — 独立体系，含唱歌/道具控制/介绍引导。
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useDiarySpeaker } from './pet/useDiaryVoice'
 import { useIdleNews } from './pet/useIdleNews'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { usePetPlacement } from './pet/usePetPlacement'
@@ -488,6 +489,11 @@ function handleClick(e: MouseEvent) {
   )
   emotion.handleClick()
 }
+
+useDiarySpeaker('live2d', bubble, () =>
+  !model.value || petEnv.isMusicPlaying || singing.isSinging.value || state.mood.value !== 'idle' ||
+  interaction.isDragging() || petEnv.isCollapsing || !petEnv.dialogPanel?.classList.contains('diary-book') || introPlaying.value,
+)
 
 const offerNews = useIdleNews('live2d', bubble, () =>
   disposed || petEnv.isCollapsing || !model.value || introPlaying.value || interaction.isDragging() ||

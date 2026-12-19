@@ -7,9 +7,10 @@ import CommunityEmojiPicker from '@/components/blog/CommunityEmojiPicker.vue'
 import CommunityEmojiText from '@/components/blog/CommunityEmojiText.vue'
 import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { readDiary, readDiaryPage, saveDiary, type DiaryPage } from '@/api/diary'
+import { useDiaryVoice } from '@/components/layout/pet/useDiaryVoice'
 import { useAdminStore } from '@/stores/admin'
 
-const props = defineProps<{ initialDay?: string }>()
+const props = defineProps<{ initialDay?: string; active: boolean }>()
 const admin = useAdminStore()
 const dates = ref<string[]>([])
 const today = ref('')
@@ -34,6 +35,7 @@ const index = computed(() => dates.value.indexOf(entry.value?.day ?? ''))
 const older = computed(() => dates.value[index.value + 1])
 const newer = computed(() => dates.value[index.value - 1])
 const locked = computed(() => loading.value || !!draft.value)
+useDiaryVoice(() => props.active && !locked.value && !indexOpen.value && !error.value ? entry.value : null)
 const controller = new AbortController()
 let startTouch: Touch | undefined
 
