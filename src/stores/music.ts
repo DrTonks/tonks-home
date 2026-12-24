@@ -10,6 +10,7 @@ import {
   uploadMusicCover,
   type MusicFile,
 } from '@/api/music'
+import { performancesFor } from '@/lib/performances'
 
 export type ShuffleMode = 'off' | 'on'
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -25,11 +26,52 @@ export const useMusicStore = defineStore('music', () => {
   const shuffleMode = ref<ShuffleMode>('off')
   const repeatMode = ref<RepeatMode>('all')
 
-  const currentSong = computed<MusicFile | null>(() =>
+  // Keep the queue keyed by the uploaded original. Changing singers never
+  // duplicates a track or changes the filename used for lyrics/admin actions.
+  const choices = ref(new Map<string, string>())
+  const playbackNotice = ref('')
+  const originalSong = computed<MusicFile | null>(() =>
     currentIndex.value >= 0 && currentIndex.value < songs.value.length
       ? songs.value[currentIndex.value]
       : null,
   )
+
+  function performanceFor(filename: string) {
+    const id = choices.value.get(filename)
+    return id ? performancesFor(filename).find(item => item.id === id) : undefined
+  }
+
+  const firstAlternateTitle = computed(() =>
+    songs.value.find(song => performancesFor(song.filename).length && !performanceFor(song.filename))?.title,
+  )
+  const currentPerformance = computed(() =>
+    originalSong.value ? performanceFor(originalSong.value.filename) : undefined,
+  )
+  const currentStreamUrl = computed(() =>
+    currentPerformance.value?.audioUrl ??
+      (originalSong.value ? getMusicStreamUrl(originalSong.value.filename) : ''),
+  )
+  const currentSong = computed<MusicFile | null>(() => {
+    const song = originalSong.value
+    const take = currentPerformance.value
+    if (!song || !take) return song
+    return {
+      ...song,
+      artist: take.artist + ' · AI 翻唱',
+      hasCover: true,
+      coverUrl: take.coverUrl,
+      hasLipSync: true,
+      lipSyncVersion: take.mouthUrl,
+    }
+  })
+
+  function selectPerformance(filename: string, id: string | undefined) {
+    const idx = songs.value.findIndex(song => song.filename === filename)
+    if (idx < 0 || (id !== undefined && !performancesFor(filename).some(item => item.id === id))) return
+    if (id === undefined) choices.value.delete(filename)
+    else choices.value.set(filename, id)
+    if (idx !== currentIndex.value) play(idx)
+  }
 
   const isEmpty = computed(() => songs.value.length === 0)
 
@@ -40,6 +82,9 @@ export const useMusicStore = defineStore('music', () => {
       if (res.success) {
         const prevFilename = currentSong.value?.filename
         songs.value = res.music
+        for (const name of choices.value.keys()) {
+          if (!songs.value.some(song => song.filename === name)) choices.value.delete(name)
+        }
         if (prevFilename && !songs.value.some((s) => s.filename === prevFilename)) {
           currentIndex.value = -1
           isPlaying.value = false
@@ -168,6 +213,13 @@ export const useMusicStore = defineStore('music', () => {
     currentIndex,
     slideDirection,
     currentSong,
+    originalSong,
+    playbackNotice,
+    firstAlternateTitle,
+    currentPerformance,
+    currentStreamUrl,
+    performanceFor,
+    selectPerformance,
     isPlaying,
     currentTime,
     duration,

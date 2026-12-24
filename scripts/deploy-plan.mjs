@@ -28,7 +28,7 @@ export function resolveConfig(file = {}, env = process.env) {
   return config;
 }
 
-export function createPlan(root) {
+export function createPlan(root, { allowMissingMixes = false } = {}) {
   root = path.resolve(root);
   const files = [];
   function walk(dir) {
@@ -62,9 +62,12 @@ export function createPlan(root) {
     requireFile(name);
     return name;
   }
+  const performanceDir = 'assets/performances/';
+  const media = new Set();
   let entryCss = false;
   let entryScript = false;
   for (const file of files) {
+    if (file.name.startsWith(performanceDir) || !/\.(?:html|js|css)$/i.test(file.name)) continue;
     const source = file.bytes.toString('utf8');
     if (/\.html$/i.test(file.name)) {
       // Resource tags only: navigational links and API URLs are not dist files.
@@ -84,14 +87,28 @@ export function createPlan(root) {
       for (const imp of source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["']([^"']+)["']/g)) {
         if (/^(?:\.|\/)/.test(imp[1])) reference(imp[1], file.name);
       }
+      // Full mixes live outside Git. Validate every advertised take before
+      // opening the SFTP connection, even when publishing to a fresh host.
+      for (const [, name] of source.matchAll(/["']\/(assets\/performances\/[^"']+)["']/g)) {
+        if (!/\.(?:mp3|bin|jpe?g|png|webp)$/.test(name)) throw new Error('Invalid performance file: ' + name);
+        const recording = name.endsWith('.mp3');
+        if (recording && allowMissingMixes && !byName.has(name)) continue;
+        const asset = requireFile(name);
+        if (recording && !name.endsWith('-' + asset.hash.slice(0, 12) + '.mp3')) {
+          throw new Error('Wrong performance hash: ' + name);
+        }
+        media.add(name);
+      }
       // Vite's preload dependency map uses string paths rather than import syntax.
       for (const dep of source.matchAll(/["']((?:\.\/|\/)?assets\/[^"']+\.(?:js|css))["']/g)) reference('/' + dep[1].replace(/^(?:\.\/|\/)/, ''), file.name);
     }
   }
   if (!entryCss) throw new Error('index.html must reference a nonempty local stylesheet');
   if (!entryScript) throw new Error('index.html must reference a nonempty local entry script');
-  const html = files.filter(f => /\.html$/i.test(f.name)).sort((a, b) => (a.name === 'index.html') - (b.name === 'index.html') || a.name.localeCompare(b.name));
-  return { assets: files.filter(f => !/\.html$/i.test(f.name)), html };
+  // The media folder can also contain local auditions. Publish only registered files.
+  const selected = files.filter(f => !f.name.startsWith(performanceDir) || media.has(f.name));
+  const html = selected.filter(f => /\.html$/i.test(f.name)).sort((a, b) => (a.name === 'index.html') - (b.name === 'index.html') || a.name.localeCompare(b.name));
+  return { assets: selected.filter(f => !/\.html$/i.test(f.name)), html };
 }
 
 export async function publishPlan(sftp, plan, remoteDir) {

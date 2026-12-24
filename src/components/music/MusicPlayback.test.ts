@@ -37,6 +37,7 @@ beforeEach(() => {
   const store = useMusicStore()
   store.songs = [{ filename: 'song.mp3', title: 'Song', artist: 'Test', hasLyrics: true, lipSyncVersion: 'v1' }]
   store.play(0)
+  media.readyState = 4
   media.currentTime = store.currentTime = 3
   scope = effectScope()
 })
@@ -99,15 +100,138 @@ function mountPlayer() {
   app.provide(ssrContextKey, {})
   const vm = app.mount({})
   unmount = () => app.unmount()
+  const audio = Object.assign(media, {
+    src: useMusicStore().currentStreamUrl, duration: 240, preload: 'none', readyState: 4,
+    getAttribute() { return this.src },
+    removeAttribute() { this.src = '' },
+    load: vi.fn(() => { media.currentTime = 0; media.readyState = 0 }),
+    play: vi.fn(async () => {}), pause: vi.fn(),
+  })
   const { setupState } = vm.$ as unknown as { setupState: {
-    audio: typeof media & { play: () => void; pause: () => void }
+    audio: typeof audio
     seek: (event: { target: { value: string } }) => void
     onTimeUpdate: () => void
+    onLoadedMetadata: () => void
+    onMediaError: () => void
     onEnded: () => void
   } }
-  setupState.audio = Object.assign(media, { play: vi.fn(), pause: vi.fn() })
+  setupState.audio = audio
   return setupState
 }
+
+describe('switching performances on the current audio element', () => {
+  const filename = 'ECLIPSE_4a41e344.mp3'
+  function setup() {
+    const store = useMusicStore()
+    store.songs[0] = { filename, artist: 'Aimer', title: 'Eclipse', hasLyrics: true }
+    const player = mountPlayer()
+    const { audio } = player
+    player.onLoadedMetadata()
+    const original = store.currentStreamUrl
+    async function select(id?: string) {
+      store.selectPerformance(filename, id)
+      await nextTick()
+    }
+    function metadata(duration = 240) {
+      // Simulate a browser that ignores currentTime until metadata is loaded.
+      audio.currentTime = 0
+      audio.readyState = 1
+      audio.duration = duration
+      player.onLoadedMetadata()
+    }
+    return { player, audio, store, original, select, metadata }
+  }
+
+  it('keeps exact native time and a paused player, including a newer scrub before metadata', async () => {
+    const { store, audio, player, original, select, metadata } = setup()
+    store.isPlaying = false
+    await nextTick()
+    audio.currentTime = 52.75
+    await select('nichika')
+    expect(audio.src).not.toBe(original)
+    expect(audio.src).toBe(store.currentStreamUrl)
+    expect(audio.preload).toBe('metadata')
+    expect([store.duration, store.currentTime]).toEqual([240, 52.75])
+    audio.currentTime = 0
+    player.onTimeUpdate()
+    expect(store.currentTime).toBe(52.75)
+    player.seek({ target: { value: '88.5' } })
+    metadata()
+    expect([store.currentTime, audio.currentTime]).toEqual([88.5, 88.5])
+    await select()
+    metadata(88.35)
+    expect(audio.src).toBe(original)
+    expect([store.currentTime, audio.currentTime]).toEqual([88.35, 88.35])
+    expect(audio.play).not.toHaveBeenCalled()
+    expect(store.isPlaying).toBe(false)
+  })
+
+  it('preserves progress across rapid changes and ignores a superseded play rejection', async () => {
+    const { store, audio, select, metadata } = setup()
+    let fail!: (error: Error) => void
+    audio.play.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    audio.currentTime = 73.5
+    await select('nichika')
+    audio.currentTime = 0
+    await select()
+    await select('nichika')
+    fail(new DOMException('Old load failed', 'NotSupportedError'))
+    await nextTick()
+    metadata()
+    expect(store.currentPerformance?.id).toBe('nichika')
+    expect([store.currentTime, audio.currentTime]).toEqual([73.5, 73.5])
+    expect(store.isPlaying).toBe(true)
+    expect(audio.play).toHaveBeenCalledTimes(3)
+    expect(store.playbackNotice).toBe('')
+  })
+
+  it('restores the original once on error, preserving time and showing brief feedback', async () => {
+    const { store, audio, player, original, select, metadata } = setup()
+    audio.currentTime = 38
+    await select('nichika')
+    audio.currentTime = 0
+    player.onMediaError()
+    await nextTick()
+    metadata()
+    expect(audio.src).toBe(original)
+    expect(audio.currentTime).toBe(38)
+    expect(store.isPlaying).toBe(true)
+    expect(store.playbackNotice).toContain('原版')
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(store.playbackNotice).toBe('')
+    player.onMediaError()
+    await nextTick()
+    expect(store.isPlaying).toBe(false)
+    expect(audio.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not confuse autoplay policy with a failed stream', async () => {
+    const { store, audio, select } = setup()
+    audio.play.mockRejectedValueOnce(new DOMException('User gesture required', 'NotAllowedError'))
+    await select('nichika')
+    await nextTick()
+    expect(store.isPlaying).toBe(false)
+    expect(store.currentPerformance?.id).toBe('nichika')
+    expect(store.playbackNotice).toBe('')
+  })
+
+  it('drops pending progress on another song and leaves it alone on a reorder', async () => {
+    const { store, audio, select, metadata } = setup()
+    store.songs.push({ filename: 'other.mp3', title: 'Other', artist: 'Other' })
+    await select('nichika')
+    store.songs.reverse()
+    store.currentIndex = 1
+    await nextTick()
+    expect(audio.load).toHaveBeenCalledOnce()
+    store.next()
+    await nextTick()
+    expect(audio.preload).toBe('none')
+    expect([store.duration, store.currentTime]).toEqual([0, 0])
+    metadata()
+    expect(audio.currentTime).toBe(0)
+    expect(audio.src).toBe(store.getStreamUrl('other.mp3'))
+  })
+})
 
 describe('media clock and Live2D mouth', () => {
   it('drops old samples on a same-file revision even if the new track fails', async () => {

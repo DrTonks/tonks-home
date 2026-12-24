@@ -15,6 +15,8 @@ import {
   Volume1,
   VolumeX,
 } from 'lucide-vue-next'
+import SingerSwitch from './SingerSwitch.vue'
+import { performancesFor } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
@@ -25,6 +27,7 @@ import { cn, formatTime } from '@/lib/utils'
 defineProps<{ isCompact?: boolean }>()
 const store = useMusicStore()
 const admin = useAdminStore()
+const hasSingers = computed(() => store.originalSong && performancesFor(store.originalSong.filename).length > 0)
 
 function moveTrack(idx: number, dir: -1 | 1) {
   const to = idx + dir
@@ -126,50 +129,99 @@ function cyclePlayMode() {
   }
 }
 
-const currentSrc = computed(() =>
-  store.currentSong ? store.getStreamUrl(store.currentSong.filename) : '',
-)
 const progressPercent = computed(() =>
   duration.value > 0 ? (currentTime.value / duration.value) * 100 : 0,
 )
 
-// Keep media control independent from animation frames (suspended in background tabs).
 let playbackRevision = 0
-watch(
-  [() => store.currentSong?.filename, () => store.isPlaying],
-  ([filename, playing], [oldFilename]) => {
-    const element = audio.value
-    const revision = ++playbackRevision
-    if (!element) return
-    if (filename !== oldFilename) {
-      currentTime.value = store.currentTime = 0
-      duration.value = store.duration = 0
-      element.load()
-    }
-    if (playing && filename) {
-      element.play().catch(() => {
-        if (revision === playbackRevision && audio.value === element) store.isPlaying = false
-      })
-    } else {
-      element.pause()
-    }
-  },
-  { flush: 'post' }, // Vue has applied the new src before load().
-)
+let pendingSeek: number | undefined
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
-function onTimeUpdate() {
-  if (audio.value) {
-    currentTime.value = audio.value.currentTime
-    store.currentTime = currentTime.value // 同步共享进度（供 LRC 歌词）
+function setClock(seconds: number) {
+  currentTime.value = store.currentTime = seconds
+}
+
+function showPlaybackNotice(message: string) {
+  clearTimeout(noticeTimer)
+  store.playbackNotice = message
+  if (message) noticeTimer = setTimeout(() => { store.playbackNotice = '' }, 3000)
+}
+
+function onMediaError() {
+  const filename = store.currentSong?.filename
+  const element = audio.value
+  if (!element || !filename || element.getAttribute('src') !== store.currentStreamUrl) return
+  if (store.currentPerformance) {
+    // A failed decoder can report zero before the original stream is restored.
+    pendingSeek ??= currentTime.value
+    showPlaybackNotice('翻唱暂时无法播放，已切回原版')
+    store.selectPerformance(filename, undefined)
+  } else {
+    store.isPlaying = false
+    showPlaybackNotice('歌曲加载失败，请稍后重试')
   }
 }
+
+// Keep a single audio node connected to the analyser. Capture the native clock
+// before writing src, including between two timeupdate events in a background tab.
+onMounted(() => {
+  watch(
+    [() => store.currentSong?.filename, () => store.currentStreamUrl, () => store.isPlaying],
+    ([filename, src, playing], [oldFilename, oldSrc]) => {
+      const element = audio.value
+      const revision = ++playbackRevision
+      if (!element) return
+      if (filename !== oldFilename || src !== oldSrc) {
+        const sameSong = !!filename && filename === oldFilename
+        if (sameSong) {
+          pendingSeek ??= element.currentTime
+          setClock(pendingSeek)
+        } else {
+          pendingSeek = undefined
+          setClock(0)
+          duration.value = store.duration = 0
+        }
+        if (!sameSong || store.currentPerformance) showPlaybackNotice('')
+        element.preload = sameSong ? 'metadata' : 'none'
+        if (src) element.src = src
+        else element.removeAttribute('src')
+        // Assigning the first src is sufficient. Explicit load() can bypass preload=none.
+        if (oldSrc) element.load()
+        if (pendingSeek) element.currentTime = pendingSeek
+      }
+      if (!playing || !src) {
+        if (!element.paused) element.pause()
+        return
+      }
+      element.play().catch((error) => {
+        if (revision !== playbackRevision || audio.value !== element) return
+        if (error?.name === 'NotSupportedError' || element.error) onMediaError()
+        else store.isPlaying = false
+      })
+    },
+    { immediate: true },
+  )
+})
+
+function onTimeUpdate() {
+  const element = audio.value
+  if (element?.readyState && pendingSeek === undefined && !element.error) setClock(element.currentTime)
+}
 function onLoadedMetadata() {
-  if (audio.value) {
-    duration.value = audio.value.duration
-    store.duration = duration.value
+  const element = audio.value
+  if (!element?.readyState) return
+  duration.value = store.duration = element.duration
+  // Some browsers ignore currentTime until metadata is ready. A newer scrub
+  // (or another switch) supersedes the first request while the file is loading.
+  if (pendingSeek !== undefined) {
+    const target = Math.min(pendingSeek, element.duration)
+    pendingSeek = undefined
+    if (Math.abs(element.currentTime - target) > 0.05) element.currentTime = target
+    setClock(target)
   }
 }
 function onEnded() {
+  if (pendingSeek !== undefined || !audio.value?.readyState) return
   if (store.repeatMode === 'one') {
     if (audio.value) {
       audio.value.currentTime = 0
@@ -193,9 +245,10 @@ function seek(e: Event) {
 defineExpose({ seekSeconds })
 function seekSeconds(value: number) {
   if (audio.value && isFinite(value)) {
+    if (pendingSeek !== undefined || !audio.value.readyState) pendingSeek = value
     audio.value.currentTime = value
     // Keep the lyric gate in sync before the next native timeupdate.
-    currentTime.value = store.currentTime = value
+    setClock(value)
   }
 }
 
@@ -210,6 +263,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   ++playbackRevision
+  showPlaybackNotice('')
   audio.value?.pause()
   disconnect()
   // 清理可能残留的音量拖拽监听器
@@ -223,11 +277,13 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
 <template>
   <Card class="w-[clamp(240px,18vw,320px)] p-4 !overflow-visible">
     <!-- 歌名（花体）/ 歌手 -->
-    <div class="text-center mb-3 min-h-[2.5em] flex flex-col justify-center">
+    <div class="text-center min-h-[2.5em] flex flex-col justify-center" :class="hasSingers ? 'mb-0' : 'mb-3'">
       <p class="font-script text-xl font-semibold text-brand-sky-deep line-clamp-1">
         {{ store.currentSong?.title || (store.isEmpty ? '暂无歌曲' : '未播放') }}
       </p>
-      <p class="font-heavy text-[11px] text-brand-mint-deep tracking-wider line-clamp-1">
+      <span v-if="store.playbackNotice" role="status" class="text-xs">{{ store.playbackNotice }}</span>
+      <SingerSwitch v-else-if="hasSingers && store.originalSong" :song="store.originalSong" />
+      <p v-else class="font-heavy text-[11px] text-brand-mint-deep tracking-wider line-clamp-1">
         {{ store.currentSong?.artist || '—' }}
       </p>
     </div>
@@ -385,7 +441,8 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
               {{ song.title }}
             </p>
             <p class="text-[10px] text-muted-foreground line-clamp-1">
-              {{ song.artist }}
+              {{ store.performanceFor(song.filename)?.artist || song.artist }}
+              <span v-if="performancesFor(song.filename).length" class="text-primary"> · 可换歌手</span>
             </p>
           </div>
           <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col -my-1">
@@ -418,13 +475,12 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
 
     <audio
       ref="audio"
-      :src="currentSrc"
       preload="none"
       @timeupdate="onTimeUpdate"
       @seeked="onTimeUpdate"
       @loadedmetadata="onLoadedMetadata"
       @ended="onEnded"
-      @error="() => { store.isPlaying = false }"
+      @error="onMediaError"
     />
   </Card>
 </template>

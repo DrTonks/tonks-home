@@ -1,3 +1,4 @@
+import { performancesFor } from './performances'
 import type { MusicFile } from '@/api/music'
 
 // One normalized unsigned byte per 1/24 second. Sample the media clock rather
@@ -17,7 +18,8 @@ export function sampleMouth(frames: Uint8Array, seconds: number) {
 export function requestMouthTrack(song: MusicFile, ready: (data: Uint8Array) => void) {
   const path = '/music/lipsync/' + encodeURIComponent(song.filename)
   const version = song.lipSyncVersion
-  const url = version ? path + '?v=' + encodeURIComponent(version) : path
+  const take = performancesFor(song.filename).find(item => item.mouthUrl === version)
+  const url = take?.mouthUrl ?? (version ? path + '?v=' + encodeURIComponent(version) : path)
   const controller = new AbortController()
   const delays = !version && song.hasLipSync === false ? [1500, 4000, 9000, 45000] : []
   let timer: ReturnType<typeof setTimeout> | undefined

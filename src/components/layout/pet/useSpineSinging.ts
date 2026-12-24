@@ -22,17 +22,25 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
       if (!name) return
       const song = music.currentSong
       if (!song?.hasLyrics) return
-      let cancelled = false
       const cancel = requestMouthTrack(song, data => { frames = data })
-      void getLyrics(song.filename).then(text => {
+      cleanup(() => {
+        cancel()
+        frames = undefined
+      })
+    }, { immediate: true })
+
+  // Both recordings share the same LRC. Keep the active line during a singer change.
+  watch([track, () => music.currentSong?.hasLyrics],
+    ([name, hasLyrics], _, cleanup) => {
+      if (!name || !hasLyrics) return
+      let cancelled = false
+      void getLyrics(name).then(text => {
         if (cancelled) return
         lyrics.value = parseLRC(text)
       })
       cleanup(() => {
         cancelled = true
-        cancel()
         lyrics.value = []
-        frames = undefined
       })
     }, { immediate: true })
 

@@ -93,9 +93,9 @@ const changingRecord = ref(false)
 let spinDelayTimer: ReturnType<typeof setTimeout> | null = null
 
 const coverUrl = computed(() =>
-  store.currentSong?.hasCover
+  store.currentPerformance?.coverUrl ?? (store.currentSong?.hasCover
     ? `${store.getCoverUrl(store.currentSong.filename)}?v=${store.currentSong.coverVersion || 0}`
-    : null,
+    : null),
 )
 
 watch(
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
               :size="discSize"
               :spinning="discSpinning"
               :cover-url="coverUrl"
-              :track="store.currentSong?.filename"
+              :track="store.currentStreamUrl"
               :direction="store.slideDirection"
               @changing="changingRecord = $event"
             />

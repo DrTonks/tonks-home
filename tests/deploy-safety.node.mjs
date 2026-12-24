@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createPlan, publishPlan, resolveConfig } from '../scripts/deploy-plan.mjs';
+import { createPlan, digest, publishPlan, resolveConfig } from '../scripts/deploy-plan.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'home-deploy-test-'));
@@ -189,4 +189,32 @@ test('shared directory failure rejects without uploads or HTML publication', asy
   await assert.rejects(publishPlan(sftp, manyAssets(t), '/var/www/html'), /mkdir failed/);
   assert.equal(sftp.events.length, 0);
   assert.equal(sftp.files.get('/var/www/html/index.html').toString(), 'old entry');
+});
+
+test('full mixes must be present, versioned and explicitly referenced before publishing', t => {
+  const root = fixture(t);
+  const dir = 'assets/performances';
+  fs.mkdirSync(path.join(root, dir));
+  const recording = Buffer.from('test recording');
+  const mp3 = dir + '/song-' + digest(recording).slice(0, 12) + '.mp3';
+  fs.writeFileSync(path.join(root, 'assets/lazy.js'),
+    `export const song={audioUrl:"/${mp3}",coverUrl:"/${dir}/stage.jpg",mouthUrl:"/${dir}/song.bin"}`);
+  const check = () => createPlan(root, { allowMissingMixes: true });
+  assert.throws(check, /stage.jpg/);
+  fs.writeFileSync(path.join(root, dir, 'stage.jpg'), 'cover');
+  assert.throws(check, /song.bin/);
+  fs.writeFileSync(path.join(root, dir, 'song.bin'), 'mouth');
+  assert.doesNotThrow(check);
+  assert.throws(() => createPlan(root), /Missing.*mp3/);
+  fs.writeFileSync(path.join(root, mp3), 'wrong recording');
+  assert.throws(() => createPlan(root), /Wrong performance hash/);
+  fs.writeFileSync(path.join(root, mp3), recording);
+  for (const name of ['private.mp3', 'take.wav', 'notes.txt', 'test.html', 'local.js']) {
+    fs.writeFileSync(path.join(root, dir, name), 'unused');
+  }
+  const plan = createPlan(root);
+  const registered = [...plan.assets, ...plan.html].filter(f => f.name.startsWith(dir + '/'));
+  assert.deepEqual(registered.map(f => f.name).sort(), [mp3, dir + '/stage.jpg', dir + '/song.bin'].sort());
+  fs.writeFileSync(path.join(root, 'assets/lazy.js'), `const audio = "/${dir}/bad.MP3"`);
+  assert.throws(() => createPlan(root), /Invalid performance file/);
 });

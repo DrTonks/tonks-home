@@ -58,8 +58,12 @@ it('samples the playback clock only on a sung line, reuses a paused track and fa
     music.isPlaying = true
     await nextTick()
     expect(request).toHaveBeenCalledTimes(1)
+    Object.assign(music.currentSong, { lipSyncVersion: 'alternate' })
+    await nextTick()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(lyrics).toHaveBeenCalledOnce()
   } finally { scope.stop() }
-  expect(cancel).toHaveBeenCalledOnce()
+  expect(cancel).toHaveBeenCalledTimes(2)
 })
 
 it('ignores late lyrics after switching to an instrumental and releases the old request', async () => {

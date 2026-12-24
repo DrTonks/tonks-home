@@ -17,6 +17,7 @@ import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { useSpineSinging } from './pet/useSpineSinging'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
+import { useRecordInvitation } from './pet/useRecordInvitation'
 import { useIdleNews } from './pet/useIdleNews'
 import { balanceItem, petSwitchItems } from './pet/switchItems'
 import { usePetEnvStore } from '@/stores/petEnv'
@@ -141,6 +142,10 @@ const busy = () => crossing.value || !!phone.value || wardrobe.value || !!foreca
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
 usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value })
+const inviting = useRecordInvitation({
+  music, bubble, panel: () => petEnv.dialogPanel,
+  busy: () => busy() || notebook.value || debug.value || inbox.value || (!actor.value && !(still.value && previewReady.value)),
+})
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
 let chatter = 0
 let speechEnd = 0
@@ -502,7 +507,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="fixed nichika-pet select-none" :class="{ 'pet-collapsing': petEnv.isCollapsing, dragging, crossing }"
+  <div ref="root" class="fixed nichika-pet select-none" :class="{ 'pet-collapsing': petEnv.isCollapsing, dragging, crossing, inviting }"
     :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px' }">
     <button v-if="unavailable" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
       @click="petEnv.activePetType = 'static'">日花加载失败，切回普瑞赛斯</button>
@@ -524,7 +529,7 @@ onBeforeUnmount(() => {
     <SpeechBubble :visible="bubble.visible.value" :mode="bubble.mode.value" :text="bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
       :emoji-label="bubble.emojiLabel.value" :placement="placement"
-      :vertical-offset="H * (1 - .88 * scale)" :horizontal-offset="W * (1 - .9 * scale)" />
+      :vertical-offset="H * (1 - .88 * scale)" :horizontal-offset="inviting ? W - 6 : W * (1 - .9 * scale)" />
     <QuestionBubble :visible="asking && !!question" :question-text="question?.personas.nichika ?? ''"
       :input-type="question?.inputType" :choices="question?.choices ?? []" :placeholder="question?.placeholder"
       :icon-name="question?.icon" :max-length="question?.maxLength" :permanent-reject="question?.allowPermanentReject"
@@ -569,6 +574,19 @@ onBeforeUnmount(() => {
   translate: -100% 0;
   width: max-content;
   pointer-events: auto;
+}
+.nichika-pet.inviting :deep(.pet-bubble) {
+  top: auto !important;
+  bottom: min(calc(var(--figure-h) + 6px), 100dvh - 112px);
+  width: clamp(150px, calc(var(--figure-h) * .37), 220px);
+  max-width: clamp(116px, calc(50vw - 485px), 220px);
+  --bubble-origin: bottom center;
+}
+.nichika-pet.inviting :deep(.tail) {
+  inset: 100% auto auto 50%;
+  border: 0;
+  border-bottom: 1px solid hsl(var(--border));
+  border-right: 1px solid hsl(var(--border));
 }
 .nichika-pet :deep(.question-cloud-wrapper) {
   left: clamp(calc(140px - var(--pet-x)), 50%, calc(100vw - var(--pet-x) - 140px));

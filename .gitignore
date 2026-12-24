@@ -52,3 +52,8 @@ progress.md
 findings.md
 lines.md
 .planning
+
+# Pre-rendered alternate mixes are shipped as media without putting full songs in Git.
+/public/assets/performances/*
+!/public/assets/performances/*.bin
+!/public/assets/performances/nichika-stage.jpg

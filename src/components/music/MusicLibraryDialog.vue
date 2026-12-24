@@ -17,6 +17,8 @@ import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import SingerSwitch from './SingerSwitch.vue'
+import { performancesFor } from '@/lib/performances'
 import MusicUploadDialog from './MusicUploadDialog.vue'
 
 defineProps<{ returning: boolean }>()
@@ -34,9 +36,10 @@ function focusTitle(event: Event) {
 const filter = ref('')
 const tracks = computed(() =>
   store.songs
-    .map((song, idx) => ({ song, idx }))
+    .map((song, idx) => ({ song, idx, take: store.performanceFor(song.filename) }))
     .filter(({ song }) =>
-      (song.title + ' ' + song.artist).toLowerCase().includes(filter.value.trim().toLowerCase()),
+      [song.title, song.artist, ...performancesFor(song.filename).map(t => t.artist + ' AI 翻唱')]
+        .join(' ').toLowerCase().includes(filter.value.trim().toLowerCase()),
     ),
 )
 const time = (v: number) => Math.floor(v / 60) + ':' + String(Math.floor(v % 60)).padStart(2, '0')
@@ -108,7 +111,7 @@ async function confirmDelete(filename: string) {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent :class="returning || !open ? 'record-room returning' : 'record-room'" @open-auto-focus="focusTitle">
+    <DialogContent :data-pet-panel="open && !returning ? 'records' : undefined" :class="returning || !open ? 'record-room returning' : 'record-room'" @open-auto-focus="focusTitle">
       <header ref="heading" tabindex="-1" class="record-head outline-none">
         <Disc3 :size="23" />
         <DialogTitle class="text-lg font-semibold tracking-wide">唱片曲库</DialogTitle>
@@ -121,7 +124,8 @@ async function confirmDelete(filename: string) {
             <div :ref="attach" class="spindle" />
           </div>
           <div class="screen">
-            <div class="truncate">
+            <div v-if="store.playbackNotice" role="status" class="text-xs">{{ store.playbackNotice }}</div>
+            <div v-else class="truncate">
               {{ store.currentSong?.title || '等待选曲' }} ·
               {{ store.currentSong?.artist || 'Tonks' }}
             </div>
@@ -200,16 +204,16 @@ async function confirmDelete(filename: string) {
             <p v-else-if="!tracks.length">没有匹配的歌曲</p>
             <ul v-else aria-label="歌曲列表">
               <li
-                v-for="{ song, idx } in tracks"
+                v-for="{ song, idx, take } in tracks"
                 :key="song.filename"
-                role="button"
-                tabindex="0"
-                :aria-label="`播放《${song.title}》`"
                 :class="{ chosen: song.filename === store.currentSong?.filename }"
-                @click="selectSong(song.filename)"
-                @keydown.enter.self.prevent="selectSong(song.filename)"
-                @keydown.space.self.prevent="selectSong(song.filename)"
               >
+                <button
+                  type="button"
+                  class="track-start"
+                  :aria-label="`播放《${song.title}》`"
+                  @click="selectSong(song.filename)"
+                />
                 <span class="text-xs font-mono">{{ String(idx + 1).padStart(2, '0') }}</span>
                 <button
                   v-if="admin.isLoggedIn"
@@ -242,8 +246,8 @@ async function confirmDelete(filename: string) {
                 >
                   <img
                     loading="lazy"
-                    v-if="song.hasCover"
-                    :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
+                    v-if="take || song.hasCover"
+                    :src="take?.coverUrl ?? `${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
                     alt=""
                     class="h-full w-full object-cover"
                   />
@@ -252,7 +256,8 @@ async function confirmDelete(filename: string) {
 
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-sm font-medium text-foreground">{{ song.title }}</p>
-                  <p class="truncate text-xs text-muted-foreground">
+                  <SingerSwitch v-if="performancesFor(song.filename).length" :song="song" />
+                  <p v-else class="truncate text-xs text-muted-foreground">
                     {{ song.artist || 'Unknown' }}
                   </p>
                 </div>
@@ -322,6 +327,7 @@ async function confirmDelete(filename: string) {
 
 <style scoped>
 :global(.record-room) {
+  --singer-accent: var(--accent);
   --paper: #f9f5ec;
   --body: #e9e1d4;
   --ink: #392f29;
@@ -594,6 +600,7 @@ async function confirmDelete(filename: string) {
   border-radius: 8px;
 }
 .tracks li {
+  position: relative;
   border-bottom: 1px solid color-mix(in srgb, var(--trim), transparent 48%);
   padding: 10px;
   cursor: pointer;
@@ -601,8 +608,23 @@ async function confirmDelete(filename: string) {
   align-items: center;
   gap: 10px;
 }
+.track-start {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  cursor: pointer;
+  border-radius: 7px;
+}
+/* Native playback button spans the row. Version and management controls stay siblings. */
+.tracks li > button:not(.track-start),
+.tracks li > div:has(button),
+.tracks li .singers {
+  position: relative;
+}
+.tracks li > .min-w-0 { pointer-events: none; }
+.tracks li .singers { pointer-events: auto; }
 .tracks li:hover,
-.tracks li:focus-visible,
+.tracks li:has(.track-start:focus-visible),
 .tracks li.chosen {
   background: var(--body);
   border-radius: 7px;
@@ -623,7 +645,7 @@ async function confirmDelete(filename: string) {
 .tracks li button:disabled {
   opacity: 0.4;
 }
-.tracks li:focus-visible {
+.track-start:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
