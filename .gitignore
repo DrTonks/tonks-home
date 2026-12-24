@@ -57,3 +57,7 @@ lines.md
 /public/assets/performances/*
 !/public/assets/performances/*.bin
 !/public/assets/performances/nichika-stage.jpg
+
+# Local audio experiments. Keep the workspace outside both site repositories.
+private-audio/
+*.local-only.*

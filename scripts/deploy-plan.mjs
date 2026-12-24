@@ -34,6 +34,10 @@ export function createPlan(root, { allowMissingMixes = false } = {}) {
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === '.DS_Store') continue;
+      // public/ is copied to dist even when its contents are ignored by Git.
+      if (/^private-audio$/i.test(entry.name) || /\.local-only\./i.test(entry.name)) {
+        throw new Error('Local-only audio in build: ' + path.relative(root, path.join(dir, entry.name)));
+      }
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) throw new Error(`Symlink not allowed: ${full}`);
       if (entry.isDirectory()) walk(full);

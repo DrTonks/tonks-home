@@ -52,6 +52,16 @@ test('data URLs and external fonts are not local paths; traversal rejected', t =
   assert.equal(createPlan(root).html.length, 1);
   fs.writeFileSync(path.join(root, 'assets/main.css'), 'a{background:url("../../outside.png")}'); assert.throws(() => createPlan(root), /escapes/);
 });
+for (const name of ['assets/private-audio/models/weights.pth', 'preview.local-only.wav', 'assets/performances/test.LOCAL-ONLY.mp3']) {
+  test(`reject local audio before publishing or checking a build: ${name}`, t => {
+    const root = fixture(t);
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'local');
+    assert.throws(() => createPlan(root), /Local-only audio/);
+    assert.throws(() => createPlan(root, { allowMissingMixes: true }), /Local-only audio/);
+  });
+}
 test('success verifies resources before HTML and retains old hashes', async t => {
   const sftp = fake(); await publishPlan(sftp, createPlan(fixture(t)), '/var/www/html');
   assert.equal(sftp.files.get('/var/www/html/assets/old-hash.js').toString(), 'old chunk');
