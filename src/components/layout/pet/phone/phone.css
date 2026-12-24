@@ -94,14 +94,35 @@ footer { bottom: 0; background: linear-gradient(transparent,#241b35be 35%,#1e192
 .indicator { position: absolute; bottom: 1.25cqh; left: 33%; width: 34%; height: .56cqh; border-radius: 9px; background: currentColor; opacity: .85 }
 .chat .indicator { color: var(--ink) }
 .chat-sheet { height: 55%; bottom: 0; border-radius: 7cqw 7cqw 0 0; padding: 3cqw 4cqw 4cqh; background: var(--paper); color: var(--ink); display: flex; flex-direction: column; text-align: left }
-.messages { flex: 1; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain }
+.messages {
+  flex: 1; overflow: auto; overscroll-behavior: contain;
+  margin-inline-end: -4px; padding-inline-end: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 46%, transparent) transparent;
+}
+/* Non-auto CSS scrollbar values override the WebKit parts on Windows. */
+@supports selector(::-webkit-scrollbar) {
+  .messages { scrollbar-width: auto; scrollbar-color: auto }
+  .messages::-webkit-scrollbar { width: 4px; height: 4px }
+  .messages::-webkit-scrollbar-button { display: none }
+  .messages::-webkit-scrollbar-track { background: transparent }
+  .messages::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--muted) 46%, transparent);
+    border-radius: 4px;
+  }
+  .messages::-webkit-scrollbar-thumb:hover { background: var(--muted) }
+}
 .messages p { width: fit-content; overflow-wrap: anywhere; line-height: 1.55; white-space: pre-wrap; max-width: 87%; background: var(--card); border-radius: 1cqw 5cqw 5cqw; padding: 2.6cqw 3.4cqw; margin: 0 0 3cqw }
 .messages .mine { margin-left: auto; background: var(--accent); color: white; border-radius: 5cqw 1cqw 5cqw 5cqw }
 form { display: flex; align-items: center; gap: 2cqw; margin-top: 2.5cqw }
-textarea { box-sizing: border-box; flex: 1; width: 0; border-radius: 6cqw; padding: 2.8cqw 4cqw; background: var(--card); color: var(--ink); border: 1px solid #96869d42; line-height: 1.5; resize: none; font-size: 4cqw; scrollbar-width: thin }
+textarea { box-sizing: border-box; flex: 1; width: 0; border-radius: 6cqw; padding: 2.8cqw 4cqw; background: var(--card); color: var(--ink); border: 1px solid #96869d42; line-height: 1.5; resize: none; font-size: 4cqw; scrollbar-width: none }
+textarea::-webkit-scrollbar { display: none }
 textarea:focus { outline: none; border-color: #c57898 }
 .send { background: var(--accent); color: white; width: 11.5cqw; height: 11.5cqw; display: grid; place-items: center; border-radius: 50% }
-.notice { color: var(--muted); font-size: 3.6cqw }
+.notice, .quota { color: var(--muted); font-size: max(11px, 3.45cqw); line-height: 1.5 }
+.quota { display: flex; align-items: baseline; justify-content: space-between; padding: 0 1cqw; font-variant-numeric: tabular-nums }
+.quota b { color: var(--ink); font-weight: 600 }
+.chat-sheet .notice { overflow-wrap: anywhere }
 @keyframes rise { from { transform: translateY(80vh) rotate(-5deg); opacity: .3 } 80% { transform: translateY(-1.3vh) rotate(.5deg) } to { transform: none } }
 @keyframes veil { from { opacity: 0 } }
 @keyframes beacon { from { box-shadow: 0 0 0 0 #41efaa77 } to { box-shadow: 0 0 0 4cqw #41efaa00 } }

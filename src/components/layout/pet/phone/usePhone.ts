@@ -4,6 +4,7 @@ import { useAdminStore } from '@/stores/admin'
 import type { WelcomeActor } from '../../welcome/actor'
 import type { Occasion } from './occasions'
 import { PhoneAudio } from './audio'
+import { GUEST_MESSAGE_LENGTH, guestTicket } from './guestChat'
 
 export type Character = 'nichika' | 'priestess'
 export type Mode = 'chat' | 'dial' | 'incoming'
@@ -28,6 +29,11 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   const textSpeech = ref(false)
   const ringing = computed(() => state.value === 'incoming')
   const chat = computed(() => props.mode === 'chat')
+  // Keep the initial identity for the whole session. Changing it closes the dialog.
+  const guest = props.mode === 'chat' && !admin.isLoggedIn
+  const maxLength = guest ? GUEST_MESSAGE_LENGTH : 500
+  const remaining = ref<number>()
+  const dailyLimit = ref<number>()
   const notice = ref('')
   const elapsed = ref(0)
   const micOff = ref(false)
@@ -84,11 +90,16 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
       model.setVocalTrack(chat.value ? undefined : () => audio?.mouth() ?? 0)
     }
   }, { immediate: true })
-  function disconnect() {
+  function disconnect(keepLastReply = false) {
+    // The last guest turn can finish speaking after its socket is closed.
+    // A real dismissal must still cancel that timer and release the actor.
+    if (!keepLastReply) {
+      clearTimeout(speakEnd)
+      if (presented.value || textSpeech.value) props.actor?.speaking(false)
+      textSpeech.value = false
+    }
     if (session.signal.aborted) return
     clearTimeout(ringEnd)
-    clearTimeout(speakEnd)
-    textSpeech.value = false
     clearInterval(timer)
     session.abort()
     const old = socket
@@ -99,10 +110,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     }
     audio?.close()
     audio = undefined
-    if (presented.value) {
-      props.actor?.speaking(false)
-      props.actor?.setVocalTrack(undefined)
-    }
+    if (presented.value) props.actor?.setVocalTrack(undefined)
     presented.value = false
     if (resumeSong && music.currentSong?.filename === resumeSong) music.isPlaying = true
     resumeSong = undefined
@@ -115,11 +123,16 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   }
   function fail(message: string) {
     if (closed || state.value === 'ended') return
-    disconnect()
+    const keepLastReply = guest && remaining.value === 0 && textSpeech.value
+    disconnect(keepLastReply)
     ready.value = pending.value = false
-    notice.value = message
+    // A final failed turn receives retry followed by end. Keep both the
+    // provider failure and the reason the visitor can no longer send.
+    notice.value = guest && remaining.value === 0 && notice.value ? notice.value + ' ' + message : message
     state.value = 'ended'
-    pose('wait')
+    // A two-line limit notice can shorten the log after done's scroll.
+    if (keepLastReply) pin()
+    else pose('wait')
   }
   function previewRing() {
     if (!preview || !admin.isLoggedIn || state.value !== 'dial') return
@@ -137,7 +150,8 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   }
   function submit() {
     const text = draft.value.trim()
-    if (!text || pending.value || !chat.value || !ready.value || socket?.readyState !== 1) return
+    if (!text || text.length > maxLength || pending.value || !chat.value || !ready.value ||
+      remaining.value === 0 || socket?.readyState !== 1) return
     notice.value = draft.value = ''
     pending.value = true
     clearTimeout(speakEnd)
@@ -152,6 +166,9 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     if (evt.data instanceof ArrayBuffer) return unknownSignal.value ? undefined : audio?.play(evt.data)
     const packet = JSON.parse(evt.data)
     if (unknownSignal.value && packet.type !== 'ready' && packet.type !== 'end') return
+    if (guest && Number.isInteger(packet.remaining) && packet.remaining >= 0) {
+      remaining.value = packet.remaining
+    }
     switch (packet.type) {
       case 'ready':
         ready.value = true
@@ -196,7 +213,8 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
           props.actor?.speaking(true)
           speakEnd = window.setTimeout(() => {
             textSpeech.value = false
-            if (priestess) expression.value = 'wait'
+            if (state.value === 'ended') pose('wait')
+            else if (priestess) expression.value = 'wait'
             props.actor?.speaking(false)
           }, Math.min(4600, packet.text.length * 90))
           pin()
@@ -206,6 +224,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         }
         break
       case 'retry':
+        if (!chat.value || !pending.value) return
         pending.value = false
         notice.value = packet.message
         messages.value.pop()
@@ -213,11 +232,13 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         if (!draft.value) draft.value = failed?.text || ''
         pose('wait')
         break
-      case 'end': fail(packet.message)
+      case 'end':
+        fail(packet.message || '连接已断开，请重新打开')
     }
   }
   function connect() {
-    const url = new URL('/api/nichika/' + (chat.value ? 'chat' : 'phone'), location.href)
+    const route = guest ? 'guest-chat' : chat.value ? 'chat' : 'phone'
+    const url = new URL('/api/nichika/' + route, location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = socket = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
@@ -226,19 +247,28 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
       ws.send(JSON.stringify(chat.value ? { ticket } : { ticket, occasion: scene.value }))
       ticket = ''
     }
-    ws.onclose = ws.onerror = () => fail('连接已断开，请重新打开')
+    ws.onclose = ws.onerror = () => fail(remaining.value === 0
+      ? '今天的聊天次数已用完，明天再来吧' : '连接已断开，请重新打开')
     session.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true })
     const deadline = window.setTimeout(() => { if (!ready.value) fail('连接超时，请稍后再试') }, 18000)
   }
 
   async function authorize() {
-    if (!admin.isLoggedIn) return leave()
+    if (!guest && !admin.isLoggedIn) return leave()
     ready.value = false
     const timeout = window.setTimeout(() => {
       if (ringing.value) leave()
       else fail('验证权限超时，请稍后再试')
     }, 7000)
     try {
+      if (guest) {
+        const grant = await guestTicket(props.character ?? 'nichika', session.signal)
+        if (session.signal.aborted) return
+        ticket = grant.ticket
+        remaining.value = grant.remaining
+        dailyLimit.value = grant.limit
+        return
+      }
       const mode = chat.value ? 'chat' : 'phone'
       const path = priestess
         ? `/api/nichika/access?mode=${mode}&character=priestess`
@@ -290,7 +320,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     audio?.setMuted(micOff.value)
   }
 
-  watch(() => admin.secret, () => leave())
+  watch(() => admin.secret, () => leave(), { flush: 'sync' })
   onMounted(async () => {
     window.addEventListener('pagehide', leave)
     timer = window.setInterval(() => {
@@ -302,7 +332,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     }, 1000)
     try {
       await authorize()
-      if (closed || session.signal.aborted || !admin.isLoggedIn) return
+      if (closed || session.signal.aborted || (!guest && !admin.isLoggedIn)) return
       if (chat.value) {
         ready.value = false
         connect()
@@ -324,6 +354,6 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     disconnect()
   })
   return { priestess, unknownSignal, expression, textSpeech, voiceLevel: () => audio?.mouth() ?? 0,
-    chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
+    chat, guest, remaining, dailyLimit, maxLength, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
     scene, preview, previewRing, status, duration, live, translated, userLine, notice, micOff, toggleMic, captions, clock }
 }

@@ -1,8 +1,8 @@
-import { createRenderer } from 'vue'
+import { createRenderer, reactive } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { usePhone, type Mode } from './usePhone'
 
-const admin = { isLoggedIn: true, secret: 'test' }
+const admin = reactive({ isLoggedIn: true, secret: 'test' })
 const music = { isPlaying: true, currentSong: { filename: 'a' } }
 const mic = { open: vi.fn(), close: vi.fn(), setOutputRate: vi.fn(), interrupt: vi.fn(), play: vi.fn() }
 vi.mock('@/stores/admin', () => ({ useAdminStore: () => admin }))
@@ -24,7 +24,8 @@ class Socket {
   close = vi.fn()
   onopen?: () => void
   onmessage?: (e: { data: unknown }) => void
-  constructor() { Socket.latest = this }
+  readonly url: URL
+  constructor(url: URL) { Socket.latest = this; this.url = url }
   event(data: object) { this.onmessage?.({ data: JSON.stringify(data) }) }
 }
 let unmount: () => void
@@ -45,6 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   Socket.latest = undefined
   admin.isLoggedIn = true
+  admin.secret = 'test'
   music.isPlaying = false
   let n = 0
   grant.mockImplementation(async () => ({ ok: true, json: async () => ({ ticket: 't' + ++n, seconds: 300 }) }))
@@ -175,7 +177,7 @@ it('never opens a chat socket when admin authorization fails', async () => {
 })
 
 
-it.each(['dial', 'incoming', 'chat'] as const)('does not connect an unauthenticated Priestess %s', async mode => {
+it.each(['dial', 'incoming'] as const)('does not connect an unauthenticated Priestess %s', async mode => {
   admin.isLoggedIn = false
   await mount(mode, undefined, 'priestess')
   expect(grant).not.toHaveBeenCalled()
@@ -298,4 +300,178 @@ it('opens a neutral incoming signal for a local preview, without a holiday or mi
   expect(phone.expression.value).toBe('smile3')
   await vi.advanceTimersByTimeAsync(2000)
   expect(phone.expression.value).toBe('wait')
+})
+
+function asVisitor() {
+  admin.isLoggedIn = false
+  admin.secret = ''
+}
+
+function guestGrant(character = 'nichika', remaining = 3) {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({
+    ticket: 'guest-ticket', character, remaining, limit: 5,
+  }) })
+}
+
+it('uses a shared opaque visitor ID, a role-specific guest grant and only the guest chat socket', async () => {
+  asVisitor()
+  const storage = new Map()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
+  const ids = []
+  for (const character of [undefined, 'priestess'] as const) {
+    if (character) unmount()
+    guestGrant(character)
+    const model = await mount('chat', undefined, character)
+    const [url, request] = grant.mock.calls.at(-1)!
+    expect(url).toBe('/api/nichika/guest-access?mode=chat&character=' + (character ?? 'nichika'))
+    expect(request.credentials).toBe('omit')
+    expect(request.headers).toEqual({ 'X-Visitor-Id': expect.stringMatching(/^[a-f0-9]{32}$/) })
+    ids.push(request.headers['X-Visitor-Id'])
+    expect(model.ready.value).toBe(false)
+    const ws = Socket.latest!
+    expect(ws.url.pathname).toBe('/api/nichika/guest-chat')
+    ws.onopen?.()
+    expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({ ticket: 'guest-ticket' })
+    ws.event({ type: 'ready', remaining: 2 })
+    expect(model.remaining.value).toBe(2)
+    expect(model.dailyLimit.value).toBe(5)
+    expect(model.maxLength).toBe(200)
+    expect(model.ready.value).toBe(true)
+    await model.accept()
+    model.previewRing()
+    expect(model.state.value).toBe('chat')
+    expect(mic.open).not.toHaveBeenCalled()
+  }
+  expect(storage.size).toBe(1)
+  expect(ids[1]).toBe(ids[0])
+})
+
+it('preserves a visitor’s final reply when the guest quota is exhausted', async () => {
+  asVisitor()
+  guestGrant('nichika', 1)
+  const model = await mount('chat')
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', remaining: 1 })
+  model.draft.value = '一'.repeat(201)
+  model.submit()
+  expect(ws.send).not.toHaveBeenCalled()
+  model.draft.value = '晚安'
+  model.submit()
+  expect(model.draft.value).toBe('')
+  expect(ws.send).toHaveBeenCalledOnce()
+  ws.event({ type: 'text', delta: '做个' })
+  ws.event({ type: 'done', pose: 'smile1', text: '做个好梦。', remaining: 0 })
+  model.draft.value = '下一条'
+  model.submit()
+  expect(ws.send).toHaveBeenCalledOnce()
+  ws.event({ type: 'end', remaining: 0, message: '今天聊完啦' })
+  expect(model.notice.value).toBe('今天聊完啦')
+  expect(model.remaining.value).toBe(0)
+  expect(model.state.value).toBe('ended')
+  expect(model.messages.value.map(m => m.text)).toEqual(['晚安', '做个好梦。'])
+  expect(model.textSpeech.value).toBe(true)
+  expect(model.expression.value).toBe('smile1')
+  expect(ws.close).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(600)
+  expect(model.textSpeech.value).toBe(false)
+  expect(model.expression.value).toBe('wait')
+  expect(exit).not.toHaveBeenCalled()
+})
+
+it('uses authoritative retry quota, keeps a newer draft and disconnects on login', async () => {
+  asVisitor()
+  guestGrant()
+  const model = await mount('chat')
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', remaining: 3 })
+  model.draft.value = '还在吗？'
+  model.submit()
+  model.draft.value = '我还有件事想说'
+  ws.event({ type: 'retry', message: '请重试', remaining: 2 })
+  expect(model.remaining.value).toBe(2)
+  expect(model.pending.value).toBe(false)
+  expect(model.draft.value).toBe('我还有件事想说')
+  expect(model.messages.value).toHaveLength(0)
+  admin.secret = 'logged-in'
+  expect(ws.close).toHaveBeenCalledOnce()
+  expect(exit).toHaveBeenCalledOnce()
+  expect(grant).toHaveBeenCalledOnce()
+})
+
+it.each([403, 409, 429, 503])('keeps guest access error %i local without admin fallback', async status => {
+  asVisitor()
+  grant.mockResolvedValueOnce({ ok: false, status, json: async () => ({ message: '访客提示' }) })
+  const model = await mount('chat')
+  expect(model.notice.value).toBe('访客提示')
+  expect(model.state.value).toBe('ended')
+  expect(grant).toHaveBeenCalledOnce()
+  expect(Socket.latest).toBeUndefined()
+  expect(mic.open).not.toHaveBeenCalled()
+})
+
+it('rejects mismatched guest tickets without connecting', async () => {
+  asVisitor()
+  guestGrant('priestess')
+  const model = await mount('chat')
+  expect(model.state.value).toBe('ended')
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('does not open a late guest ticket after the identity changes', async () => {
+  asVisitor()
+  let resolve!: (response: object) => void
+  grant.mockReturnValueOnce(new Promise(response => { resolve = response }))
+  await mount('chat')
+  admin.secret = 'now-admin'
+  resolve({ ok: true, json: async () => ({ ticket: 'late', character: 'nichika', remaining: 5, limit: 5 }) })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(Socket.latest).toBeUndefined()
+  expect(exit).toHaveBeenCalledOnce()
+})
+
+it('keeps both the failed last turn and the server quota notice when retry is followed by end', async () => {
+  asVisitor()
+  guestGrant('nichika', 1)
+  const model = await mount('chat')
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', remaining: 1 })
+  model.draft.value = '最后一条'
+  model.submit()
+  ws.event({ type: 'retry', message: '这条没回复成功，已计入今天的额度。', remaining: 0 })
+  ws.event({ type: 'end', message: '明天再来吧。', remaining: 0 })
+  expect(model.notice.value).toBe('这条没回复成功，已计入今天的额度。 明天再来吧。')
+  expect(model.state.value).toBe('ended')
+  expect(model.draft.value).toBe('最后一条')
+  expect(model.messages.value).toHaveLength(0)
+})
+
+it('shows a local error instead of a network exception when guest access is offline', async () => {
+  asVisitor()
+  grant.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  const model = await mount('chat')
+  expect(model.notice.value).toBe('访客聊天暂不可用，请稍后再试')
+  expect(model.state.value).toBe('ended')
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('cancels the final speech timer when leaving and never takes the actor back from the desktop', async () => {
+  asVisitor()
+  guestGrant('nichika', 1)
+  const actor = { pose: vi.fn(), speaking: vi.fn(), setVocalTrack: vi.fn() }
+  const model = await mount('chat', actor as unknown as Parameters<typeof usePhone>[0]['actor'])
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', remaining: 1 })
+  model.draft.value = '明天见'
+  model.submit()
+  ws.event({ type: 'done', pose: 'smile3', text: '嗯，明天见！', remaining: 0 })
+  ws.event({ type: 'end', remaining: 0, message: '已经聊完啦' })
+  expect(actor.speaking).toHaveBeenLastCalledWith(true)
+  model.leave()
+  expect(actor.speaking).toHaveBeenLastCalledWith(false)
+  actor.pose.mockClear()
+  actor.speaking.mockClear()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(actor.pose).not.toHaveBeenCalled()
+  expect(actor.speaking).not.toHaveBeenCalled()
+  expect(ws.close).toHaveBeenCalledOnce()
 })
