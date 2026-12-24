@@ -19,6 +19,8 @@ import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import { balanceItem, petSwitchItems } from './pet/switchItems'
+import { MessagesSquare, Video } from 'lucide-vue-next'
+import { usePriestessPhone } from './pet/usePriestessPhone'
 import {
   Switch,
   InfoFilled,
@@ -86,7 +88,8 @@ const turn = usePetTurn(state, (resetIdle = true) => {
   if (resetIdle) core.resetIdleTimers()
   core.scheduleBlink()
   core.scheduleAction()
-}, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved(), () => petEnv.dialogActive)
+}, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved(),
+  () => petEnv.dialogActive || phoneVisible.value)
 
 // Core — 日常动画 + 情绪 + 拖拽 + 粒子
 const core = usePetCore(
@@ -113,6 +116,14 @@ watch(() => state.moved.value, (moved) => {
 
 // ===== 记忆与提问系统 =====
 const memory = usePetMemory()
+const { allowed: phoneAllowed, phone, visible: phoneVisible, open: openPhone, close: closePhone,
+  mounted: phoneMounted, offered: phoneOffered, PhoneScreen } = usePriestessPhone({
+  birthday: memory.isBirthdayToday,
+  busy: () => walkBlocked() || ctxMenuShow.value || bubble.visible.value || state.dragging.value ||
+    state.rageActive.value || state.mood.value !== 'idle' || !!state.singingState.value ||
+    state.walking.value || state.tracking.value || walk.pending.value || wakeGlance.active.value || rising.value,
+  failed: () => bubble.say('手机暂时打不开，稍后再试吧。'),
+})
 const questions = usePetQuestions(() => state.mood.value === 'sleep')
 const specialDate = useSpecialDate()
 const weatherVisitor = useWeatherVisitor()
@@ -133,6 +144,7 @@ function pick(arr: string[]): string {
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
 function canDailyTalk(inPanel = false): boolean {
   return (
+    !phoneVisible.value &&
     !state.singingState.value &&
     !state.walking.value &&
     !state.rageActive.value &&
@@ -146,6 +158,7 @@ function canDailyTalk(inPanel = false): boolean {
 // 能否说"情绪"台词——含威胁态（专属情绪句），只挡唱歌/暴走/歌词/提问
 function canEmotionTalk(): boolean {
   return (
+    !phoneVisible.value &&
     !state.singingState.value &&
     !state.rageActive.value &&
     !bubble.isMusicMode() &&
@@ -155,6 +168,7 @@ function canEmotionTalk(): boolean {
 
 // 进页面按时段问候
 function greet() {
+  if (phoneVisible.value) return
   const h = new Date().getHours()
   const slot =
     h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -235,7 +249,7 @@ function handleClick(e: MouseEvent) {
 // 外部激怒（中指手势等）：进 threat 约 1 秒后直接暴怒（emit rage）
 let provokeTimer: ReturnType<typeof setTimeout> | null = null
 function provoke() {
-  if (state.rageActive.value) return
+  if (phoneVisible.value || state.rageActive.value) return
   if (state.singingState.value) singing.stopAllSinging()
   if (state.mood.value === 'sleep') {
     core.stopSleepZs()
@@ -268,7 +282,7 @@ const introPlaying = ref(false)
 const walkBlocked = (panel = false) => (!panel && (petEnv.dialogActive || questions.isActive.value ||
   weatherBubbleVisible.value || bubble.isMusicMode() || showNotebook.value || showDevPanel.value ||
   showRecommendations.value)) || petEnv.isCollapsing ||
-  specialDate.isCelebrating.value || introPlaying.value
+  specialDate.isCelebrating.value || introPlaying.value || phoneVisible.value
 const walk = usePetWalk(
   state,
   walkBlocked,
@@ -303,7 +317,7 @@ function clearCuriosity() {
   curiousRevision = -1
 }
 function signalBlocked() {
-  return disposed || document.hidden || ctxMenuShow.value || petEnv.isMusicPlaying ||
+  return disposed || document.hidden || phoneVisible.value || ctxMenuShow.value || petEnv.isMusicPlaying ||
     !!document.querySelector('dialog[open],[role="dialog"][data-state="open"]')
 }
 const wakeGlance = useWakeGlance(state, walk, signalBlocked, () => {
@@ -550,8 +564,34 @@ function grab(e: PointerEvent) {
   }
 }
 
+// The phone owns its own portrait. Keep the desktop instance and its seat
+// intact, suspending cursor and idle reactions until the phone has closed.
+watch(phoneVisible, visible => {
+  state.c.hasPointer = false
+  state.c.mouseLastMove = performance.now()
+  if (visible) {
+    clearCuriosity()
+    cancelQueuedWalk()
+    clearTimeout(releaseTimer)
+    if (state.tracking.value || state.t.turnOneShot) turn.resetMouseTracking()
+    if (!bubble.isMusicMode()) bubble.hide()
+    weatherBubbleVisible.value = false
+  } else restOnCard()
+  core.setSuspended(visible)
+})
+
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
   const items = petSwitchItems(petEnv, !!state.singingState.value)
+  if (phoneAllowed.value) {
+    const disabled = !!phone.value || questions.isActive.value || state.rageActive.value ||
+      state.mood.value === 'threat' || rising.value || state.dragging.value || state.walking.value ||
+      specialDate.isCelebrating.value || introPlaying.value || showNotebook.value ||
+      showDevPanel.value || showRecommendations.value
+    items.push(
+      { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled },
+      { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled },
+    )
+  }
   items.push({
     label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
     icon: Switch,
@@ -738,7 +778,7 @@ async function showWeatherBubble() {
   if (!weatherVisitor.getWeatherData()) {
     bubble.say('正在查询天气…', true)
     await weatherVisitor.ensureLoaded()
-    if (disposed) return
+    if (disposed || phoneVisible.value) return
   }
   const data = weatherVisitor.getWeatherData()
   if (!data) {
@@ -791,7 +831,7 @@ onMounted(async () => {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData) {
+      if (wData && !phoneVisible.value) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(
           (dialogue as Record<string, unknown>).weather_talk as
@@ -818,6 +858,7 @@ onMounted(async () => {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
+        if (phoneVisible.value) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(
             (dialogue as Record<string, unknown>).location_change as string[],
@@ -834,7 +875,7 @@ onMounted(async () => {
   idleTalkTimer = setInterval(async () => {
     if (document.hidden) return
     if (state.mood.value === 'idle' && canDailyTalk() && !bubble.visible.value) {
-      if (await offerNews()) return
+      if (await offerNews() || phoneVisible.value) return
       // 30% 概率尝试触发记忆句
       if (Math.random() < 0.3) {
         const memLine = memory.pickMemoryLine(dialogue.memory)
@@ -893,9 +934,11 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="walkRoot"
+    :inert="phoneVisible"
     class="fixed z-50 select-none cursor-grab active:cursor-grabbing"
     :class="{ 'pet-collapsing': petEnv.isCollapsing }"
     :style="{
+      opacity: phoneVisible ? 0 : undefined,
       left: `${state.pos.value.x}px`,
       top: `${state.pos.value.y}px`,
       width: `${W}px`,
@@ -911,6 +954,8 @@ onBeforeUnmount(() => {
   >
     <Teleport to="body">
       <span v-if="seatHint" class="seat-hint" :style="seatHint">松手坐下</span>
+      <PhoneScreen v-if="phone && phoneAllowed" v-bind="phone" character="priestess"
+        @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
     </Teleport>
     <div class="drop-enter drop-layer">
       <div ref="petRef" class="relative !overflow-visible">

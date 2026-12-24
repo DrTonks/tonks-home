@@ -5,21 +5,27 @@ import type { WelcomeActor } from '../../welcome/actor'
 import type { Occasion } from './occasions'
 import { PhoneAudio } from './audio'
 
+export type Character = 'nichika' | 'priestess'
 export type Mode = 'chat' | 'dial' | 'incoming'
 export type Pose = Parameters<WelcomeActor['pose']>[0]
 export const occasions: Record<Occasion, string> = {
-  outgoing: '视频电话', new_song: '曲库上新了', return: '好久不见',
+  outgoing: '视频电话', signal: '未知信号', new_song: '曲库上新了', return: '好久不见',
   anniversary: '网站周年纪念', birthday: '生日快乐', spring: '新春来电',
   christmas: '圣诞来电', new_year: '新年第一通电话',
 }
 
-type Phase = Mode | 'opening' | 'live' | 'ended'
+export type Phase = Mode | 'opening' | 'live' | 'ended'
 type Line = { me: boolean; text: string }
-export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: WelcomeActor },
+export function usePhone(props: { character?: Character; mode: Mode; occasion: Occasion; actor?: WelcomeActor },
                          exit: () => void, shown: () => void) {
   const music = useMusicStore()
   const admin = useAdminStore()
   const state = ref<Phase>(props.mode)
+  const priestess = props.character === 'priestess'
+  // A call can end before the handshake. Neither a ticket nor accepting a ring reveals the caller.
+  const unknownSignal = ref(priestess && props.mode === 'incoming')
+  const expression = ref<Pose>('wait')
+  const textSpeech = ref(false)
   const ringing = computed(() => state.value === 'incoming')
   const chat = computed(() => props.mode === 'chat')
   const notice = ref('')
@@ -55,13 +61,14 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
   const status = computed(() => {
     switch (state.value) {
       case 'live': return duration.value
-      case 'opening': return '正在接通…'
-      case 'incoming': return occasions[scene.value] + ' · 邀请你视频通话'
+      case 'opening': return priestess ? '正在同步信号…' : '正在接通…'
+      case 'incoming': return priestess ? '等待接听' : occasions[scene.value] + ' · 邀请你视频通话'
       case 'ended': return '通话已结束'
       default: return '视频电话'
     }
   })
   function pose(name: Pose) {
+    expression.value = name
     props.actor?.pose(name, name === 'surp1' ? 'surp' : name === 'wait' || name === 'think1' ? 'wait' : 'smile')
   }
   // An automatic invitation stays invisible until the grant is ready.
@@ -76,6 +83,7 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
     if (session.signal.aborted) return
     clearTimeout(ringEnd)
     clearTimeout(speakEnd)
+    textSpeech.value = false
     clearInterval(timer)
     session.abort()
     const old = socket
@@ -110,9 +118,10 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
   }
   function previewRing() {
     if (!preview || !admin.isLoggedIn || state.value !== 'dial') return
-    if (scene.value === 'outgoing') scene.value = 'christmas'
+    if (scene.value === 'outgoing') scene.value = priestess ? 'signal' : 'christmas'
     state.value = 'incoming'
-    pose('smile3')
+    if (priestess) unknownSignal.value = true
+    else pose('smile3')
     clearTimeout(ringEnd)
     ringEnd = window.setTimeout(leave, 28000)
   }
@@ -126,29 +135,36 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
     if (!text || pending.value || !chat.value || !ready.value || socket?.readyState !== 1) return
     notice.value = draft.value = ''
     pending.value = true
+    clearTimeout(speakEnd)
+    textSpeech.value = false
+    props.actor?.speaking(false)
     pose('think1')
     messages.value.push({ me: true, text }, { me: false, text: '' })
     socket.send(JSON.stringify({ text }))
     pin()
   }
   function receive(evt: MessageEvent) {
-    if (evt.data instanceof ArrayBuffer) return audio?.play(evt.data)
+    if (evt.data instanceof ArrayBuffer) return unknownSignal.value ? undefined : audio?.play(evt.data)
     const packet = JSON.parse(evt.data)
+    if (unknownSignal.value && packet.type !== 'ready' && packet.type !== 'end') return
     switch (packet.type) {
       case 'ready':
         ready.value = true
         if (!chat.value) {
           audio?.setOutputRate(packet.sampleRate ?? 16000)
           if (session.signal.aborted) return
+          unknownSignal.value = false
           start = performance.now()
           state.value = 'live'
         }
         break
       case 'interrupt':
+        if (priestess) expression.value = 'wait'
         audio?.interrupt()
         live.value = translated.value = ''
         break
       case 'thinking':
+        clearTimeout(speakEnd)
         userLine.value = packet.text
         pose('think1')
         break
@@ -162,12 +178,22 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
       case 'done':
         pending.value = false
         pose(packet.pose)
+        if (priestess && !chat.value) {
+          // Return to blinking, even if the last line ended with a closed-eye smile.
+          clearTimeout(speakEnd)
+          speakEnd = window.setTimeout(() => { expression.value = 'wait' }, 1900)
+        }
         if (chat.value) {
           const last = messages.value.at(-1)
           if (last && !last.me) last.text = packet.text
           clearTimeout(speakEnd)
+          textSpeech.value = true
           props.actor?.speaking(true)
-          speakEnd = window.setTimeout(() => props.actor?.speaking(false), Math.min(4600, packet.text.length * 90))
+          speakEnd = window.setTimeout(() => {
+            textSpeech.value = false
+            if (priestess) expression.value = 'wait'
+            props.actor?.speaking(false)
+          }, Math.min(4600, packet.text.length * 90))
           pin()
         } else {
           live.value = packet.text
@@ -208,7 +234,11 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
       else fail('验证权限超时，请稍后再试')
     }, 7000)
     try {
-      const response = await fetch(chat.value ? '/api/nichika/access?mode=chat' : '/api/nichika/access', { method: 'POST', credentials: 'omit',
+      const mode = chat.value ? 'chat' : 'phone'
+      const path = priestess
+        ? `/api/nichika/access?mode=${mode}&character=priestess`
+        : chat.value ? '/api/nichika/access?mode=chat' : '/api/nichika/access'
+      const response = await fetch(path, { method: 'POST', credentials: 'omit',
         redirect: 'error', headers: { 'X-Admin-Secret': admin.secret }, signal: session.signal })
       if (!response.ok) throw Error(response.status === 403 ? '请重新登录管理员账户' :
         response.status === 409 ? '电话占线，请稍后再拨' :
@@ -216,7 +246,11 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
         response.status === 429 ? '今日额度不足或请求过于频繁' : '服务暂不可用，请稍后再试')
       const data = await response.json()
       if (session.signal.aborted) return
-      if (!data.ticket) throw Error('暂时不能通话')
+      // An older gateway may ignore the character parameter and issue a Nichika ticket.
+      if (priestess && data.character !== 'priestess') {
+        throw Error(unknownSignal.value ? '当前服务暂不支持此来电' : '当前服务尚未接入普瑞赛斯')
+      }
+      if (!data.ticket) throw Error('暂时无法连接')
       ticket = data.ticket
       limit = data.seconds
       expires = performance.now() + 38000
@@ -284,6 +318,7 @@ export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: Welcom
     window.removeEventListener('pagehide', leave)
     disconnect()
   })
-  return { chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
+  return { priestess, unknownSignal, expression, textSpeech, voiceLevel: () => audio?.mouth() ?? 0,
+    chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
     scene, preview, previewRing, status, duration, live, translated, userLine, notice, micOff, toggleMic, captions, clock }
 }

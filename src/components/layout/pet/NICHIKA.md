@@ -36,10 +36,14 @@ pnpm exec vitest run src/components/layout/pet/outfits.test.ts
 
 ## 管理员自由聊天和视频电话
 
-先按 sleepy 仓库的 `nichika_call/README.md` 启动本机服务，再在主页运行 `pnpm dev`。使用 localhost 或 127.0.0.1 进入桌面版，登录管理员后切到日花，右击打开「自由聊天」或「视频电话」，在拨号页点「预览来电」检查接听和拒接的布局。预览不消耗当天的主动来电次数，点击接听或拨打会开启真实付费会话。密钥只配置在后端。
+先按 sleepy 仓库的 `nichika_call/README.md` 启动本机服务，再在主页运行 `pnpm dev`。使用 localhost 或 127.0.0.1 进入桌面版，登录管理员后切到日花或普瑞赛斯，右击打开「自由聊天」或「视频电话」，在拨号页点「预览来电」检查接听和拒接的布局。预览不消耗当天的主动来电次数，点击接听或拨打会开启真实付费会话。密钥只配置在后端。
 
-来电日期和优先级由 [occasions.ts](./phone/occasions.ts) 控制。测试命令为 `pnpm exec vitest run src/components/layout/pet/phone`，不会使用麦克风或调用付费 API。生产构建对管理员开启，设置 `VITE_NICHIKA_CONNECT=false` 可关掉入口。生产代理由后端 `pnpm ship --nichika` 安装。三位桌宠的管理员菜单都可查模型余额，语音和只读余额密钥分别配置在后端。
+普瑞赛斯来电先显示「接收到未知信号」，接听并收到服务端就绪消息后才出现立绘。主动拨出时从开始就显示她。桌面立绘留在原位并暂停物理动画，通话头像跟随扬声器播放的语音强度张嘴。口型不读取麦克风信号。管理员只在当前选中的桌宠处收到邀请，两人共用本机每天一次的来电记录和服务端额度。开发环境下普瑞赛斯的来电预览使用独立的 `signal` 问候。
+
+来电日期和优先级由 [occasions.ts](./phone/occasions.ts) 控制。测试命令为 `pnpm exec vitest run src/components/layout/pet/phone src/components/layout/pet/usePriestessPhone.test.ts`，不会使用麦克风或调用付费 API。生产构建对管理员开启，设置 `VITE_NICHIKA_CONNECT=false` 可关掉入口。生产代理由后端 `pnpm ship --nichika` 安装。三位桌宠的管理员菜单都可查模型余额，语音和只读余额密钥分别配置在后端。
 
 ## 发布前检查
 
 通过 `pnpm dev` 打开 `/?welcome=1` 试听，`/?welcome=1&voice=0` 对照无声版。切换日花，检查亮暗主题、切歌、换装、快速改选、断网失败、刷新恢复及切换角色。已有 AI 接口使用日花角色 ID `nichika`，开发时指向旧后端可用 `VITE_NICHIKA_AI=false` 暂时关闭。构建和部署仍走 `pnpm ship`。
+
+在本机运行 `node scripts/test-priestess-browser.mjs http://127.0.0.1:5173` 和 `node scripts/test-nichika-browser.mjs http://127.0.0.1:5173` 可用 Edge 逐个验证两个角色。端口按本地 Vite 输出调整。两项检查使用模拟票据、WebSocket 和静音音轨。若项目外安装 Playwright，可将 `PLAYWRIGHT_MODULE_PATH` 指向其 `index.mjs`。公告预览在首页地址后加 `?welcome=1`，不会改动正式公告的版本号。

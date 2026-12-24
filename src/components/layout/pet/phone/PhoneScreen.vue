@@ -3,9 +3,10 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { BatteryFull, Captions, ChevronLeft, Mic, MicOff, Phone, PhoneOff, Send, Signal, Video, Wifi, X } from 'lucide-vue-next'
 import type { WelcomeActor } from '../../welcome/actor'
 import type { Occasion } from './occasions'
-import { usePhone, type Mode } from './usePhone'
+import PriestessSignal from './PriestessSignal.vue'
+import { usePhone, type Character, type Mode } from './usePhone'
 
-const props = defineProps<{ actor?: WelcomeActor; mode: Mode; occasion: Occasion }>()
+const props = defineProps<{ character?: Character; actor?: WelcomeActor; mode: Mode; occasion: Occasion }>()
 const emit = defineEmits<{ close: []; mirror: [node: HTMLElement]; offered: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const screen = ref<HTMLElement>()
@@ -40,8 +41,8 @@ function dismiss() {
   finish = window.setTimeout(() => emit('close'), 240)
 }
 onBeforeUnmount(() => clearTimeout(finish))
-const { chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
-  preview, previewRing, status, live, translated, userLine, notice, micOff, toggleMic, captions, clock } =
+const { priestess, expression, textSpeech, voiceLevel, chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
+  scene, unknownSignal, preview, previewRing, status, live, translated, userLine, notice, micOff, toggleMic, captions, clock } =
   usePhone(props, dismiss, () => {
     // A panel or editor may have opened while the incoming ticket was pending.
     if (document.hidden || !document.hasFocus() || document.querySelector(
@@ -54,7 +55,7 @@ const { chat, ringing, state, messages, transcript, draft, submit, ready, pendin
 function present() {
   dialog.value?.showModal()
   dialog.value?.focus({ preventScroll: true })
-  emit('mirror', screen.value!)
+  if (screen.value) emit('mirror', screen.value)
 }
 onMounted(() => {
   if (props.mode !== 'incoming') present()
@@ -62,19 +63,25 @@ onMounted(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="phone-layer" :class="{ closing }" @keydown.esc="onEscape"
+  <dialog ref="dialog" class="phone-layer" :class="{ closing, priestess }" @keydown.esc="onEscape"
     @cancel.prevent="cancel" @close="leave" @click.self="leave" @contextmenu.prevent
-    :aria-label="chat ? '与日花自由聊天' : '日花的视频电话'">
+    :aria-label="priestess ? (chat ? '与普瑞赛斯自由聊天' : unknownSignal ? '接收到未知信号' : '普瑞赛斯的视频电话')
+      : chat ? '与日花自由聊天' : '日花的视频电话'">
     <section class="handset" :inert="closing" :class="{ chat, ringing, 'call-preview': preview && state === 'dial' }">
       <div class="glass">
-        <div class="scenery" aria-hidden="true"><i /><i /><i /></div>
-        <div class="stage" ref="screen" aria-hidden="true" />
+        <PriestessSignal v-if="priestess" :phase="state" :incoming="scene !== 'outgoing'" :unknown="unknownSignal" :expression="expression"
+          :text-speech="textSpeech" :voice-level="voiceLevel" />
+        <template v-else>
+          <div class="scenery" aria-hidden="true"><i /><i /><i /></div>
+          <div class="stage" ref="screen" aria-hidden="true" />
+        </template>
         <div class="hud" aria-hidden="true">
           <time>{{ clock }}</time><span class="speaker" /><Signal :size="14"/><Wifi :size="14"/><BatteryFull :size="20"/>
         </div>
         <header>
           <button type="button" class="corner" aria-label="关闭" @click="leave"><ChevronLeft v-if="chat"/><X v-else/></button>
-          <h2>七草日花</h2>
+          <h2 v-if="priestess">{{ unknownSignal ? '接收到未知信号' : '普瑞赛斯' }}</h2>
+          <h2 v-else>七草日花</h2>
           <div class="status">
             <span class="about" @pointerenter="e => { if (e.pointerType === 'mouse') info = true }"
               @pointerleave="e => { if (e.pointerType === 'mouse' && !pinned) info = false }">
@@ -95,7 +102,7 @@ onMounted(() => {
         <template v-if="chat">
           <section class="chat-sheet">
             <div ref="transcript" class="messages" role="log" aria-label="本次对话">
-              <p v-if="!messages.length">来啦？今天想跟我聊点什么？</p>
+              <p v-if="!messages.length">{{ priestess ? '听得见吗？我一直在这里。' : '来啦？今天想跟我聊点什么？' }}</p>
               <p v-for="(m, i) in messages" :key="i" :class="{ mine: m.me }">{{ m.text || (notice ? '未能回复' : '…') }}</p>
             </div>
             <div v-if="notice" class="notice" role="alert">{{ notice }}</div>

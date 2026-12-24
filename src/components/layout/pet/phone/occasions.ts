@@ -1,5 +1,5 @@
 export type Occasion =
-  | 'outgoing' | 'new_song' | 'return' | 'anniversary' | 'birthday'
+  | 'outgoing' | 'signal' | 'new_song' | 'return' | 'anniversary' | 'birthday'
   | 'spring' | 'christmas' | 'new_year'
 
 const storageKey = 'nichika_call_invites_v1'

@@ -19,6 +19,8 @@ export function usePetCore(
   onResumeSinging: () => void,
 ) {
   const { t, c } = state
+  let suspended = true
+  let disposed = false
 
   function resetClickTiers() {
     c.tierThresholds = TIER_CONFIG.map((ti) => rollThreshold(ti.minClicks, ti.maxClicks))
@@ -45,6 +47,7 @@ export function usePetCore(
 
   // ===== 帧循环 =====
   function tick(now: number) {
+    if (suspended) return
     const dt = Math.min(0.1, (now - c.lastTick) / 1000)
     c.lastTick = now
     const p = PHYSICS[state.mood.value]
@@ -58,7 +61,7 @@ export function usePetCore(
 
   // ===== 眨眼 =====
   function scheduleBlink() {
-    if (state.singingState.value || state.turnDirection.value !== null) return
+    if (suspended || state.singingState.value || state.turnDirection.value !== null) return
     if (t.blinkTimer) clearTimeout(t.blinkTimer)
     t.blinkTimer = setTimeout(() => {
       if (t.blinking || state.turnDirection.value !== null || state.dragging.value || state.mood.value === 'sleep') { scheduleBlink(); return }
@@ -81,7 +84,7 @@ export function usePetCore(
 
   // ===== 动作（sway/bounce） =====
   function scheduleAction() {
-    if (state.singingState.value || state.turnDirection.value !== null) return
+    if (suspended || state.singingState.value || state.turnDirection.value !== null) return
     if (t.actionTimer) clearTimeout(t.actionTimer)
     t.actionTimer = setTimeout(() => {
       if (state.turnDirection.value !== null || state.dragging.value || state.mood.value === 'sleep' || state.mood.value === 'cry') { scheduleAction(); return }
@@ -105,11 +108,17 @@ export function usePetCore(
     }, 4500 + Math.random() * 6500)
   }
 
-  function pauseForWalk(keepGaze = false) {
+  function clearIdleMotion() {
     if (t.blinkStepId) clearTimeout(t.blinkStepId)
     if (t.blinkTimer) clearTimeout(t.blinkTimer)
     if (t.actionTimer) clearTimeout(t.actionTimer)
     if (t.actionRafId !== null) cancelAnimationFrame(t.actionRafId)
+    t.blinkStepId = t.blinkTimer = t.actionTimer = null
+    t.actionRafId = null
+  }
+
+  function pauseForWalk(keepGaze = false) {
+    clearIdleMotion()
     t.blinking = keepGaze
     state.action.value = 'idle'
     state.actionProgress.value = 0
@@ -118,6 +127,7 @@ export function usePetCore(
 
   // ===== 闲置计时 =====
   function resetIdleTimers() {
+    if (suspended) return
     if (t.idleTimer) clearTimeout(t.idleTimer)
     if (t.sleepTimer) clearTimeout(t.sleepTimer)
     if (state.mood.value === 'cry' || state.mood.value === 'sleep') {
@@ -382,31 +392,49 @@ export function usePetCore(
     }
   }
 
+  // The phone renders a separate portrait. Stop only the desktop clocks,
+  // leaving song playback, active emotions and their own cleanup intact.
+  function setSuspended(next: boolean) {
+    if (disposed || next === suspended) return
+    suspended = next
+    if (!next) {
+      c.lastTick = performance.now()
+      t.rafId = requestAnimationFrame(tick)
+      resetIdleTimers()
+      scheduleBlink()
+      scheduleAction()
+      return
+    }
+    if (t.rafId !== null) cancelAnimationFrame(t.rafId)
+    t.rafId = null
+    clearIdleMotion()
+    t.blinking = false
+    if (t.idleTimer) clearTimeout(t.idleTimer)
+    if (t.sleepTimer) clearTimeout(t.sleepTimer)
+    t.idleTimer = t.sleepTimer = null
+    stopSleepZs()
+    if (!state.singingState.value && !state.rageActive.value) {
+      state.action.value = 'idle'
+      state.actionProgress.value = 0
+      state.showFrame.value = FRAMES[state.mood.value]
+    }
+  }
+
   onMounted(() => {
     resetClickTiers()
-    scheduleBlink()
-    scheduleAction()
-    resetIdleTimers()
-    c.lastTick = performance.now()
-    t.rafId = requestAnimationFrame(tick)
+    setSuspended(false)
     state.tasks.later(() => spawnParticles(10, W / 2, H / 2), 300)
   })
 
   onBeforeUnmount(() => {
-    if (t.blinkTimer) clearTimeout(t.blinkTimer)
-    if (t.blinkStepId) clearTimeout(t.blinkStepId)
+    setSuspended(true)
+    disposed = true
     if (t.clickTimer) clearTimeout(t.clickTimer)
-    if (t.idleTimer) clearTimeout(t.idleTimer)
-    if (t.sleepTimer) clearTimeout(t.sleepTimer)
-    if (t.actionTimer) clearTimeout(t.actionTimer)
-    if (t.actionRafId !== null) cancelAnimationFrame(t.actionRafId)
-    if (t.rafId !== null) cancelAnimationFrame(t.rafId)
     if (t.rageAnimId !== null) cancelAnimationFrame(t.rageAnimId)
-    stopSleepZs()
   })
 
   return {
-    scheduleBlink, scheduleAction, resetIdleTimers, pauseForWalk,
+    scheduleBlink, scheduleAction, resetIdleTimers, pauseForWalk, setSuspended,
     spawnParticles, startSleepZs, stopSleepZs,
     startRage, handleClick,
     onPointerDown, onPointerMove, onPointerUp,

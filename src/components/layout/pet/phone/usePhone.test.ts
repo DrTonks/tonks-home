@@ -28,10 +28,10 @@ class Socket {
   event(data: object) { this.onmessage?.({ data: JSON.stringify(data) }) }
 }
 let unmount: () => void
-async function mount(mode: Mode, actor?: Parameters<typeof usePhone>[0]['actor']) {
+async function mount(mode: Mode, actor?: Parameters<typeof usePhone>[0]['actor'], character?: 'priestess', occasion: 'christmas' | 'outgoing' = 'christmas') {
   let model!: ReturnType<typeof usePhone>
   const app = host.createApp({ setup() {
-    model = usePhone({ mode, occasion: 'christmas', actor }, exit, shown)
+    model = usePhone({ mode, character, occasion, actor }, exit, shown)
     return () => null
   } })
   app.mount({})
@@ -57,6 +57,7 @@ afterEach(() => { unmount(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('never opens a mic or voice socket for a missed incoming call', async () => {
   const phone = await mount('incoming')
+  expect(phone.unknownSignal.value).toBe(false)
   expect(shown).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(28000)
   await phone.accept()
@@ -158,4 +159,130 @@ it('never opens a chat socket when admin authorization fails', async () => {
   await mount('chat')
   expect(Socket.latest).toBeUndefined()
   expect(mic.open).not.toHaveBeenCalled()
+})
+
+
+it.each(['dial', 'incoming', 'chat'] as const)('does not connect an unauthenticated Priestess %s', async mode => {
+  admin.isLoggedIn = false
+  await mount(mode, undefined, 'priestess')
+  expect(grant).not.toHaveBeenCalled()
+  expect(shown).not.toHaveBeenCalled()
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('does not accidentally dial Nichika through an outdated service', async () => {
+  const phone = await mount('dial', undefined, 'priestess')
+  await phone.accept()
+  expect(phone.state.value).toBe('ended')
+  expect(phone.unknownSignal.value).toBe(false)
+  expect(phone.notice.value).toContain('普瑞赛斯')
+  expect(mic.open).not.toHaveBeenCalled()
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('binds the Priestess ticket before showing an incoming signal and never starts audio before acceptance', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p1', character: 'priestess', seconds: 300 }) })
+  const phone = await mount('incoming', undefined, 'priestess')
+  expect(shown).toHaveBeenCalledOnce()
+  expect(phone.unknownSignal.value).toBe(true)
+  expect(grant).toHaveBeenCalledWith('/api/nichika/access?mode=phone&character=priestess', expect.anything())
+  expect(mic.open).not.toHaveBeenCalled()
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.onopen?.()
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({ ticket: 'p1', occasion: 'christmas' })
+  expect(phone.status.value).toContain('同步信号')
+  expect(phone.unknownSignal.value).toBe(true)
+  ws.event({ type: 'ready', sampleRate: 16000 })
+  expect(phone.unknownSignal.value).toBe(false)
+  expect(phone.status.value).toBe('00:00')
+  ws.event({ type: 'end', message: '通话结束' })
+  expect(phone.unknownSignal.value).toBe(false)
+  phone.leave()
+  expect(mic.close).toHaveBeenCalledOnce()
+})
+
+it('keeps the signal anonymous after microphone refusal', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p', character: 'priestess', seconds: 300 }) })
+  mic.open.mockRejectedValueOnce(new Error('请允许使用麦克风'))
+  const phone = await mount('incoming', undefined, 'priestess')
+  const opening = phone.accept()
+  expect(phone.state.value).toBe('opening')
+  expect(phone.unknownSignal.value).toBe(true)
+  await opening
+  expect(phone.state.value).toBe('ended')
+  expect(phone.unknownSignal.value).toBe(true)
+  expect(phone.notice.value).toContain('麦克风')
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('does not reveal the caller through a failed ticket renewal', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p', character: 'priestess', seconds: 300 }) })
+  mic.open.mockImplementationOnce(() => new Promise(resolve => setTimeout(resolve, 39000)))
+  const phone = await mount('incoming', undefined, 'priestess')
+  const opening = phone.accept()
+  await vi.advanceTimersByTimeAsync(39000)
+  await opening
+  expect(grant).toHaveBeenCalledTimes(2)
+  expect(phone.state.value).toBe('ended')
+  expect(phone.unknownSignal.value).toBe(true)
+  expect(phone.notice.value).not.toContain('普瑞赛斯')
+  expect(Socket.latest).toBeUndefined()
+})
+
+it('keeps an interrupted handshake anonymous and ignores pre-ready speech', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p', character: 'priestess', seconds: 300 }) })
+  const phone = await mount('incoming', undefined, 'priestess')
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.onmessage?.({ data: new ArrayBuffer(16) })
+  ws.event({ type: 'done', text: '普瑞赛斯', pose: 'smile3' })
+  expect(mic.play).not.toHaveBeenCalled()
+  expect(phone.live.value).toBe('')
+  ws.event({ type: 'end', message: '连接失败' })
+  expect(phone.state.value).toBe('ended')
+  expect(phone.unknownSignal.value).toBe(true)
+})
+
+it('uses the Priestess text route and clears expression timing on new messages', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p2', character: 'priestess', seconds: 300 }) })
+  const phone = await mount('chat', undefined, 'priestess')
+  expect(phone.unknownSignal.value).toBe(false)
+  expect(grant).toHaveBeenCalledWith('/api/nichika/access?mode=chat&character=priestess', expect.anything())
+  const ws = Socket.latest!
+  ws.onopen?.()
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({ ticket: 'p2' })
+  ws.event({ type: 'ready' })
+  phone.draft.value = '在吗'
+  phone.submit()
+  ws.event({ type: 'done', text: '我一直都在。', pose: 'smile3' })
+  expect(phone.textSpeech.value).toBe(true)
+  expect(phone.expression.value).toBe('smile3')
+  phone.draft.value = '我听见了。'
+  phone.submit()
+  expect(phone.textSpeech.value).toBe(false)
+  expect(phone.expression.value).toBe('think1')
+  expect(mic.open).not.toHaveBeenCalled()
+})
+
+it('opens a neutral incoming signal for a local preview, without a holiday or microphone before acceptance', async () => {
+  grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p3', character: 'priestess', seconds: 300 }) })
+  const phone = await mount('dial', undefined, 'priestess', 'outgoing')
+  expect(phone.unknownSignal.value).toBe(false)
+  phone.previewRing()
+  expect(phone.unknownSignal.value).toBe(true)
+  expect(phone.ringing.value).toBe(true)
+  expect(shown).not.toHaveBeenCalled()
+  expect(mic.open).not.toHaveBeenCalled()
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.onopen?.()
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({ ticket: 'p3', occasion: 'signal' })
+  expect(phone.unknownSignal.value).toBe(true)
+  ws.event({ type: 'ready' })
+  expect(phone.unknownSignal.value).toBe(false)
+  ws.event({ type: 'done', text: 'もしもし。', translation: '喂。', pose: 'smile3' })
+  expect(phone.expression.value).toBe('smile3')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(phone.expression.value).toBe('wait')
 })

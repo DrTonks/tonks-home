@@ -119,3 +119,29 @@ textarea:focus { outline: none; border-color: #c57898 }
   .handset, .phone-layer::backdrop, .ringing .green, .ringing .green svg { animation: none }
   .stage { transition: none }
 }
+
+
+/* The radio display stays dark for legibility. The shell and message sheet follow the site theme. */
+.phone-layer.priestess {
+  --paper: #f6f4fc; --ink: #292339; --accent: #624991; --muted: #6d6380;
+}
+.dark .phone-layer.priestess {
+  --paper: #1c192b; --ink: #f4efff; --accent: #695091; --muted: #cdc0eb; --card: #342e49;
+}
+.priestess .handset {
+  background: linear-gradient(115deg,#625975,#f0e7ff 10%,#7b6b90 27%,#49445c 66%,#d8caea 86%,#4a4557);
+}
+.dark .priestess .handset { background: linear-gradient(122deg,#4b445b,#b9accf 15%,#363143 34%,#635979 77%,#9b8aba) }
+.priestess .glass { background: #141023 }
+.priestess header { background: linear-gradient(#110f21c4, #170f2a91 56%, transparent) }
+.priestess .status { color: #e1d8fe }
+.priestess .ringing h2 { letter-spacing: .08em; font-size: 6.6cqw }
+.priestess .chat-sheet { border-top: 1px solid #bda5ea85; box-shadow: 0 -2cqh 6cqh #11072350 }
+.priestess textarea:focus { border-color: #9981c7 }
+.priestess footer { background: linear-gradient(transparent,#140f29de 34%,#0e0c1bf5) }
+.priestess .subtitle { text-shadow: 0 1px 3px #140d27; padding: 1.6cqw 2.7cqw; border-radius: 3cqw; background: #120d23d6 }
+.priestess .subtitle [lang=ja] { color: #d3c7ed }
+.priestess .controls .green { background: #8568d2; box-shadow: 0 0 5cqw #9975ff5c, inset 0 0 1px 1px #e2d1ff60 }
+.priestess .ringing .green { animation-name: signal-ring }
+@keyframes signal-ring { from { box-shadow: 0 0 0 0 #bda3ff96 } to { box-shadow: 0 0 0 4cqw #bda3ff00 } }
+@media (prefers-reduced-motion: reduce) { .priestess .ringing .green { animation: none } }
