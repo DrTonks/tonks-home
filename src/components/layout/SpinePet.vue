@@ -512,7 +512,7 @@ onBeforeUnmount(() => {
         '--hit': pos.interactive && active && !crossing ? 'auto' : 'none' }"
       @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up"
       @click.stop="!$event.detail && poke()" @contextmenu.prevent="context" @dragstart.prevent>
-      <div ref="dock" class="dock">
+      <div ref="dock" class="dock" :class="{ 'phone-away': phone && mirror }">
         <Teleport :to="mirror ?? 'body'" :disabled="!mirror">
           <div class="portrait">
             <img v-if="still" src="/assets/welcome/preview.png" alt="" @load="previewReady = true" @error="previewFailed = true" />
@@ -610,6 +610,16 @@ onBeforeUnmount(() => {
   pointer-events: none; opacity: 0; transition: opacity .25s;
 }
 .figure .dock { height: 104%; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Only the empty dock is hidden while the phone owns the canvas. The
+     portrait returns inside it before the first frame of the reveal. */
+  .dock { transition: opacity .32s ease, transform .4s cubic-bezier(.2,.75,.25,1); }
+  .dock.phone-away {
+    opacity: 0;
+    transform: translateY(4%);
+    transition: none;
+  }
+}
 .portrait { transform-origin: 50% 0; }
 .portrait .drawn, .portrait img { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {

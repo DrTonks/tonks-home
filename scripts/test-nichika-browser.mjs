@@ -37,6 +37,12 @@ try {
     })
     ws.onClose(() => { hangups++ })
   })
+  await page.routeWebSocket('**/api/nichika/chat', ws => {
+    ws.onMessage(data => {
+      assert.deepEqual(JSON.parse(data), { ticket: 'local-chat-ticket' })
+      ws.send(JSON.stringify({ type: 'ready' }))
+    })
+  })
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   const pet = page.locator('.nichika-pet .figure')
   const dialog = page.locator('.closet[open]')
@@ -92,6 +98,8 @@ try {
   // nor a provider connection is used, including in the native-close path.
   await page.route(origin + '/api/nichika/access', route =>
     route.fulfill({ json: { ticket: 'local-test-ticket', seconds: 300 } }))
+  await page.route(origin + '/api/nichika/access?mode=chat', route =>
+    route.fulfill({ json: { ticket: 'local-chat-ticket', seconds: 300 } }))
   await page.evaluate(() => {
     localStorage.setItem('admin_secret', 'local-test-only')
     window.dispatchEvent(new StorageEvent('storage', { key: 'admin_secret' }))
@@ -103,12 +111,36 @@ try {
     }
   })
   const phone = page.locator('dialog.phone-layer')
+  // Sample the first paint after Teleport, including the browser's native
+  // close path. A restored portrait must not pop in at full opacity.
+  const observeReturn = () => page.evaluate(() => {
+    window.returnFrames = []
+    const dock = document.querySelector('.nichika-pet .dock')
+    function sample() {
+      if (dock.contains(window.portrait)) {
+        const opacity = Number(getComputedStyle(dock).opacity)
+        window.returnFrames.push([opacity, window.portrait.getBoundingClientRect().top])
+        if (opacity === 1 || window.returnFrames.length >= 120) return
+      }
+      requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  const checkReturn = async () => {
+    await page.waitForFunction(() => window.returnFrames.at(-1)?.[0] === 1, null, { timeout: 2500 })
+    const frames = await page.evaluate(() => window.returnFrames)
+    assert.ok(frames[0][0] < .2 && frames[0][1] > frames.at(-1)[1])
+    assert.ok(frames.some(([alpha]) => alpha > 0 && alpha < 1))
+    assert.ok(frames.every(([alpha], i) => !i || alpha >= frames[i - 1][0]))
+    await page.waitForFunction(top => Math.abs(window.portrait.getBoundingClientRect().top - top) < .1, dock.y)
+  }
   for (const how of ['native', 'keyboard']) {
     await menu('视频电话')
     await phone.getByRole('button', { name: '拨打', exact: true }).click()
     await phone.getByRole('button', { name: '静音', exact: true, disabled: false }).waitFor({ timeout: 6000 })
     assert.equal(await page.evaluate(() => window.testMic.readyState), 'live')
     await phone.getByRole('button', { name: 'AI 说明' }).click()
+    await observeReturn()
     if (how === 'native') {
       await phone.evaluate(dialog => dialog.close())
     } else {
@@ -121,9 +153,23 @@ try {
     await phone.waitFor({ state: 'detached', timeout: 2500 })
     assert.equal(await page.evaluate(() => window.testMic.readyState), 'ended')
     assert.equal(await pet.locator('.drawn').evaluate(canvas => canvas === window.portrait), true)
+    await checkReturn()
   }
   assert.equal(hangups, 2)
+  for (const reduced of [false, true]) {
+    await menu('自由聊天')
+    await phone.locator('.stage .drawn').waitFor()
+    await phone.locator('.status').filter({ hasText: '在线' }).waitFor({ timeout: 5000 })
+    if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' })
+    await observeReturn()
+    await phone.getByRole('button', { name: '关闭', exact: true }).click()
+    await phone.waitFor({ state: 'detached', timeout: 2500 })
+    if (reduced) {
+      await page.waitForFunction(() => window.returnFrames.length)
+      assert.equal(await page.evaluate(() => window.returnFrames[0][0]), 1)
+    } else await checkReturn()
+  }
   await page.evaluate(() => window.silentSource.close())
   assert.deepEqual(errors, [])
-  console.log('Nichika: arm relay, wardrobe return, double Esc and phone hangup passed')
+  console.log('Nichika: arm relay, wardrobe return, double Esc and phone return (call/chat/reduced motion) passed')
 } finally { await browser.close() }
