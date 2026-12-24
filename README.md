@@ -106,3 +106,5 @@ VITE_ARTICLE_INDEX_TARGET=http://localhost:4321
 ## 素材致谢
 
 普瑞赛斯素材来自 [claude-code-but-priestess](https://github.com/SVAH-X/claude-code-but-priestess)，U 酱模型来自 [原作者配布页面](https://www.bilibili.com/video/BV1z24y1j7CR/)。复用角色、音乐、图片、字体及模型前，请分别确认原作者的许可条件。
+
+七草日花的[日语语音](src/assets/welcome-voice/README.md)由 **AI 合成**，仅用于本站桌面端首次访问时的欢迎公告与功能引导。台词由本站编写，配音为非官方作品。
