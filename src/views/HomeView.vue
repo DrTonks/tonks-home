@@ -7,7 +7,6 @@ import AvatarCore from '@/components/layout/AvatarCore.vue'
 import { loadWelcomeDialog, resolveWelcome, shouldShowWelcome } from '@/lib/welcomePolicy'
 import { restoresHome } from '@/lib/driftFeed'
 import BackgroundLayer from '@/components/layout/BackgroundLayer.vue'
-import GalaxyBackground from '@/components/layout/GalaxyBackground.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
 import PetSwitcher from '@/components/layout/PetSwitcher.vue'
 import CRTShutdown from '@/components/layout/CRTShutdown.vue'
@@ -294,7 +293,8 @@ const backgroundIndex = ref(0)
 const outgoingBackgroundIndex = ref<number | null>(null)
 
 const BACKGROUND_HOLD_MS = 12_000
-const BACKGROUND_TRANSITION_MS = 1_800
+// Normally animationend settles the fade. This guard also covers a removed or hidden stage.
+const BACKGROUND_TRANSITION_TIMEOUT_MS = 3_000
 let backgroundCarouselTimer: ReturnType<typeof setTimeout> | null = null
 let backgroundTransitionTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -306,6 +306,7 @@ function scheduleBackgroundAdvance() {
 
 // Let an in-progress crossfade settle. Only pause the idle countdown.
 function syncCarousel() {
+  if (isMobile.value) finishBackgroundTransition()
   if (document.hidden || isMobile.value) {
     if (backgroundCarouselTimer !== null) clearTimeout(backgroundCarouselTimer)
     backgroundCarouselTimer = null
@@ -325,11 +326,15 @@ function advanceBackground() {
   }
   outgoingBackgroundIndex.value = backgroundIndex.value
   backgroundIndex.value = next
-  backgroundTransitionTimer = setTimeout(() => {
-    backgroundTransitionTimer = null
-    outgoingBackgroundIndex.value = null
-    scheduleBackgroundAdvance()
-  }, BACKGROUND_TRANSITION_MS)
+  backgroundTransitionTimer = setTimeout(finishBackgroundTransition, BACKGROUND_TRANSITION_TIMEOUT_MS)
+}
+
+function finishBackgroundTransition() {
+  if (backgroundTransitionTimer === null) return
+  clearTimeout(backgroundTransitionTimer)
+  backgroundTransitionTimer = null
+  outgoingBackgroundIndex.value = null
+  scheduleBackgroundAdvance()
 }
 
 function preloadDesktopBackgrounds(retry = false) {
@@ -417,19 +422,14 @@ onBeforeUnmount(() => {
     <BackgroundLayer
       ref="backgroundLayerRef"
       class="select-none"
-      v-if="!theme.isDark"
+      :dark="theme.isDark"
+      @settled="finishBackgroundTransition"
       :current-index="backgroundIndex"
       :outgoing-index="outgoingBackgroundIndex"
       :artwork-enabled="!isMobile"
       :rings-opacity="ringsOpacity"
       :rings-speed="ringsSpeed"
       :rings-base-radius="ringsBaseRadius"
-    />
-    <GalaxyBackground
-      v-else
-      class="select-none"
-      :current-index="backgroundIndex"
-      :outgoing-index="outgoingBackgroundIndex"
     />
     <!-- 睁眼动画（仅亮色；图层在背景之上、内容之下，不遮挡内容） -->
     <img v-if="showEye" :src="eyeSrc" :class="['rage-eye select-none', { sharp: eyeSharp }]" alt="" aria-hidden="true" />

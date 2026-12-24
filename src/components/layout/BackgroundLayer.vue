@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { LIGHT_BG_PATHS } from '@/config/backgroundImages'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { DARK_BG_PATHS, LIGHT_BG_PATHS } from '@/config/backgroundImages'
 import { wallpaper, vWallpaper } from '@/config/wallpaper'
+import GalaxyBackground from './GalaxyBackground.vue'
 import RippleBackground from './RippleBackground.vue'
 
 const MagicRings = defineAsyncComponent(() => import('./MagicRings.vue'))
 
 const props = withDefaults(
   defineProps<{
+    dark?: boolean
     ringsOpacity?: number
     ringsSpeed?: number
     ringsBaseRadius?: number
@@ -25,10 +27,14 @@ const props = withDefaults(
   },
 )
 
+defineEmits<{ settled: [] }>()
+const paths = computed(() => props.dark ? DARK_BG_PATHS : LIGHT_BG_PATHS)
+const visibleRingsOpacity = computed(() => props.dark ? 0 : props.ringsOpacity)
+
 const RINGS_LEAVE_MS = 800
 const RINGS_UNMOUNT_DELAY_MS = RINGS_LEAVE_MS + 80
 
-const ringsMounted = ref(props.ringsOpacity > 0)
+const ringsMounted = ref(visibleRingsOpacity.value > 0)
 const ringsVisible = ref(false)
 const rippleRef = ref<InstanceType<typeof RippleBackground> | null>(null)
 let ringsUnmountTimer: ReturnType<typeof setTimeout> | null = null
@@ -45,7 +51,7 @@ function triggerRipple(x: number, y: number) {
 
 defineExpose({ triggerCenterRipple, triggerRipple })
 
-watch(() => props.ringsOpacity, async (opacity) => {
+watch(visibleRingsOpacity, async (opacity) => {
   if (ringsUnmountTimer) {
     clearTimeout(ringsUnmountTimer)
     ringsUnmountTimer = null
@@ -58,7 +64,7 @@ watch(() => props.ringsOpacity, async (opacity) => {
   if (opacity > 0) {
     ringsMounted.value = true
     await nextTick()
-    if (props.ringsOpacity <= 0) return
+    if (visibleRingsOpacity.value <= 0) return
     ringsVisibilityFrame = requestAnimationFrame(() => {
       ringsVisibilityFrame = null
       ringsVisible.value = true
@@ -70,7 +76,7 @@ watch(() => props.ringsOpacity, async (opacity) => {
   if (!ringsMounted.value) return
   ringsUnmountTimer = setTimeout(() => {
     ringsUnmountTimer = null
-    if (props.ringsOpacity <= 0) ringsMounted.value = false
+    if (visibleRingsOpacity.value <= 0) ringsMounted.value = false
   }, RINGS_UNMOUNT_DELAY_MS)
 }, { immediate: true })
 
@@ -83,75 +89,93 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
-    <!-- 轮播图仅在桌面端显示，并保持在天蓝色背景效果下方。 -->
-    <div v-if="artworkEnabled" class="theme-carousel-art-stage bg-art-stage absolute inset-0">
+    <!-- 亮暗主题复用同一对动画节点，只换已解码的图片，保留轮播进度。 -->
+    <div
+      v-if="artworkEnabled"
+      class="theme-carousel-art-stage bg-art-stage absolute inset-0"
+      :class="{ 'dark-art-stage': dark }"
+    >
       <div
         v-if="outgoingIndex !== null"
         :key="`outgoing-${outgoingIndex}`"
         class="bg-art bg-art-outgoing absolute inset-0"
-        v-wallpaper="wallpaper(LIGHT_BG_PATHS[outgoingIndex])"
+        @animationend.self="$emit('settled')"
+        v-wallpaper="wallpaper(paths[outgoingIndex])"
       />
       <div
         :key="`current-${currentIndex}`"
         class="bg-art bg-art-current absolute inset-0"
         :class="{ 'is-entering': outgoingIndex !== null }"
-        v-wallpaper="wallpaper(LIGHT_BG_PATHS[currentIndex])"
+        v-wallpaper="wallpaper(paths[currentIndex])"
       />
     </div>
 
-    <div class="bg-base absolute inset-0" />
-    <!-- <div class="bg-topglow absolute" /> -->
-    <div class="bg-grid absolute inset-0" />
-    <div class="bg-corner-glow absolute" />
-    <RippleBackground v-if="artworkEnabled" ref="rippleRef" />
+    <GalaxyBackground v-if="dark" />
+    <template v-else>
+      <div class="bg-base absolute inset-0" />
+      <!-- <div class="bg-topglow absolute" /> -->
+      <div class="bg-grid absolute inset-0" />
+      <div class="bg-corner-glow absolute" />
+      <RippleBackground v-if="artworkEnabled" ref="rippleRef" />
 
-    <div
-      v-if="ringsMounted"
-      class="rings-layer absolute inset-0"
-      :class="{ 'is-visible': ringsVisible }"
-      aria-hidden="true"
-    >
-      <MagicRings
-        color="#4bd7ff"
-        color-two="#ffffff"
-        :ring-count="4"
-        :speed="ringsSpeed"
-        :attenuation="10"
-        :line-thickness="4"
-        :base-radius="ringsBaseRadius"
-        :radius-step="0.1"
-        :scale-rate="0.1"
-        :opacity="0.7"
-        :blur="6"
-        :noise-amount="0.1"
-        :rotation="0"
-        :ring-gap="2"
-        :fade-in="0.7"
-        :fade-out="0.5"
-        :follow-mouse="false"
-        :mouse-influence="0"
-        :hover-scale="1.0"
-        :parallax="0.05"
-        :click-burst="false"
-      />
-    </div>
+      <div
+        v-if="ringsMounted"
+        class="rings-layer absolute inset-0"
+        :class="{ 'is-visible': ringsVisible }"
+        aria-hidden="true"
+      >
+        <MagicRings
+          color="#4bd7ff"
+          color-two="#ffffff"
+          :ring-count="4"
+          :speed="ringsSpeed"
+          :attenuation="10"
+          :line-thickness="4"
+          :base-radius="ringsBaseRadius"
+          :radius-step="0.1"
+          :scale-rate="0.1"
+          :opacity="0.7"
+          :blur="6"
+          :noise-amount="0.1"
+          :rotation="0"
+          :ring-gap="2"
+          :fade-in="0.7"
+          :fade-out="0.5"
+          :follow-mouse="false"
+          :mouse-influence="0"
+          :hover-scale="1.0"
+          :parallax="0.05"
+          :click-burst="false"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .bg-art-stage {
-  /* 亮色轮播图的常态可见度。 */
-  --light-bg-base-opacity: 0.2;
-  --light-bg-blur: 1.2px;
+  --art-opacity: 0.2;
+  --art-blur: 1.2px;
+  --art-scale: 1;
+  --art-exit-scale: 1.035;
+}
+
+.dark-art-stage {
+  z-index: 1;
+  --art-opacity: 0.12;
+  --art-blur: 1.25px;
+  --art-scale: 1.006;
+  --art-exit-scale: 1.04;
 }
 
 .bg-art {
-  filter: blur(var(--light-bg-blur));
+  filter: blur(var(--art-blur));
+  transform: scale(var(--art-scale));
 }
 
 .bg-art-current {
   z-index: 0;
-  opacity: var(--light-bg-base-opacity);
+  opacity: var(--art-opacity);
 }
 
 .bg-art-current.is-entering {
@@ -166,22 +190,19 @@ onBeforeUnmount(() => {
 @keyframes bg-carousel-enter {
   from {
     opacity: 0;
-    transform: scale(1);
   }
   to {
-    opacity: var(--light-bg-base-opacity);
-    transform: scale(1);
+    opacity: var(--art-opacity);
   }
 }
 
 @keyframes bg-carousel-leave {
   from {
-    opacity: var(--light-bg-base-opacity);
-    transform: scale(1);
+    opacity: var(--art-opacity);
   }
   to {
     opacity: 0;
-    transform: scale(1.035);
+    transform: scale(var(--art-exit-scale));
   }
 }
 
