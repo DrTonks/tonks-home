@@ -5,7 +5,7 @@ import { useMusicStore } from '@/stores/music'
 import { performancesFor } from '@/lib/performances'
 import { checkOccasion, markOffered, type Occasion } from './pet/phone/occasions'
 import type { Mode } from './pet/phone/usePhone'
-import { Shirt, ArrowLeftRight, MessagesSquare, Video } from 'lucide-vue-next'
+import { Shirt, ArrowLeftRight, MessagesSquare, Video, Pin } from 'lucide-vue-next'
 import { useAdminStore } from '@/stores/admin'
 import WeatherBubble from './pet/WeatherBubble.vue'
 import MemoryNotebook from './pet/MemoryNotebook.vue'
@@ -31,9 +31,9 @@ import { useWeatherVisitor, type WeatherData, type WeatherIcon } from '@/composa
 import dialogue from '@/data/pet-dialogue-nichika.json'
 import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
-import { nichikaLayout } from './pet/nichikaSize'
+import { guestLayout, nichikaLayout } from './pet/nichikaSize'
 
-const props = defineProps<{ songGreeting?: string }>()
+const props = defineProps<{ songGreeting?: string; guest: boolean; present: boolean }>()
 const petEnv = usePetEnvStore()
 const emit = defineEmits<{ balances: [] }>()
 const admin = useAdminStore()
@@ -55,9 +55,14 @@ const PhoneScreen = defineAsyncComponent({
     fail()
   },
 })
+watch(() => !!phone.value || wardrobe.value, (open, _, cleanup) => {
+  if (!open) return
+  petEnv.petModal = 'nichika'
+  cleanup(() => { if (petEnv.petModal === 'nichika') petEnv.petModal = undefined })
+}, { flush: 'sync' })
 function openPhone(mode: Mode, occasion: Occasion = 'outgoing') {
-  if (!connectEnabled || !admin.isLoggedIn || !active.value || phone.value || wardrobe.value ||
-    petEnv.dialogActive || asking.value) return
+  if (!connectEnabled || (mode !== 'chat' && !admin.isLoggedIn) || !active.value || phone.value ||
+    wardrobe.value || petEnv.dialogActive || petEnv.petModal || petEnv.isQuestionActive || nativeDialogOpen()) return
   menu.value = false
   forecast.value = null
   bubble.hide()
@@ -70,15 +75,18 @@ function closePhone() {
 function upcoming() {
   return checkOccasion({ songs: music.songs.map(song => song.filename), birthday: memory.isBirthdayToday() })
 }
+function nativeDialogOpen() {
+  return !!document.querySelector('dialog[open]')
+}
 let invitation = 0
 // A refused or unavailable grant must not re-arm an unattended call on close.
 let triedToday = ''
 function scheduleInvite() {
   clearTimeout(invitation)
-  if (!connectEnabled || !admin.isLoggedIn || !active.value || hidden.value || music.isPlaying ||
+  if (props.guest || !connectEnabled || !admin.isLoggedIn || !active.value || hidden.value || music.isPlaying ||
     triedToday === new Date().toDateString() || !upcoming()) return
   invitation = window.setTimeout(() => {
-    if (busy() || music.isPlaying || petEnv.dialogActive || bubble.visible.value || !document.hasFocus() ||
+    if (props.guest || busy() || music.isPlaying || petEnv.dialogActive || bubble.visible.value || !document.hasFocus() ||
       document.querySelector('dialog[open],input:focus,textarea:focus,[contenteditable]:focus')) return
     const occasion = upcoming()
     if (occasion && admin.isLoggedIn) {
@@ -100,11 +108,14 @@ const Wardrobe = defineAsyncComponent({
 const root = ref<HTMLElement>()
 const crossing = ref(false)
 const greeting = ref(false)
-const horizontal = ref(1)
+const horizontal = ref(props.guest ? 0 : 1)
 let positionedByVisitor = false
 const viewport = ref({ w: innerWidth, h: innerHeight })
 const panelWidth = ref(0)
-const pos = computed(() => nichikaLayout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value))
+const pos = computed(() => {
+  const layout = props.guest ? guestLayout : nichikaLayout
+  return layout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value)
+})
 const W = computed(() => pos.value.w)
 const H = computed(() => pos.value.h)
 const scale = computed(() => pos.value.scale)
@@ -129,14 +140,16 @@ const menu = ref(false)
 const point = ref({ x: 0, y: 0 })
 const dragging = ref(false)
 const muted = ref(false)
-const active = computed(() => petEnv.activePetType === 'nichika' && !petEnv.isCollapsing)
+const active = computed(() => props.present && !petEnv.isCollapsing)
 const bubble = useSpeechBubble()
 const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
 const { singing, mouth } = useSpineSinging(bubble, () =>
-  !!phone.value || muted.value || writing.value || !active.value || (bubble.visible.value && !bubble.isMusicMode()))
+  !!phone.value || muted.value || writing.value || !active.value ||
+  (props.guest && music.currentPerformance?.id !== 'nichika') ||
+  (bubble.visible.value && !bubble.isMusicMode()))
 // Overlay only the caption. The live mouth track and LRC keep advancing.
 const songHello = computed(() => props.songGreeting && active.value && !phone.value &&
   !asking.value && !wardrobe.value && !forecast.value && !muted.value &&
@@ -146,30 +159,48 @@ const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const busy = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value || !active.value || hidden.value || !!songHello.value || singing.value || dragging.value || asking.value || menu.value
+const occupied = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value ||
+  !active.value || hidden.value || singing.value || dragging.value || asking.value ||
+  menu.value || notebook.value || inbox.value || debug.value
+const busy = () => occupied() || !!songHello.value
 const reactions = useNichikaReactions(bubble, () =>
-  busy() || !!props.songGreeting || music.isPlaying || petEnv.dialogActive || notebook.value || inbox.value || debug.value)
+  busy() || !!props.songGreeting || music.isPlaying || petEnv.dialogActive)
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
-usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value })
+usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value }, () => !props.guest && active.value)
 const inviting = useRecordInvitation({
   music, bubble, panel: () => petEnv.dialogPanel,
-  busy: () => busy() || notebook.value || debug.value || inbox.value || (!actor.value && !(still.value && previewReady.value)),
+  busy: () => props.guest || busy() || (!actor.value && !(still.value && previewReady.value)),
 })
-const aboveHead = computed(() => inviting.value || (!!songHello.value && petEnv.dialogActive))
+const aboveHead = computed(() => props.guest || inviting.value || (!!songHello.value && petEnv.dialogActive))
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
 let chatter = 0
 let speechEnd = 0
 let surprised = false
 let pointer: { id: number; x: number; y: number; left: number } | undefined
+const pressed = ref(false)
+const pendingAction = ref(false)
 let lastPoke = -1
 const loading = ref(false)
+
+// A guest owns only explicit interactions. A pending gesture, the opening
+// of an async dialog and its return animation all count as one interaction.
+watch(() => props.guest && (pressed.value || menu.value || crossing.value || pendingAction.value ||
+  !!phone.value || wardrobe.value || notebook.value || inbox.value || debug.value || !!forecast.value ||
+  (bubble.visible.value && !bubble.isMusicMode())), (engaged, _, cleanup) => {
+  if (!props.guest || engaged) {
+    petEnv.nichikaInteracting = engaged
+  } else if (petEnv.nichikaInteracting) {
+    const timer = window.setTimeout(() => { petEnv.nichikaInteracting = false }, 550)
+    cleanup(() => clearTimeout(timer))
+  }
+}, { flush: 'sync' })
 
 watch(() => petEnv.dialogPanel, (panel, _, cleanup) => {
   panelWidth.value = panel?.offsetWidth ?? 0
   if (!panel) return
   pointer = undefined
-  dragging.value = false
+  pressed.value = dragging.value = false
   const observer = new ResizeObserver(() => { panelWidth.value = panel.offsetWidth })
   observer.observe(panel)
   cleanup(() => observer.disconnect())
@@ -180,13 +211,10 @@ function getCenter() {
   const x = pos.value.x + (pos.value.origin === 'right' ? W.value - inset : inset)
   return { x, y: viewport.value.h - H.value * scale.value / 2 }
 }
-function ask(showEmpty = true) {
-  if (asking.value || singing.value || petEnv.dialogActive || wardrobe.value) return
+function ask() {
+  if (props.guest || petEnv.isQuestionActive || singing.value || petEnv.dialogActive || wardrobe.value) return
+  if (!questions.pickQuestion()) return
   forecast.value = null
-  if (!questions.pickQuestion()) {
-    if (showEmpty) bubble.say('唔，想问的今天都问完了。下次再聊吧！', true, true)
-    return
-  }
   bubble.hide()
   asking.value = true
   petEnv.isQuestionActive = true
@@ -226,8 +254,10 @@ defineExpose({ getCenter, signal, provoke: () => react('喂……这个手势我
 
 async function showWeather() {
   forecast.value = null
-  await weather.ensureLoaded()
-  if (busy() || petEnv.dialogActive || controller.signal.aborted) return
+  pendingAction.value = true
+  try { await weather.ensureLoaded() } finally { pendingAction.value = false }
+  // An explicit weather request can interrupt the song invitation.
+  if (occupied() || petEnv.dialogActive || controller.signal.aborted) return
   const data = weather.getWeatherData()
   if (!data) return say('唔，现在看不到天气，等会儿再试吧。')
   bubble.hide()
@@ -239,7 +269,7 @@ watch([bubble.visible, () => petEnv.dialogActive], ([visible, panel]) => {
 
 function debugQuestion(id: string) {
   const q = (questionsData as PetQuestion[]).find(item => item.id === id)
-  if (!q || asking.value || singing.value || (q.kind === 'memory' && q.key && memory.hasMemory(q.key))) return
+  if (!q || !admin.isLoggedIn || props.guest || petEnv.isQuestionActive || singing.value || (q.kind === 'memory' && q.key && memory.hasMemory(q.key))) return
   if (memory.isRejected(id)) memory.unrejectQuestion(id)
   forecast.value = null
   bubble.hide()
@@ -259,9 +289,12 @@ function debugWeather(name: string, desc: string, temp: number, tempMin: number,
 }
 
 async function openWardrobe() {
-  if (loading.value || wardrobe.value || petEnv.dialogActive) return
-  if (!actor.value) await prepare(true)
-  if (!actor.value || !active.value || controller.signal.aborted || phone.value || petEnv.dialogActive) return
+  if (loading.value || wardrobe.value || petEnv.dialogActive || petEnv.petModal) return
+  if (!actor.value) {
+    pendingAction.value = true
+    try { await prepare(true) } finally { pendingAction.value = false }
+  }
+  if (!actor.value || !active.value || controller.signal.aborted || phone.value || petEnv.dialogActive || petEnv.petModal || nativeDialogOpen()) return
   forecast.value = null
   wardrobe.value = true
 }
@@ -339,12 +372,12 @@ watch(() => {
   return !!song && performancesFor(song.filename).some(take => take.id === 'nichika') &&
     !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value && !menu.value
 }, avoidPlayer => {
-  if (!avoidPlayer || positionedByVisitor || horizontal.value < .5) return
+  if (props.guest || !avoidPlayer || positionedByVisitor || horizontal.value < .5) return
   if (portraitReady.value) void changeSide()
   else horizontal.value = 0
 }, { immediate: true })
 watch(portraitReady, shown => {
-  if (shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value)
+  if (!props.guest && shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value)
     enter(horizontal.value < .5 ? -1 : 1)
 }, { once: true, flush: 'post' })
 watch([hidden, active, reduced, () => petEnv.dialogActive, phone, wardrobe], () => {
@@ -352,36 +385,44 @@ watch([hidden, active, reduced, () => petEnv.dialogActive, phone, wardrobe], () 
 })
 
 const items = computed(() => [
+  ...(props.guest ? [{
+    label: '留在桌面', icon: Pin,
+    disabled: !petEnv.canSwitch() || petEnv.isQuestionActive,
+    action: () => {
+      if (petEnv.canSwitch() && !petEnv.isQuestionActive) petEnv.activePetType = 'nichika'
+    },
+  }] : petSwitchItems(petEnv, false)),
   { label: '打开衣橱', icon: Shirt, action: openWardrobe, disabled: asking.value || loading.value || (!actor.value && !reduced.value && !still.value) },
   { label: horizontal.value >= .5 ? '移到左侧' : '移到右侧', icon: ArrowLeftRight,
     action: () => {
       positionedByVisitor = true
       void changeSide()
     } },
-  ...(connectEnabled && admin.isLoggedIn ? [
-    { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled: asking.value },
-    { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled: asking.value },
+  ...(connectEnabled ? [
+    { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled: petEnv.isQuestionActive },
   ] : []),
-  { label: '聊一聊', icon: MessageBox, action: ask, disabled: singing.value || asking.value },
+  ...(connectEnabled && admin.isLoggedIn ? [
+    { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled: petEnv.isQuestionActive },
+  ] : []),
   { label: muted.value ? '跟唱音乐' : '暂停跟唱', icon: Microphone, action: () => { muted.value = !muted.value } },
   { label: '今日天气', icon: Sunny, action: showWeather, disabled: singing.value || asking.value },
   { label: '查看记忆', icon: Notebook, action: () => { notebook.value = true }, disabled: asking.value },
-  ...(admin.isLoggedIn ? [
+  ...(!props.guest && admin.isLoggedIn ? [
     balanceItem(() => emit('balances')),
     { label: '推荐收件箱', icon: MessageBox, action: () => { inbox.value = true } },
     { label: '调试提问', icon: Setting, action: () => { debug.value = true } },
   ] : []),
-  ...petSwitchItems(petEnv, singing.value),
 ])
 function context(e: MouseEvent) {
-  if (!active.value || petEnv.dialogActive || crossing.value) return
+  if (!active.value || petEnv.dialogActive || petEnv.petModal || crossing.value || nativeDialogOpen()) return
   point.value = { x: e.clientX, y: e.clientY }
   menu.value = true
 }
 function down(e: PointerEvent) {
-  if (e.button !== 0 || !e.isPrimary || petEnv.dialogActive) return
+  if (!active.value || e.button !== 0 || !e.isPrimary || petEnv.dialogActive) return
   if (crossing.value) return
   if (trip?.playState === 'running') trip.finish()
+  pressed.value = true
   pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, left: pos.value.x }
   const element = e.currentTarget as HTMLElement
   element.setPointerCapture(e.pointerId)
@@ -397,7 +438,7 @@ function move(e: PointerEvent) {
 function up(e: PointerEvent) {
   if (pointer?.id !== e.pointerId) return
   const click = e.type === 'pointerup' && !dragging.value
-  dragging.value = false
+  pressed.value = dragging.value = false
   pointer = undefined
   if (click) poke()
 }
@@ -490,7 +531,7 @@ function retireActor() {
   if (!model) return
   actor.value = undefined
   const root = canvas.value?.closest<HTMLElement>('.nichika-pet')
-  if (!root || petEnv.activePetType === 'nichika' || reduced.value || hidden.value) return model.dispose()
+  if (!root || !props.present || petEnv.activePetType === 'nichika' || reduced.value || hidden.value) return model.dispose()
 
   // Vue unmounts the component before its leave transition. Freeze the last
   // frame, then release WebGL after the fade, even if a rapid switch cancels it.
@@ -506,24 +547,38 @@ function retireActor() {
   root.addEventListener('transitionend', release)
 }
 
-watch([active, hidden, () => admin.isLoggedIn, () => music.isPlaying, () => music.songs.map(s => s.filename)], scheduleInvite)
+watch([active, () => props.guest, hidden, () => admin.isLoggedIn, () => music.isPlaying, () => music.songs.map(s => s.filename)], scheduleInvite)
 watch(() => busy() || petEnv.dialogActive || bubble.visible.value, (occupied, wasOccupied) => {
   if (!occupied && wasOccupied) scheduleInvite()
 })
 watch(active, enabled => { if (!enabled && phone.value) closePhone() })
-watch(() => admin.secret, () => { if (phone.value) closePhone() })
+// A promotion/demotion reuses this instance. Hidden administrator panels
+// must not keep the guest alive after their controls disappear.
+function closeAdminPanels() {
+  debug.value = false
+  inbox.value = false
+}
+watch(() => props.guest, guest => {
+  if (!guest) return
+  closeAdminPanels()
+  if (asking.value) closeQuestion()
+})
+watch(() => admin.secret, () => {
+  closeAdminPanels()
+  if (phone.value) closePhone()
+})
 onMounted(() => {
   scheduleInvite()
   window.addEventListener('focus', scheduleInvite)
   void prepare()
-  void weather.ensureLoaded()
+  if (!props.guest) void weather.ensureLoaded()
   window.addEventListener('resize', resize)
   motion.addEventListener('change', preference)
   document.addEventListener('visibilitychange', visibility)
   chatter = window.setInterval(async () => {
-    if (busy() || petEnv.dialogActive || bubble.visible.value || await offerNews()) return
-    if (controller.signal.aborted || busy() || petEnv.dialogActive || bubble.visible.value) return
-    if (questions.canAskNow() && Math.random() < .32) ask(false)
+    if (props.guest || busy() || petEnv.dialogActive || bubble.visible.value || await offerNews()) return
+    if (controller.signal.aborted || props.guest || busy() || petEnv.dialogActive || bubble.visible.value) return
+    if (questions.canAskNow() && Math.random() < .32) ask()
     else if (portraitReady.value && !greeting.value) reactions.idle()
   }, 28000)
 })
@@ -540,14 +595,17 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
   motion.removeEventListener('change', preference)
   document.removeEventListener('visibilitychange', visibility)
+  petEnv.nichikaInteracting = false
   retireActor()
 })
 </script>
 
 <template>
-  <div ref="root" class="fixed nichika-pet select-none" :class="{ 'pet-collapsing': petEnv.isCollapsing, dragging, crossing, inviting: aboveHead }"
-    :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px' }">
-    <button v-if="unavailable" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
+  <div ref="root" class="fixed nichika-pet select-none" :inert="!present" :data-singing="singing"
+    :class="{ 'pet-collapsing': petEnv.isCollapsing, 'song-guest': guest, dragging, crossing, inviting: aboveHead }"
+    :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px',
+      '--panel': panelWidth+'px', '--guest-exit': (horizontal < .5 ? -pos.x - W * 1.5 : viewport.w - pos.x + W * .5) + 'px' }">
+    <button v-if="unavailable && !guest" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
       @click="petEnv.activePetType = 'static'">日花加载失败，切回普瑞赛斯</button>
     <button v-show="!unavailable" type="button" class="figure" aria-label="七草日花" aria-haspopup="menu"
       :class="{ 'cursor-grab': !dragging, 'cursor-grabbing': dragging }"
@@ -579,7 +637,7 @@ onBeforeUnmount(() => {
     <WeatherBubble :visible="!!forecast" :weather-data="forecast" :placement="placement"
       :vertical-offset="-H * .38" @close="forecast = null" />
     <MemoryNotebook :visible="notebook" @close="notebook = false" />
-    <template v-if="admin.isLoggedIn">
+    <template v-if="!guest && admin.isLoggedIn">
       <RecommendationManager :visible="inbox" @close="inbox = false" />
       <Teleport to="body">
         <DevQuestionPanel :visible="debug" persona="nichika"
@@ -601,7 +659,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .nichika-pet { pointer-events: none !important; transform-origin: center bottom; }
 /* The parent owns opacity and scale during switches and home collapse. */
-.nichika-pet:not(.dragging, .crossing, .pet-fade-enter-active, .pet-fade-leave-active, .pet-collapsing) {
+.nichika-pet:not(.dragging, .crossing, .pet-fade-enter-active, .pet-fade-leave-active, .guest-enter-active, .guest-leave-active, .pet-collapsing) {
   transition: left .28s ease-out;
 }
 .nichika-pet.pet-fade-enter-from { transform: none; }
@@ -626,6 +684,23 @@ onBeforeUnmount(() => {
   border: 0;
   border-bottom: 1px solid hsl(var(--border));
   border-right: 1px solid hsl(var(--border));
+}
+.nichika-pet.song-guest :deep(.pet-bubble) {
+  --caption-width: clamp(120px, (100vw - var(--panel)) / 2 - 16px, 220px);
+  inset: auto auto calc(100% + 4px) clamp(calc(var(--caption-width) / 2 + 8px - var(--pet-x)), 50%, calc(100vw - var(--pet-x) - var(--caption-width) / 2 - 8px)) !important;
+  translate: -50% 0;
+  width: max-content;
+  max-width: var(--caption-width);
+  overflow-wrap: anywhere;
+}
+.song-guest :deep(.lyric-main), .song-guest :deep(.lyric-sub) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+@media (max-height: 360px) {
+  .song-guest :deep(.lyric-main), .song-guest :deep(.lyric-sub) { -webkit-line-clamp: 2; }
 }
 .nichika-pet :deep(.question-cloud-wrapper) {
   left: clamp(calc(140px - var(--pet-x)), 50%, calc(100vw - var(--pet-x) - 140px));

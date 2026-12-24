@@ -65,11 +65,14 @@ watch([() => props.show, () => props.x, () => props.y], ([show], _, onCleanup) =
   observer.observe(menuRef.value)
   window.addEventListener('resize', adjustPosition)
   document.addEventListener('click', handleClickOutside, true)
+  // A right-click on the other pet does not dispatch a click event.
+  document.addEventListener('contextmenu', handleClickOutside, true)
   document.addEventListener('keydown', handleEscape)
   onCleanup(() => {
     observer.disconnect()
     window.removeEventListener('resize', adjustPosition)
     document.removeEventListener('click', handleClickOutside, true)
+    document.removeEventListener('contextmenu', handleClickOutside, true)
     document.removeEventListener('keydown', handleEscape)
     if (dismissTimer) clearTimeout(dismissTimer)
     dismissTimer = null

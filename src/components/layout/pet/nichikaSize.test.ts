@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { guestHeight, nichikaLayout } from './nichikaSize'
+import { guestHeight, guestLayout, nichikaLayout } from './nichikaSize'
 
 it('anchors the cropped portrait to the bottom and preserves a horizontal drag across resizes', () => {
   for (const [width, height] of [[1440, 900], [769, 870], [810, 370], [1920, 1080]] as const) {
@@ -37,4 +37,18 @@ it('matches the resident portrait on a clear desktop and only shrinks to fit cap
   }
   expect(guestHeight(1280, 600, 0)).toBe(440)
   expect(guestHeight(810, 370, 0)).toBe(210)
+})
+
+it('keeps dragged guests beside panels without stealing their controls', () => {
+  for (const x of [0, .3, .51, .94, 1]) {
+    const rest = guestLayout(1440, 900, x, 0)
+    expect(rest.interactive).toBe(true)
+    expect(rest.x).toBeCloseTo(x * (1440 - rest.w))
+    const parked = guestLayout(1440, 900, x, 950)
+    expect(parked.interactive).toBe(false)
+    expect(parked.x + parked.w <= 245 || parked.x >= 1195).toBe(true)
+    const narrow = guestLayout(900, 600, x, 870)
+    expect(narrow.x).toBeGreaterThanOrEqual(0)
+    expect(narrow.x + narrow.w).toBeLessThanOrEqual(900)
+  }
 })

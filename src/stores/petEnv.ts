@@ -33,6 +33,9 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   const isRageActive = ref(false)
   /** 主页折叠中（桌面宠根元素淡出） */
   const isCollapsing = ref(false)
+  // A native dialog can still be loading its chunk. Reserve its slot as
+  // soon as a pet requests it, before the dialog exists in the DOM.
+  const petModal = ref<'priestess' | 'nichika'>()
   const dialogPanel = shallowRef<HTMLElement | null>(null)
   const dialogActive = computed(() => !!dialogPanel.value)
   /** Live2D 模型是否已加载完成（Live2DPet 写入，PetSwitcher 读取） */
@@ -48,6 +51,8 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   // An invitation on the original is temporary. A selected Nichika recording
   // always owns the vocal, even while her guest renderer is loading.
   const nichikaOnStage = ref(false)
+  // Keep a manual interaction alive independently of the audio invitation.
+  const nichikaInteracting = ref(false)
   const listeningToNichika = computed(() => musicStore.currentPerformance?.id === 'nichika' ||
     (activePetType.value !== 'nichika' && nichikaOnStage.value))
 
@@ -63,12 +68,14 @@ export const usePetEnvStore = defineStore('petEnv', () => {
     isRageActive,
     isCollapsing,
     dialogActive,
+    petModal,
     dialogPanel,
     isLive2DReady,
     isLive2DError,
     isQuestionActive,
     isMusicPlaying,
     nichikaOnStage,
+    nichikaInteracting,
     listeningToNichika,
     canSwitch,
   }

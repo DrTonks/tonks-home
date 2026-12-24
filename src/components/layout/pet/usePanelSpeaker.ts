@@ -12,8 +12,11 @@ type Speaker = {
 }
 
 export const panelSpeaker = shallowRef<Speaker>()
-export function usePanelSpeaker(current: Speaker) {
-  onMounted(() => { panelSpeaker.value = current })
+export function usePanelSpeaker(current: Speaker, enabled: () => boolean = () => true) {
+  onMounted(() => watch(enabled, active => {
+    if (active) panelSpeaker.value = current
+    else if (panelSpeaker.value === current) panelSpeaker.value = undefined
+  }, { immediate: true }))
   onScopeDispose(() => { if (panelSpeaker.value === current) panelSpeaker.value = undefined })
 }
 

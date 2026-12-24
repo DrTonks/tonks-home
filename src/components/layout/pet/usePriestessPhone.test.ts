@@ -5,7 +5,7 @@ import { usePriestessPhone } from './usePriestessPhone'
 
 const admin = reactive({ isLoggedIn: true, secret: 'local-test' })
 const music = reactive({ isPlaying: false, songs: [{ filename: 'song.mp3' }] })
-const env = reactive({ activePetType: 'static', isCollapsing: false, dialogActive: false, isQuestionActive: false })
+const env = reactive({ petModal: undefined as string | undefined, activePetType: 'static', isCollapsing: false, dialogActive: false, isQuestionActive: false, nichikaInteracting: false, nichikaOnStage: false })
 vi.mock('@/stores/admin', () => ({ useAdminStore: () => admin }))
 vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
 vi.mock('@/stores/petEnv', () => ({ usePetEnvStore: () => env }))
@@ -43,6 +43,7 @@ beforeEach(() => {
   focusedEditor.mockReset()
   admin.isLoggedIn = true
   admin.secret = 'local-test'
+  env.nichikaInteracting = env.nichikaOnStage = false
   env.activePetType = 'static'
   music.isPlaying = busy.value = false
 })
@@ -58,11 +59,51 @@ it.each(['guest', 'disabled'])('does not expose or schedule calls for %s', async
   else vi.stubEnv('VITE_NICHIKA_CONNECT', 'false')
   const p = await mount()
   expect(p.allowed.value).toBe(false)
-  p.open('chat')
   p.open('dial')
   await vi.advanceTimersByTimeAsync(15_000)
   expect(p.phone.value).toBeUndefined()
   expect(record).toBeNull()
+})
+
+it('lets guests open chat only while enabled and releases it on collapse', async () => {
+  admin.isLoggedIn = false
+  admin.secret = ''
+  const p = await mount()
+  p.open('chat')
+  expect(env.petModal).toBe('priestess')
+  expect(p.phone.value?.mode).toBe('chat')
+  p.mounted()
+  expect(p.visible.value).toBe(true)
+  env.activePetType = 'live2d'
+  await nextTick()
+  expect(p.phone.value).toBeUndefined()
+  expect(p.visible.value).toBe(false)
+  expect(env.petModal).toBeUndefined()
+})
+
+it('reserves only one phone before the async screen mounts and releases on teardown', async () => {
+  const p = await mount()
+  env.petModal = 'nichika'
+  p.open('chat')
+  expect(p.phone.value).toBeUndefined()
+  env.petModal = undefined
+  p.open('chat')
+  expect(env.petModal).toBe('priestess')
+  unmount()
+  unmount = () => {}
+  expect(env.petModal).toBeUndefined()
+})
+
+it('never interrupts a guest singer or her visitor with an incoming call', async () => {
+  const p = await mount()
+  env.nichikaOnStage = true
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(p.phone.value).toBeUndefined()
+  env.nichikaInteracting = true
+  env.nichikaOnStage = false
+  p.open('chat')
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(p.phone.value).toBeUndefined()
 })
 
 it('restores the desktop on credential changes or a pet switch', async () => {

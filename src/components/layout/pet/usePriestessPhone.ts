@@ -13,10 +13,16 @@ export function usePriestessPhone(options: {
   const admin = useAdminStore()
   const music = useMusicStore()
   const env = usePetEnvStore()
-  const allowed = computed(() => import.meta.env.VITE_NICHIKA_CONNECT !== 'false' &&
-    admin.isLoggedIn && env.activePetType === 'static' && !env.isCollapsing)
+  const chatAllowed = computed(() => import.meta.env.VITE_NICHIKA_CONNECT !== 'false' &&
+    env.activePetType === 'static' && !env.isCollapsing)
+  const allowed = computed(() => chatAllowed.value && admin.isLoggedIn)
   const phone = ref<{ mode: Mode; occasion: Occasion }>()
   const visible = ref(false)
+  watch(phone, (request, _, cleanup) => {
+    if (!request) return
+    env.petModal = 'priestess'
+    cleanup(() => { if (env.petModal === 'priestess') env.petModal = undefined })
+  }, { flush: 'sync' })
   const PhoneScreen = defineAsyncComponent({
     loader: () => import('./phone/PhoneScreen.vue'),
     onError(_error, _retry, fail) {
@@ -26,7 +32,8 @@ export function usePriestessPhone(options: {
     },
   })
   function open(mode: 'chat' | 'dial') {
-    if (!allowed.value || phone.value || env.dialogActive || env.isQuestionActive) return
+    if (!chatAllowed.value || (mode !== 'chat' && !allowed.value) || phone.value ||
+        env.dialogActive || env.petModal || env.isQuestionActive || env.nichikaInteracting) return
     phone.value = { mode, occasion: 'outgoing' }
   }
   function close() {
@@ -44,6 +51,8 @@ export function usePriestessPhone(options: {
     occasions?.markOffered(phone.value.occasion)
   }
 
+  watch(chatAllowed, enabled => { if (!enabled) close() })
+
   // Keep the invitation history shared with Nichika. A failed grant stays
   // unconsumed, but must not repeatedly retry during this visit.
   let triedToday = ''
@@ -53,7 +62,8 @@ export function usePriestessPhone(options: {
     let stopped = false
     let timer = 0
     let deferred = false
-    const occupied = computed(() => music.isPlaying || env.dialogActive || env.isQuestionActive || options.busy())
+    const occupied = computed(() => music.isPlaying || env.dialogActive || env.isQuestionActive ||
+      env.petModal === 'nichika' || env.nichikaInteracting || env.nichikaOnStage || options.busy())
     const songs = computed(() => music.songs.map(s => s.filename))
     function upcoming() {
       return occasions?.checkOccasion({ songs: songs.value, birthday: options.birthday() })
@@ -106,5 +116,5 @@ export function usePriestessPhone(options: {
     }).catch(() => { /* A stale optional chunk must not block the desktop. */ })
   }, { immediate: true }))
 
-  return { allowed, phone, visible, open, close, mounted, offered, PhoneScreen }
+  return { allowed, chatAllowed, phone, visible, open, close, mounted, offered, PhoneScreen }
 }

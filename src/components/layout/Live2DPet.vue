@@ -371,7 +371,7 @@ function onQuestionClose() {
 // ===== 调试面板回调 =====
 function onDevTriggerQuestion(qId: string) {
   const q = allQs2.find((q) => q.id === qId)
-  if (!q || questions.isActive.value || state.mood.value === 'sleep') return
+  if (!q || petEnv.isQuestionActive || state.mood.value === 'sleep') return
   if (q.kind === 'memory' && q.key && memory.hasMemory(q.key)) return
   if (memory.isRejected(qId)) memory.unrejectQuestion(qId)
   bubble.hide()
@@ -449,7 +449,7 @@ watch(() => petEnv.dialogActive, active => {
   if (active) ctxMenuShow.value = false
 })
 function onContextMenu(e: MouseEvent) {
-  if (petEnv.dialogActive) return e.preventDefault()
+  if (petEnv.dialogActive || petEnv.petModal) return e.preventDefault()
   bubble.cancelPendingReaction()
   e.preventDefault()
   ctxMenuX.value = e.clientX
@@ -616,7 +616,7 @@ onMounted(async () => {
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
     if (document.hidden || petEnv.dialogActive || petEnv.nichikaOnStage) return
-    if (!questions.canAskNow()) return
+    if (petEnv.isQuestionActive || petEnv.nichikaInteracting || !questions.canAskNow()) return
     if (
       singing.isSinging.value ||
       questions.isActive.value ||
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
   bubble.hide()
   petEnv.isLive2DReady = false
   petEnv.isLive2DError = false
-  petEnv.isQuestionActive = false
+  if (questions.isActive.value) petEnv.isQuestionActive = false
   if (idleTalkTimer) clearInterval(idleTalkTimer)
   if (greetTimer) clearTimeout(greetTimer)
   if (questionTimer) clearInterval(questionTimer)

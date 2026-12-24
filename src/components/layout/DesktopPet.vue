@@ -116,7 +116,7 @@ watch(() => state.moved.value, (moved) => {
 
 // ===== 记忆与提问系统 =====
 const memory = usePetMemory()
-const { allowed: phoneAllowed, phone, visible: phoneVisible, open: openPhone, close: closePhone,
+const { allowed: phoneAllowed, chatAllowed, phone, visible: phoneVisible, open: openPhone, close: closePhone,
   mounted: phoneMounted, offered: phoneOffered, PhoneScreen } = usePriestessPhone({
   birthday: memory.isBirthdayToday,
   busy: () => walkBlocked() || ctxMenuShow.value || bubble.visible.value || state.dragging.value ||
@@ -583,15 +583,13 @@ watch(phoneVisible, visible => {
 
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
   const items = petSwitchItems(petEnv, !!state.singingState.value)
-  if (phoneAllowed.value) {
-    const disabled = !!phone.value || questions.isActive.value || state.rageActive.value ||
+  if (chatAllowed.value) {
+    const disabled = !!phone.value || petEnv.isQuestionActive || petEnv.nichikaInteracting || state.rageActive.value ||
       state.mood.value === 'threat' || rising.value || state.dragging.value || state.walking.value ||
       specialDate.isCelebrating.value || introPlaying.value || showNotebook.value ||
       showDevPanel.value || showRecommendations.value
-    items.push(
-      { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled },
-      { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled },
-    )
+    items.push({ label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled })
+    if (phoneAllowed.value) items.push({ label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled })
   }
   items.push({
     label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
@@ -639,7 +637,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onContextMenu(e: MouseEvent) {
-  if (petEnv.dialogActive) return e.preventDefault()
+  if (petEnv.dialogActive || petEnv.petModal) return e.preventDefault()
   cancelQueuedWalk()
   walk.stop()
   // Warm only when the switch menu is requested. Actual initialization stays in Live2DPet.
@@ -729,7 +727,7 @@ function onQuestionClose() {
 // ===== 调试面板回调 =====
 function onDevTriggerQuestion(qId: string) {
   const q = allQs.find((q) => q.id === qId)
-  if (!q || questions.isActive.value || state.mood.value === 'sleep') return
+  if (!q || petEnv.isQuestionActive || state.mood.value === 'sleep') return
   if (q.kind === 'memory' && q.key && memory.hasMemory(q.key)) return
   if (memory.isRejected(qId)) memory.unrejectQuestion(qId)
   bubble.hide()
@@ -906,7 +904,7 @@ onMounted(async () => {
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
     if (document.hidden || petEnv.dialogActive) return
-    if (!questions.canAskNow()) return
+    if (petEnv.isQuestionActive || petEnv.nichikaInteracting || !questions.canAskNow()) return
     if (!canDailyTalk()) return
     if (bubble.visible.value) return
     const q = questions.pickQuestion()
@@ -924,7 +922,7 @@ onBeforeUnmount(() => {
   singing.stopAllSinging()
   bubble.hide()
   petEnv.isRageActive = false // B3: 暴怒中折叠时复位，防止永久锁死
-  petEnv.isQuestionActive = false
+  if (questions.isActive.value) petEnv.isQuestionActive = false
   if (idleTalkTimer) clearInterval(idleTalkTimer)
   if (greetTimer) clearTimeout(greetTimer)
   if (provokeTimer) clearTimeout(provokeTimer)
@@ -954,7 +952,7 @@ onBeforeUnmount(() => {
   >
     <Teleport to="body">
       <span v-if="seatHint" class="seat-hint" :style="seatHint">松手坐下</span>
-      <PhoneScreen v-if="phone && phoneAllowed" v-bind="phone" character="priestess"
+      <PhoneScreen v-if="phone && (phone.mode === 'chat' ? chatAllowed : phoneAllowed)" v-bind="phone" character="priestess"
         @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
     </Teleport>
     <div class="drop-enter drop-layer">

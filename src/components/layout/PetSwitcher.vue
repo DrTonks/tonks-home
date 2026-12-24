@@ -5,24 +5,27 @@
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
-import { defineAsyncComponent, h, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, h, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useAdminStore } from '@/stores/admin'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
 import { useSongGuest } from './pet/useSongGuest'
-import SongGuest from './pet/NichikaSongGuest.vue'
 
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
 const admin = useAdminStore()
 const { guest, greeting } = useSongGuest()
-// Keep the same canvas during the slide out, even if playback resumes halfway.
-const guestMounted = ref(guest.value)
-watch(guest, show => {
-  if (show || petEnv.activePetType === 'nichika') guestMounted.value = show
-})
+// Only one Nichika instance. Promoting a singer changes her role in place,
+// and a quick replay can cancel the slide-out without rebuilding WebGL.
+const resident = computed(() => petEnv.activePetType === 'nichika')
+const showNichika = computed(() => resident.value || guest.value || petEnv.nichikaInteracting)
+const mounted = ref(false)
+const visiting = ref(false)
+function releaseSinger() {
+  if (!showNichika.value) mounted.value = false
+}
 // Keep the dialog chunk out of the initial download, even for administrators.
 const BalanceDialog = defineAsyncComponent(() => import('./pet/BalanceDialog.vue'))
 const balancesOpen = ref<boolean>()
@@ -52,13 +55,23 @@ const live2DPetRef = ref<InstanceType<typeof Live2DPet> | null>(null)
 const SpinePet = defineAsyncComponent({
   loader: () => import('./SpinePet.vue'),
   // A broken or stale lazy chunk must not strand a visitor without a switch menu.
-  errorComponent: () => h('button', {
+  // A missing guest chunk must not offer to replace a working resident.
+  errorComponent: () => resident.value ? h('button', {
     type: 'button',
     class: 'fixed bottom-4 right-4',
     onClick: () => { petEnv.activePetType = 'static' },
-  }, '日花加载失败，切回普瑞赛斯'),
+  }, '日花加载失败，切回普瑞赛斯') : h('span', { hidden: true }),
 })
 const spinePetRef = ref<InstanceType<typeof SpinePet> | null>(null)
+watch([showNichika, resident], ([show, regular]) => {
+  if (show) {
+    visiting.value = !regular
+    mounted.value = true
+  } else if (!spinePetRef.value) {
+    // Async component still loading: there is no leave animation to finish.
+    releaseSinger()
+  }
+}, { immediate: true })
 
 function provoke() {
   if (petEnv.activePetType === 'static') {
@@ -93,8 +106,6 @@ function onRage() { emit('rage') }
 
 <template>
   <div data-pet-layer :class="{ foreground: petEnv.dialogActive }">
-    <SongGuest v-if="guestMounted && petEnv.activePetType !== 'nichika'"
-      :visible="guest" :greeting="greeting" @departed="guestMounted = guest" />
     <Transition name="pet-fade">
       <DesktopPet
         v-if="petEnv.activePetType === 'static'"
@@ -108,8 +119,9 @@ function onRage() { emit('rage') }
     <Transition name="pet-fade">
       <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" @balances="showBalances" />
     </Transition>
-    <Transition name="pet-fade">
-      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" :song-greeting="greeting" @balances="showBalances" />
+    <Transition v-if="mounted" appear :name="visiting ? 'guest' : 'pet-fade'" @after-leave="releaseSinger">
+      <SpinePet v-show="showNichika" ref="spinePetRef" :guest="visiting" :present="showNichika"
+        :song-greeting="greeting" @balances="showBalances" />
     </Transition>
   </div>
   <BalanceDialog v-if="admin.isLoggedIn && balancesOpen !== undefined" v-model:open="balancesOpen" />
@@ -136,5 +148,12 @@ function onRage() { emit('rage') }
 .pet-fade-leave-to {
   opacity: 0;
   transform: scale(0.3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .guest-enter-active, .guest-leave-active {
+    transition: transform .46s cubic-bezier(.2,.76,.28,1), opacity .28s;
+  }
+  .guest-leave-active { transition-timing-function: ease-in; }
+  .guest-enter-from, .guest-leave-to { transform: translateX(var(--guest-exit)); opacity: 0; }
 }
 </style>

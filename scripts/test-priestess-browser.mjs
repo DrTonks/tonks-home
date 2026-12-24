@@ -103,7 +103,8 @@ try {
   await page.waitForTimeout(1800)
   await menu()
   assert.equal(await button('视频电话').count(), 0)
-  assert.equal(await button('自由聊天').count(), 0)
+  assert.equal(await button('自由聊天').count(), 1)
+  assert.equal(await button('模型余额').count(), 0)
   assert.deepEqual(grants, [])
   await page.mouse.click(12, 12)
   await page.evaluate(() => {

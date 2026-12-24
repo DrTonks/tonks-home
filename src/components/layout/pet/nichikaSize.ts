@@ -37,3 +37,19 @@ export function guestHeight(width: number, height: number, panel: number) {
   const belowLyrics = Math.max(height * .56, height - 160)
   return Math.min(resident.h, belowLyrics, besidePanel)
 }
+
+export function guestLayout(width: number, height: number, horizontal: number, panel: number) {
+  const h = guestHeight(width, height, panel)
+  const w = Math.round(h * 1.04 * .37)
+  const right = horizontal >= .5
+  const x = horizontal * (width - w)
+  const room = (width - panel) / 2
+  // The library owns all pointer input while it is open. Return to the
+  // visitor's dragged position when it closes, without saving over it.
+  return {
+    w, h, y: height - h,
+    x: panel > 0 ? (right ? Math.min(width - w, Math.max(x, width - room + 8)) : Math.max(0, Math.min(x, room - w - 8))) : x,
+    origin: right ? 'right' : 'left',
+    scale: 1, interactive: !panel,
+  }
+}
