@@ -1,4 +1,4 @@
-import { RefreshRight } from '@element-plus/icons-vue'
+import { RefreshRight, Wallet } from '@element-plus/icons-vue'
 import { PET_TYPES, type PetType, type usePetEnvStore } from '@/stores/petEnv'
 import type { ContextMenuItem } from '../ContextMenu.vue'
 
@@ -9,6 +9,10 @@ const labels: Record<PetType, string> = {
 }
 
 type SwitchEnv = Pick<ReturnType<typeof usePetEnvStore>, 'activePetType' | 'canSwitch'>
+
+export function balanceItem(action: () => void): ContextMenuItem {
+  return { label: '模型余额', icon: Wallet, action }
+}
 
 export function petSwitchItems(env: SwitchEnv, singing: boolean): ContextMenuItem[] {
   if (singing) return []

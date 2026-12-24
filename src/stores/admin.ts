@@ -1,11 +1,20 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import { getAdminSecret, setAdminSecret, clearAdminSecret, verifyAdminSecret } from '@/api'
 
 export const useAdminStore = defineStore('admin', () => {
   const secret = ref<string>(getAdminSecret())
 
   const isLoggedIn = computed(() => !!secret.value)
+
+  // Drop private dialogs even if the session ended in another tab.
+  if (typeof window !== 'undefined') {
+    const sync = (event: StorageEvent) => {
+      if (event.key === 'admin_secret' || event.key === null) secret.value = getAdminSecret()
+    }
+    window.addEventListener('storage', sync)
+    onScopeDispose(() => window.removeEventListener('storage', sync))
+  }
 
   /**
    * 校验密钥，只有后端确认有效时才保存并登录。

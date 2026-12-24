@@ -8,7 +8,10 @@ type Index = { day: string; diary: boolean; topics: string[] }
 type Review = { title: string; lines?: Partial<Record<PetType, string>> }
 const key = 'pet_idle_v1:'
 const memory = new Set<string>()
-const deferredByPet = new Map<PetType, string[]>()
+// The server can keep a two-pet response for three days. Temporarily skip
+// only the missing voice, never the shared "read" flag for the title.
+const missingUntil = new Map<PetType, Map<string, number>>()
+const retryMissingMs = 6 * 60 * 60_000
 const recommendation = {
   static: '最近有人向我推荐了',
   live2d: '最近有人给我安利了',
@@ -46,6 +49,7 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
   busy: () => boolean) {
   let request: AbortController | undefined
   let disposed = false
+  let nextIndexCheck = 0
   onScopeDispose(() => {
     disposed = true
     request?.abort()
@@ -58,7 +62,7 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
 
   return async function offer(): Promise<boolean> {
     if (occupied()) return true
-    if (Date.now() < nextCheck || Math.random() >= .35) return false
+    if (Date.now() < Math.max(nextCheck, nextIndexCheck) || Math.random() >= .35) return false
     nextCheck = Date.now() + 90_000
     const revision = bubble.revision.value
     const controller = new AbortController()
@@ -85,13 +89,17 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
         return true
       }
       if (!petAiAvailable(pet)) return false
-      // Older shared results can lack this pet's voice. Try other unread titles
-      // on later slots before revisiting missing ones, without consuming them.
       const unread = data.topics.filter(t => /^[a-f0-9]{24}$/.test(t) && !seen(t))
-      const deferred = (deferredByPet.get(pet) ?? []).filter(t => unread.includes(t))
-      const topic = unread.find(t => !deferred.includes(t)) ?? deferred[0]
+      const deferred = missingUntil.get(pet) ?? new Map<string, number>()
+      const now = Date.now()
+      for (const [t, until] of deferred) {
+        if (until <= now || !unread.includes(t)) deferred.delete(t)
+      }
+      const topic = unread.find(t => !deferred.has(t))
       if (!topic) {
-        nextCheck = Date.now() + 15 * 60_000
+        // A missing voice must not delay a different pet's next idle slot.
+        if (unread.length) nextIndexCheck = now + 15 * 60_000
+        else nextCheck = now + 15 * 60_000
         return false
       }
       const response = await fetch('/api/pet/idle/' + topic, {
@@ -102,7 +110,9 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
       if (interrupted() || seen(topic)) return true
       const line = lines?.[pet]
       if (typeof line !== 'string' || !line.trim()) {
-        deferredByPet.set(pet, [...deferred.filter(t => t !== topic), topic])
+        deferred.set(topic, Date.now() + retryMissingMs)
+        missingUntil.set(pet, deferred)
+        if (unread.every(t => deferred.has(t))) nextIndexCheck = Date.now() + 15 * 60_000
         return true
       }
       if (title && bubble.say(recommendation[pet] + '《' + title + '》。' + line)) {

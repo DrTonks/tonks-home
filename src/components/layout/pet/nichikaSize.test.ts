@@ -22,8 +22,8 @@ it('anchors the cropped portrait to the bottom and preserves a horizontal drag a
   }
 })
 
-it('keeps the status card accessible on a tall compact desktop without shrinking a wide desktop', () => {
+it('keeps the status card accessible on a tall compact desktop and leaves more headroom on a wide desktop', () => {
   const tall = nichikaLayout(769, 1080, 1, 0)
   expect(tall.y).toBeGreaterThan(1080 * .42 - 95)
-  expect(nichikaLayout(1440, 900, 1, 0).h).toBe(783)
+  expect(nichikaLayout(1440, 900, 1, 0).h).toBe(693)
 })

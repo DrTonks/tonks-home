@@ -1,0 +1,289 @@
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMusicStore } from '@/stores/music'
+import { useAdminStore } from '@/stores/admin'
+import type { WelcomeActor } from '../../welcome/actor'
+import type { Occasion } from './occasions'
+import { PhoneAudio } from './audio'
+
+export type Mode = 'chat' | 'dial' | 'incoming'
+export type Pose = Parameters<WelcomeActor['pose']>[0]
+export const occasions: Record<Occasion, string> = {
+  outgoing: '视频电话', new_song: '曲库上新了', return: '好久不见',
+  anniversary: '网站周年纪念', birthday: '生日快乐', spring: '新春来电',
+  christmas: '圣诞来电', new_year: '新年第一通电话',
+}
+
+type Phase = Mode | 'opening' | 'live' | 'ended'
+type Line = { me: boolean; text: string }
+export function usePhone(props: { mode: Mode; occasion: Occasion; actor?: WelcomeActor },
+                         exit: () => void, shown: () => void) {
+  const music = useMusicStore()
+  const admin = useAdminStore()
+  const state = ref<Phase>(props.mode)
+  const ringing = computed(() => state.value === 'incoming')
+  const chat = computed(() => props.mode === 'chat')
+  const notice = ref('')
+  const elapsed = ref(0)
+  const micOff = ref(false)
+  const captions = ref(true)
+  const live = ref('')
+  const translated = ref('')
+  const userLine = ref('')
+  const draft = ref('')
+  const pending = ref(false)
+  const transcript = ref<HTMLElement>()
+  const messages = ref<Line[]>([])
+  const ready = ref(false)
+  const scene = ref(props.occasion)
+  const preview = import.meta.env.DEV
+  const time = ref(new Date())
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const clock = computed(() => pad(time.value.getHours()) + ':' + pad(time.value.getMinutes()))
+  const duration = computed(() => pad(Math.floor(elapsed.value / 60)) + ':' + pad(elapsed.value % 60))
+  let speakEnd = 0
+  let timer = 0
+  let ringEnd = 0
+  let start = 0
+  let limit = 300
+  let ticket = ''
+  let expires = 0
+  let audio: PhoneAudio | undefined
+  let socket: WebSocket | undefined
+  let resumeSong: string | undefined
+  let closed = false
+  const session = new AbortController()
+  const status = computed(() => {
+    switch (state.value) {
+      case 'live': return duration.value
+      case 'opening': return '正在接通…'
+      case 'incoming': return occasions[scene.value] + ' · 邀请你视频通话'
+      case 'ended': return '通话已结束'
+      default: return '视频电话'
+    }
+  })
+  function pose(name: Pose) {
+    props.actor?.pose(name, name === 'surp1' ? 'surp' : name === 'wait' || name === 'think1' ? 'wait' : 'smile')
+  }
+  // An automatic invitation stays invisible until the grant is ready.
+  const presented = ref(props.mode !== 'incoming')
+  watch(() => presented.value ? props.actor : undefined, model => {
+    if (model && !session.signal.aborted) {
+      pose(ringing.value ? 'smile3' : 'smile1')
+      model.setVocalTrack(chat.value ? undefined : () => audio?.mouth() ?? 0)
+    }
+  }, { immediate: true })
+  function disconnect() {
+    if (session.signal.aborted) return
+    clearTimeout(ringEnd)
+    clearTimeout(speakEnd)
+    clearInterval(timer)
+    session.abort()
+    const old = socket
+    socket = undefined
+    if (old) {
+      old.onclose = old.onerror = old.onmessage = old.onopen = null
+      old.close()
+    }
+    audio?.close()
+    audio = undefined
+    if (presented.value) {
+      props.actor?.speaking(false)
+      props.actor?.setVocalTrack(undefined)
+    }
+    presented.value = false
+    if (resumeSong && music.currentSong?.filename === resumeSong) music.isPlaying = true
+    resumeSong = undefined
+  }
+  function leave() {
+    if (closed) return
+    closed = true
+    disconnect()
+    exit()
+  }
+  function fail(message: string) {
+    if (closed || state.value === 'ended') return
+    disconnect()
+    ready.value = pending.value = false
+    notice.value = message
+    state.value = 'ended'
+    pose('wait')
+  }
+  function previewRing() {
+    if (!preview || !admin.isLoggedIn || state.value !== 'dial') return
+    if (scene.value === 'outgoing') scene.value = 'christmas'
+    state.value = 'incoming'
+    pose('smile3')
+    clearTimeout(ringEnd)
+    ringEnd = window.setTimeout(leave, 28000)
+  }
+  function pin() {
+    void nextTick(() => {
+      if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
+    })
+  }
+  function submit() {
+    const text = draft.value.trim()
+    if (!text || pending.value || !chat.value || !ready.value || socket?.readyState !== 1) return
+    notice.value = draft.value = ''
+    pending.value = true
+    pose('think1')
+    messages.value.push({ me: true, text }, { me: false, text: '' })
+    socket.send(JSON.stringify({ text }))
+    pin()
+  }
+  function receive(evt: MessageEvent) {
+    if (evt.data instanceof ArrayBuffer) return audio?.play(evt.data)
+    const packet = JSON.parse(evt.data)
+    switch (packet.type) {
+      case 'ready':
+        ready.value = true
+        if (!chat.value) {
+          audio?.setOutputRate(packet.sampleRate ?? 16000)
+          if (session.signal.aborted) return
+          start = performance.now()
+          state.value = 'live'
+        }
+        break
+      case 'interrupt':
+        audio?.interrupt()
+        live.value = translated.value = ''
+        break
+      case 'thinking':
+        userLine.value = packet.text
+        pose('think1')
+        break
+      case 'text':
+        if (chat.value) {
+          const last = messages.value.at(-1)
+          if (last && !last.me) last.text += packet.delta
+          pin()
+        } else live.value += packet.delta
+        break
+      case 'done':
+        pending.value = false
+        pose(packet.pose)
+        if (chat.value) {
+          const last = messages.value.at(-1)
+          if (last && !last.me) last.text = packet.text
+          clearTimeout(speakEnd)
+          props.actor?.speaking(true)
+          speakEnd = window.setTimeout(() => props.actor?.speaking(false), Math.min(4600, packet.text.length * 90))
+          pin()
+        } else {
+          live.value = packet.text
+          translated.value = packet.translation
+        }
+        break
+      case 'retry':
+        pending.value = false
+        notice.value = packet.message
+        messages.value.pop()
+        const failed = messages.value.pop()
+        if (!draft.value) draft.value = failed?.text || ''
+        pose('wait')
+        break
+      case 'end': fail(packet.message)
+    }
+  }
+  function connect() {
+    const url = new URL('/api/nichika/' + (chat.value ? 'chat' : 'phone'), location.href)
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = socket = new WebSocket(url)
+    ws.binaryType = 'arraybuffer'
+    ws.onmessage = receive
+    ws.onopen = () => {
+      ws.send(JSON.stringify(chat.value ? { ticket } : { ticket, occasion: scene.value }))
+      ticket = ''
+    }
+    ws.onclose = ws.onerror = () => fail('连接已断开，请重新打开')
+    session.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true })
+    const deadline = window.setTimeout(() => { if (!ready.value) fail('连接超时，请稍后再试') }, 18000)
+  }
+
+  async function authorize() {
+    if (!admin.isLoggedIn) return leave()
+    ready.value = false
+    const timeout = window.setTimeout(() => {
+      if (ringing.value) leave()
+      else fail('验证权限超时，请稍后再试')
+    }, 7000)
+    try {
+      const response = await fetch(chat.value ? '/api/nichika/access?mode=chat' : '/api/nichika/access', { method: 'POST', credentials: 'omit',
+        redirect: 'error', headers: { 'X-Admin-Secret': admin.secret }, signal: session.signal })
+      if (!response.ok) throw Error(response.status === 403 ? '请重新登录管理员账户' :
+        response.status === 409 ? '电话占线，请稍后再拨' :
+        response.status === 502 ? '暂时连不上语音服务，可以先用自由聊天' :
+        response.status === 429 ? '今日额度不足或请求过于频繁' : '服务暂不可用，请稍后再试')
+      const data = await response.json()
+      if (session.signal.aborted) return
+      if (!data.ticket) throw Error('暂时不能通话')
+      ticket = data.ticket
+      limit = data.seconds
+      expires = performance.now() + 38000
+      ready.value = true
+    } finally { clearTimeout(timeout) }
+  }
+  async function accept() {
+    if (closed || session.signal.aborted || !admin.isLoggedIn || !ready.value || !['dial', 'incoming'].includes(state.value)) return
+    state.value = 'opening'
+    clearTimeout(ringEnd)
+    try {
+      ready.value = false
+      if (music.isPlaying) {
+        resumeSong = music.currentSong?.filename
+        music.isPlaying = false
+      }
+      audio = new PhoneAudio(chunk => {
+        if (state.value === 'live' && socket?.readyState === 1 && socket.bufferedAmount < 16000) socket.send(chunk)
+      }, fail)
+      await audio.open()
+      // Opening the audio context must stay inside the click. A slow permission
+      // prompt can outlive the preflight ticket. Renew it just before connecting.
+      if (!session.signal.aborted && performance.now() >= expires) await authorize()
+      if (!session.signal.aborted) {
+        ready.value = false
+        connect()
+      }
+    } catch (e) { fail(e instanceof Error ? e.message : '无法打开通话') }
+  }
+  function toggleMic() {
+    micOff.value = !micOff.value
+    audio?.setMuted(micOff.value)
+  }
+
+  watch(() => admin.secret, () => leave())
+  onMounted(async () => {
+    window.addEventListener('pagehide', leave)
+    timer = window.setInterval(() => {
+      time.value = new Date()
+      if (state.value === 'live') {
+        elapsed.value = Math.floor((performance.now() - start) / 1000)
+        if (elapsed.value >= limit) fail('本次通话已到时')
+      }
+    }, 1000)
+    try {
+      await authorize()
+      if (closed || session.signal.aborted || !admin.isLoggedIn) return
+      if (chat.value) {
+        ready.value = false
+        connect()
+      } else if (ringing.value) {
+        if (music.isPlaying) return leave()
+        shown()
+        if (session.signal.aborted) return
+        presented.value = true
+        ringEnd = window.setTimeout(leave, 28000)
+      }
+    } catch (e) {
+      if (ringing.value) return leave()
+      fail(e instanceof Error ? e.message : '通话服务不可用')
+    }
+  })
+  onBeforeUnmount(() => {
+    closed = true
+    window.removeEventListener('pagehide', leave)
+    disconnect()
+  })
+  return { chat, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
+    scene, preview, previewRing, status, duration, live, translated, userLine, notice, micOff, toggleMic, captions, clock }
+}

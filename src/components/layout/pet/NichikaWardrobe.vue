@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { type ObjectDirective, computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Check, Download, X, Shirt, Loader2, HardDriveDownload } from 'lucide-vue-next'
+import { type ObjectDirective, computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Clock3, Check, Download, X, Shirt, Loader2, HardDriveDownload } from 'lucide-vue-next'
 import { available, catalog, wear, type Outfit } from './outfits'
 import type { ActorLook } from '../welcome/actor'
 
 const props = defineProps<{
+  dock?: HTMLElement
   current: string
+  automatic: boolean
   apply: (look: ActorLook, id: string) => void
 }>()
-const emit = defineEmits<{ close: []; mirror: [node: HTMLElement] }>()
+const emit = defineEmits<{ pin: [id: string]; close: []; mirror: [node: HTMLElement] }>()
 const dialog = ref<HTMLDialogElement>()
 const mirror = ref<HTMLElement>()
 const looks = ref<Outfit[]>([])
@@ -46,17 +48,21 @@ function select(value: string) {
 }
 
 async function choose(item: Outfit) {
+  if (closing || disposed) return
   request?.abort()
   request = undefined
   pending.value = message.value = ''
-  if (item === worn.value) return
+  if (item === worn.value) {
+    emit('pin', item.id)
+    return
+  }
   const job = request = new AbortController()
   pending.value = item.id
   percent.value = 0
   const timer = setTimeout(() => job.abort(), 30000)
   try {
     const cached = await wear(item, job.signal, value => { percent.value = value },
-      look => props.apply(look, item.url ? item.id : ''))
+      look => props.apply(look, item.id))
     if (cached && item.url) saved.value.add(item.url)
     if (request !== job) return
     if (!cached) message.value = '已换上，浏览器未能保存这套服装。'
@@ -72,10 +78,56 @@ async function choose(item: Outfit) {
     }
   }
 }
-function close() {
+// The same portrait is teleported into the top layer. Only its transform
+// animates; the WebGL canvas never gets copied or recreated.
+let flight: Animation | undefined
+let closing = false
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+function settle() {
+  flight?.finish()
+}
+function travel(back: boolean) {
+  const figure = mirror.value?.firstElementChild as HTMLElement | null
+  const home = props.dock?.getBoundingClientRect()
+  if (!figure || !home?.height || !figure.animate || document.hidden || reduced.matches) return
+  // If dismissed mid-flight, depart from the current visual position.
+  const from = back ? figure.getBoundingClientRect() : home
+  flight?.cancel()
+  const studio = figure.getBoundingClientRect()
+  if (!studio.height) return
+  const map = (rect: DOMRect) => {
+    const dx = rect.left + rect.width / 2 - studio.left - studio.width / 2
+    return 'translate(' + dx + 'px,' + (rect.top - studio.top) + 'px) scale(' + rect.height / studio.height + ')'
+  }
+  const animation = flight = figure.animate([
+    { transform: map(from) }, { transform: map(back ? home : studio) },
+  ], {
+    duration: back ? 410 : 540,
+    easing: back ? 'cubic-bezier(.38,0,.16,1)' : 'cubic-bezier(.22,.75,.15,1)',
+    fill: 'both',
+  })
+  return animation.finished.catch(() => {}).then(() => {
+    if (flight !== animation || disposed || back) return
+    animation.cancel()
+    flight = undefined
+  })
+}
+// Back/OS close requests can be non-cancelable. Immediately hand the canvas
+// back to its desktop slot if the browser already removed the top layer.
+function onNativeClose() {
+  if (!disposed) emit('close')
+}
+async function close() {
+  if (closing || disposed) return
+  closing = true
   const job = request
   request = undefined
   job?.abort()
+  dialog.value?.classList.remove('ready')
+  dialog.value?.querySelector('.fitting')?.setAttribute('inert', '')
+  const returning = travel(true)
+  if (returning) await returning
+  if (disposed) return
   dialog.value?.close()
   emit('close')
 }
@@ -83,6 +135,13 @@ onMounted(async () => {
   dialog.value!.showModal()
   dialog.value!.focus({ preventScroll: true })
   emit('mirror', mirror.value!)
+  await nextTick()
+  if (disposed || closing) return
+  window.addEventListener('resize', settle)
+  document.addEventListener('visibilitychange', settle)
+  reduced.addEventListener('change', settle)
+  void travel(false)
+  dialog.value!.classList.add('ready')
   if (typeof IntersectionObserver !== 'undefined') {
     thumbnails = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -96,7 +155,7 @@ onMounted(async () => {
   try {
     const list = await catalog()
     const found = await available(list)
-    if (disposed) return
+    if (disposed || closing) return
     saved.value = found
     looks.value = list
   } catch {
@@ -105,6 +164,10 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('resize', settle)
+  document.removeEventListener('visibilitychange', settle)
+  reduced.removeEventListener('change', settle)
+  flight?.cancel()
   thumbnails?.disconnect()
   request?.abort()
   request = undefined
@@ -114,48 +177,55 @@ onBeforeUnmount(() => {
 
 <template>
   <dialog class="closet" ref="dialog" aria-labelledby="closet-title" @cancel.prevent="close"
-    @click.self="close" @contextmenu.prevent>
-    <section class="fitting">
-      <div class="collection">
-        <header>
-          <div class="label"><Shirt :size="20" /> NICHIKA <span>/</span> WARDROBE</div>
-          <h2 id="closet-title">日花的衣橱 <small v-if="looks.length">{{ group.length }} 套</small></h2>
-          <div class="filters" role="group" aria-label="服装分类">
-            <button v-for="[id, label] in filters" :key="id" type="button"
-              :aria-pressed="filter === id" @click="select(id)">{{ label }}</button>
+    @keydown.esc.prevent.stop="close" @close="onNativeClose" @click.self="close" @contextmenu.prevent>
+    <div class="frame">
+      <section class="fitting">
+        <div class="collection">
+          <header>
+            <div class="label"><Shirt :size="20" /> NICHIKA <span>/</span> WARDROBE</div>
+            <h2 id="closet-title">日花的衣橱 <small v-if="looks.length">{{ group.length }} 套</small></h2>
+            <div class="filters" role="group" aria-label="服装分类">
+              <button v-for="[id, label] in filters" :key="id" type="button"
+                :aria-pressed="filter === id" @click="select(id)">{{ label }}</button>
+            </div>
+          </header>
+          <div class="rack" ref="rack">
+            <button v-for="item in group" :key="item.id" type="button" class="look"
+              :aria-pressed="item === worn" :aria-busy="pending === item.id"
+              :aria-label="item.name + (item === worn ? '，穿着中' : ready(item) ? '，换上' : '，下载并换上')"
+              :title="item.name + (ready(item) ? '' : ' · ' + Math.ceil(item.bytes/1024) + ' KiB')"
+              @click="choose(item)">
+              <span class="photo"><img v-thumb="item.thumb" decoding="async" width="110" height="220" alt="" draggable="false"></span>
+              <span class="badge" v-if="item === worn"><Check :size="14" :stroke-width="3" /></span>
+              <span class="badge" v-else-if="item.id === pending"><Loader2 class="loading" :size="14" /></span>
+              <span class="badge" v-else-if="!ready(item)"><Download :size="14" /></span>
+              <span class="name">{{ item.name }}</span>
+              <span v-if="pending === item.id" class="progress" role="progressbar" aria-label="下载进度"
+                :aria-valuenow="percent"><i :style="{width: percent + '%'}" /></span>
+            </button>
+            <p v-if="looks.length && !group.length" class="empty">还没有下载服装</p>
           </div>
-        </header>
-        <div class="rack" ref="rack">
-          <button v-for="item in group" :key="item.id" type="button" class="look"
-            :aria-pressed="item === worn" :aria-busy="pending === item.id"
-            :aria-label="item.name + (item === worn ? '，穿着中' : ready(item) ? '，换上' : '，下载并换上')"
-            :title="item.name + (ready(item) ? '' : ' · ' + Math.ceil(item.bytes/1024) + ' KiB')"
-            @click="choose(item)">
-            <span class="photo"><img v-thumb="item.thumb" decoding="async" width="110" height="220" alt="" draggable="false"></span>
-            <span class="badge" v-if="item === worn"><Check :size="14" :stroke-width="3" /></span>
-            <span class="badge" v-else-if="item.id === pending"><Loader2 class="loading" :size="14" /></span>
-            <span class="badge" v-else-if="!ready(item)"><Download :size="14" /></span>
-            <span class="name">{{ item.name }}</span>
-            <span v-if="pending === item.id" class="progress" role="progressbar" aria-label="下载进度"
-              :aria-valuenow="percent"><i :style="{width: percent + '%'}" /></span>
-          </button>
-          <p v-if="looks.length && !group.length" class="empty">还没有下载服装</p>
+          <footer aria-live="polite">
+            <button type="button" class="clock" :aria-pressed="automatic" :disabled="!!pending || !worn"
+              title="只使用已下载的服装，点选款式可固定穿着"
+              @click="emit('pin', automatic ? worn!.id : '')">
+              <Clock3 :size="15" /> 随时间换装
+            </button>
+            <HardDriveDownload :size="15" />
+            <span v-if="pending">正在换装 · {{ percent }}%</span>
+            <span v-else>{{ message || (automatic ? '关上衣橱后，只自动换上已下载的款式' : '已固定穿着，服装保存在此浏览器') }}</span>
+          </footer>
         </div>
-        <footer aria-live="polite">
-          <HardDriveDownload :size="15" />
-          <span v-if="pending">正在换装 · {{ percent }}%</span>
-          <span v-else>{{ message || '点选后换上，已下载的服装保存在此浏览器' }}</span>
-        </footer>
-      </div>
-      <div class="studio">
-        <div class="caption" aria-live="polite" v-if="worn">
-          <span>{{ worn.category === 'daily' ? 'DAILY' : 'STAGE' }} &nbsp; / &nbsp; {{ String(looks.indexOf(worn) + 1).padStart(2, '0') }}</span>
-          <strong>{{ worn.name }}</strong>
+        <div class="studio">
+          <div class="caption" aria-live="polite" v-if="worn">
+            <span>{{ worn.category === 'daily' ? 'DAILY' : 'STAGE' }} &nbsp; / &nbsp; {{ String(looks.indexOf(worn) + 1).padStart(2, '0') }}</span>
+            <strong>{{ worn.name }}</strong>
+          </div>
+          <button type="button" class="close" aria-label="关闭衣橱" @click="close"><X :size="19" /></button>
         </div>
-        <div class="mirror" ref="mirror" aria-hidden="true" />
-        <button type="button" class="close" aria-label="关闭衣橱" @click="close"><X :size="19" /></button>
-      </div>
-    </section>
+      </section>
+      <div class="mirror" ref="mirror" aria-hidden="true" />
+    </div>
   </dialog>
 </template>
 
@@ -172,16 +242,16 @@ onBeforeUnmount(() => {
   --light: #fffaf1;
   position: fixed;
   inset: 0;
-  margin: auto;
+  margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 23px;
-  background: var(--panel);
+  border: 0;
+  background: transparent;
   color: var(--ink);
-  width: min(960px, 92vw);
-  height: min(660px, 87dvh);
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
   overflow: hidden;
-  box-shadow: 0 20px 68px #130b2338;
   user-select: none;
   outline: none;
 }
@@ -196,10 +266,27 @@ onBeforeUnmount(() => {
   --wall: #383040;
   --light: #8b707f;
 }
-.closet::backdrop { background: #10132180; backdrop-filter: blur(9px); }
-.closet[open] { animation: arrive .28s ease-out; }
-@keyframes arrive { from { opacity: 0; translate: 0 8px } }
-.fitting { display: grid; height: 100%; grid-template-columns: 54% 46%; }
+.closet[open] { display: grid; place-items: center; }
+.closet::backdrop {
+  background: #10132180;
+  backdrop-filter: blur(9px);
+  opacity: 0;
+  transition: opacity .3s;
+}
+.closet.ready::backdrop { opacity: 1; }
+.frame { position: relative; width: min(960px, 92vw); height: min(660px, 87dvh); }
+.fitting {
+  display: grid; height: 100%; grid-template-columns: 54% 46%;
+  border: 1px solid var(--line);
+  border-radius: 23px;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 20px 68px #130b2338;
+  opacity: 0;
+  transition: opacity .24s ease-out;
+  pointer-events: none;
+}
+.ready .fitting { opacity: 1; transition: opacity .34s .075s ease-out; pointer-events: auto; }
 .collection { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 header { padding: 26px 26px 0; }
 .label, .caption span { color: var(--accent); font: 600 10px/1.4 ui-monospace, monospace; letter-spacing: .18em; }
@@ -241,6 +328,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @keyframes spin { to { transform: rotate(360deg) } }
 .empty { grid-column: 1/-1; text-align:center; padding-top: 3em; color: var(--sub); }
 footer { display: flex; gap: 9px; align-items: center; padding: 14px 26px; border-top: 1px solid var(--line); font-size: 12px; color: var(--sub); }
+.clock {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; margin-right: 4px;
+  border-radius: 99px; border: 1px solid var(--line); padding: 5px 10px;
+}
+.clock[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent); }
+.clock[aria-pressed="true"]::after { content: '✓'; }
+.clock:disabled { opacity: .55; }
 .studio {
   overflow: hidden; position: relative;
   background: radial-gradient(ellipse at 44% 66%,var(--light),transparent 74%),
@@ -248,7 +342,7 @@ footer { display: flex; gap: 9px; align-items: center; padding: 14px 26px; borde
     var(--wall);
 }
 .studio::before { content:''; position:absolute; inset: 7% 8% -10%; border-radius: 50% 50% 0 0/35% 35% 0 0; border: 1px solid #fff6; box-shadow: 0 0 60px #fff2; }
-.mirror { position: absolute; inset: 12% 0 0; pointer-events: none; }
+.mirror { position: absolute; inset: 12% 0 1px 54%; pointer-events: none; }
 .close { right: 18px; top: 18px; width: 36px; height: 36px; }
 .caption { position:absolute; top: 23px; left: 24px; max-width: calc(100% - 85px); color: #362133; }
 .dark .caption { color: #fff7f8; }
@@ -265,5 +359,5 @@ footer { display: flex; gap: 9px; align-items: center; padding: 14px 26px; borde
   .caption strong { font-size: 15px; }
   .mirror { top: 17%; }
 }
-@media (prefers-reduced-motion:reduce) { .closet[open], .loading, .photo img { animation:none; transition:none; } }
+@media (prefers-reduced-motion:reduce) { .closet::backdrop, .closet .fitting, .loading, .photo img { animation:none; transition:none; } }
 </style>

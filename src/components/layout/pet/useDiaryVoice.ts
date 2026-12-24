@@ -5,6 +5,14 @@ import type { DiaryPage } from '@/api/diary'
 import { panelSpeaker } from './usePanelSpeaker'
 
 let nextAttempt = 0
+const quietLines = [
+  '等一下，这页我还想再看一会儿。',
+  '嗯……先陪你把这一页看完吧。',
+  '记下来的事，过一阵再看，感觉会不一样吧？',
+]
+function validLine(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 50 && !!value.trim()
+}
 
 export function useDiaryVoice(reading: () => DiaryPage | null) {
   const speaker = computed(() => panelSpeaker.value?.panel()?.dataset.petPanel === 'diary'
@@ -58,8 +66,14 @@ export function useDiaryVoice(reading: () => DiaryPage | null) {
           return
         }
         if (response.status !== 200) return
-        const line = (await response.json()).lines?.[pet]
-        if (typeof line === 'string' && line.length <= 50 && available() &&
+        const { lines } = await response.json()
+        let line: unknown = lines?.[pet]
+        // Only fill the gap in a valid legacy response. Stay quiet on HTTP
+        // errors, malformed data, disabled AI or a changed reading session.
+        if (pet === 'nichika' && !validLine(line) && validLine(lines?.static) && validLine(lines?.live2d)) {
+          line = quietLines[Math.floor(Math.random() * quietLines.length)]
+        }
+        if (validLine(line) && available() &&
             bubble.revision.value === revision && bubble.say(line, true, true)) spoken = bubble.revision.value
       } catch { /* Reading works without AI. */ }
     }

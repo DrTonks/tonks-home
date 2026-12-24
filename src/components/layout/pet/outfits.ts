@@ -1,5 +1,6 @@
-// Only this module reads the local outfit preference. No visitor data leaves
+// The wardrobe stores only downloaded outfit packages. No visitor data leaves
 // the browser. Versioned URLs avoid reusing an old rig with a newer texture.
+import { outfitCache, wardrobeTime } from './useOutfitClock'
 import { decodeTexture, defaultLook, type ActorLook } from '../welcome/actor.js'
 
 export type Outfit = {
@@ -11,13 +12,35 @@ export type Outfit = {
   bytes: number
 }
 
-const cacheName = 'tonks-nichika-v1'
+// Stable for the local day. A matching outfit takes priority over the
+// category, but a newly added look can participate without changing this list.
+const hours = {
+  morning: /制服|学院|运动|训练|夹克|条纹/,
+  afternoon: /午后|假日|茶会|店员|咖啡|贝雷|夏日|汽水/,
+  evening: /落日|舞曲|星空|协奏|节拍|舞台/,
+  night: /居家|开衫|针织|月光|午夜|夜色/,
+} as const
+export function pickForTime(items: Outfit[], saved: Set<string>, now: Date) {
+  const outfits = items.filter(item => item.url && saved.has(item.url))
+  if (!outfits.length) return
+  const { slot } = wardrobeTime(now)
+  if (now.getMonth() === 11 && [24, 25].includes(now.getDate())) {
+    const christmas = outfits.find(item => /圣夜|铃音/.test(item.name))
+    if (christmas) return christmas
+  }
+  const preferred = outfits.filter(item => hours[slot].test(item.name))
+  const group = outfits.filter(item => item.category === (slot === 'evening' ? 'stage' : 'daily'))
+  const choices = preferred.length ? preferred : group.length ? group : outfits
+  const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() - (now.getHours() < 6 ? 1 : 0)) / 86400000
+  return choices[(day + Object.keys(hours).indexOf(slot)) % choices.length]
+}
+
 export async function catalog(): Promise<Outfit[]> {
   return (await import('@/data/nichika-outfits.json')).default
 }
 
 async function localCache() {
-  try { return await caches.open(cacheName) }
+  try { return await caches.open(outfitCache) }
   catch { return undefined }
 }
 

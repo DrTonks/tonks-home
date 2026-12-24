@@ -1,0 +1,129 @@
+// Run against a local pnpm dev server. The throwaway context only uses local assets.
+import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
+import { readFile } from 'node:fs/promises'
+const runtime = process.env.PLAYWRIGHT_MODULE_PATH
+const { chromium } = await import(runtime ? pathToFileURL(runtime).href : 'playwright')
+const origin = new URL(process.argv[2] ?? 'http://127.0.0.1:5173').origin
+assert.ok(['localhost', '127.0.0.1'].includes(new URL(origin).hostname))
+const policy = await readFile(new URL('../src/lib/welcomePolicy.ts', import.meta.url), 'utf8')
+const version = policy.match(/WELCOME_VERSION\s*=\s*['"]([^'"]+)/)?.[1]
+assert.ok(version)
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--enable-unsafe-swiftshader'] })
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 850 } })
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', route => {
+    const u = new URL(route.request().url())
+    if (u.origin !== origin) return route.abort()
+    if (/^\/(api|music|community)\//.test(u.pathname)) {
+      return route.fulfill({ json: { data: [], items: [], code: 0, music: [] } })
+    }
+    return route.continue()
+  })
+  await page.addInitScript(version => {
+    localStorage.setItem('pet_active_type', 'nichika')
+    localStorage.setItem('home_expanded', '1')
+    localStorage.setItem('welcome_shown_version', version)
+  }, version)
+  // Install the local WebSocket stub before the page initializes.
+  let hangups = 0
+  await page.routeWebSocket('**/api/nichika/phone', ws => {
+    ws.onMessage(data => {
+      if (typeof data !== 'string') return
+      assert.equal(JSON.parse(data).ticket, 'local-test-ticket')
+      ws.send(JSON.stringify({ type: 'ready', sampleRate: 16000 }))
+    })
+    ws.onClose(() => { hangups++ })
+  })
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  const pet = page.locator('.nichika-pet .figure')
+  const dialog = page.locator('.closet[open]')
+  const menu = async name => {
+    await pet.click({ button: 'right', force: true })
+    await page.getByRole('button', { name, exact: true }).click()
+  }
+  await pet.locator('.drawn').waitFor()
+  await page.waitForTimeout(680)
+  await page.evaluate(() => {
+    window.portrait = document.querySelector('.figure .drawn')
+    window.gaps = 0
+    window.arms = []
+    const proto = window.spine.AnimationState.prototype
+    // Record what actually plays, including queued relays and idle loops.
+    const original = proto.setCurrent
+    proto.setCurrent = function(index, current, interrupt) {
+      if (index === 0) window.arms.push(current.animation.name)
+      return original.call(this, index, current, interrupt)
+    }
+    function inspect() {
+      if (!window.portrait.isConnected || !window.portrait.clientHeight ||
+        document.querySelectorAll('.portrait canvas').length !== 1) window.gaps++
+      requestAnimationFrame(inspect)
+    }
+    inspect()
+  })
+  await menu('移到左侧')
+  await page.waitForFunction(() => window.arms.join('/').includes('smile1/arm_down/wait'), null,
+    { timeout: 7000 }).catch(async e => {
+      console.error('Body animation sequence:', await page.evaluate(() => window.arms))
+      throw e
+    })
+  const dock = await pet.locator('.drawn').boundingBox()
+  assert.ok(dock && dock.x < 200)
+  await menu('打开衣橱')
+  await dialog.locator('.mirror .drawn').waitFor()
+  await page.waitForTimeout(65)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await menu('打开衣橱')
+  await dialog.locator('.mirror .drawn').waitFor()
+  await page.waitForTimeout(650)
+  const fitting = await dialog.locator('.mirror .drawn').boundingBox()
+  assert.ok(fitting && fitting.x > dock.x + 400)
+  await page.getByRole('button', { name: '关闭衣橱', exact: true }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.deepEqual(await pet.locator('.drawn').boundingBox(), dock)
+  assert.equal(await page.evaluate(() => window.gaps), 0)
+
+  // Exercise the real dialog, worklet and teardown. Neither a real device
+  // nor a provider connection is used, including in the native-close path.
+  await page.route(origin + '/api/nichika/access', route =>
+    route.fulfill({ json: { ticket: 'local-test-ticket', seconds: 300 } }))
+  await page.evaluate(() => {
+    localStorage.setItem('admin_secret', 'local-test-only')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'admin_secret' }))
+    window.silentSource = new AudioContext()
+    navigator.mediaDevices.getUserMedia = async () => {
+      const { stream } = window.silentSource.createMediaStreamDestination()
+      window.testMic = stream.getAudioTracks()[0]
+      return stream
+    }
+  })
+  const phone = page.locator('dialog.phone-layer')
+  for (const how of ['native', 'keyboard']) {
+    await menu('视频电话')
+    await phone.getByRole('button', { name: '拨打', exact: true }).click()
+    await phone.getByRole('button', { name: '静音', exact: true, disabled: false }).waitFor({ timeout: 6000 })
+    assert.equal(await page.evaluate(() => window.testMic.readyState), 'live')
+    await phone.getByRole('button', { name: 'AI 说明' }).click()
+    if (how === 'native') {
+      await phone.evaluate(dialog => dialog.close())
+    } else {
+      await page.keyboard.press('Escape')
+      assert.equal(await phone.getByRole('button', { name: 'AI 说明' }).getAttribute('aria-expanded'), 'false')
+      assert.equal(await page.evaluate(() => window.testMic.readyState), 'live')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+    }
+    await phone.waitFor({ state: 'detached', timeout: 2500 })
+    assert.equal(await page.evaluate(() => window.testMic.readyState), 'ended')
+    assert.equal(await pet.locator('.drawn').evaluate(canvas => canvas === window.portrait), true)
+  }
+  assert.equal(hangups, 2)
+  await page.evaluate(() => window.silentSource.close())
+  assert.deepEqual(errors, [])
+  console.log('Nichika: arm relay, wardrobe return, double Esc and phone hangup passed')
+} finally { await browser.close() }

@@ -54,6 +54,19 @@ export default defineConfig(({ mode, command }) => {
           target: articleIndexTarget,
           changeOrigin: true,
         },
+        // Dedicated loopback service. Do not forward microphone traffic to the regular API.
+        '/api/nichika/': {
+          target: 'http://127.0.0.1:9017',
+          ws: true,
+          changeOrigin: false,
+          bypass(req) {
+            if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return false
+          },
+          configure(proxy) {
+            proxy.on('proxyReq', req => req.removeHeader('cookie'))
+            proxy.on('proxyReqWs', req => req.removeHeader('cookie'))
+          },
+        },
         // 开发环境代理到 sleepy 后端
         '/api': {
           target: apiTarget,

@@ -11,7 +11,7 @@ import { usePetReactions } from '@/composables/usePetReactions'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
-import { petSwitchItems } from './pet/switchItems'
+import { balanceItem, petSwitchItems } from './pet/switchItems'
 import {
   InfoFilled,
   Monitor,
@@ -67,6 +67,7 @@ type Live2DDialogue = {
   question_replies: Record<string, string[]>
 }
 const dl = dialogue as unknown as Live2DDialogue
+const emit = defineEmits<{ balances: [] }>()
 
 const petEnv = usePetEnvStore()
 const adminStore = useAdminStore()
@@ -275,6 +276,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
     },
     ...(adminStore.isLoggedIn
       ? [
+          balanceItem(() => emit('balances')),
           {
             label: '推荐收件箱',
             icon: MessageBox,

@@ -10,6 +10,19 @@
 - 减少动态或省流量时先显示静态图。主动打开衣橱可加载模型。减少动态模式下不持续播放动作。
 - 前台上限 60 fps。以 1.5 秒为观察窗口，持续低于 46 次浏览器绘制回调每秒时限制为 30 fps，连续两个窗口恢复到 55 以上再提高上限。后台停止渲染。动画进度使用实际经过的时间。
 
+## 动作与验证
+
+- 说话使用模型各表情自带的嘴部动作。录音只判断短暂停顿与说话结束。唱歌时嘴部骨骼的本地 X 轴控制张口高度，保留原图宽度。口型策略见 [mouthMotion.ts](../welcome/mouthMotion.ts)。
+- 抬手姿势回到待机时，先读取当前动作的 relay 事件，走完对应的放手动作。直接混合到 wait 会使抬起和垂下两套袖子同时半透明。同步博客公告的渲染器时，从博客项目运行 `node scripts/sync-welcome-actor.mjs ../tonks-home`。
+- 衣橱和桌面共用一块画布。打开后从原槽位移入试衣区，返回时重新测量槽位。中途关闭取当前渲染位置，减少动态效果时直接切换。
+- 启动本地开发服务后运行 `node scripts/test-nichika-browser.mjs http://127.0.0.1:5173`。使用临时 Edge 和 Playwright，可用 PLAYWRIGHT_MODULE_PATH 指向本机 Playwright 的 index.mjs。
+
+## 按时间换装
+
+未固定穿着时，按浏览器本地时间在 6、12、18、22 点选早晨、午后、傍晚或夜间服装。优先选缓存里符合主题的款式，12 月 24 日和 25 日优先圣诞装。未下载任何服装时穿校服。唱歌、通话、打开弹窗或拖动时等空闲再换。选中具体服饰即固定，想恢复时在衣橱里选自动模式。清除缓存后不会重新下载。
+
+选款规则位于 [outfits.ts](./outfits.ts)，时段和调度位于 [useOutfitClock.ts](./useOutfitClock.ts)。调度使用下一次时段边界的单次定时器，回到前台时再校对。
+
 ## 维护服装
 
 日常构建使用已提交的资源，无需安装打包工具或保留原始目录。新增服装时，在 [prepare-outfits.mjs](../../../../scripts/prepare-outfits.mjs) 的名称表添加对应目录 ID 和展示名，保留第一项默认校服。准备素材时使用 sharp 0.34.x，然后在主页仓库根目录运行以下命令。第二个路径用于从其他目录读取已安装的 sharp，也可以在本地可解析 sharp 时省略。
@@ -20,6 +33,12 @@ pnpm exec vitest run src/components/layout/pet/outfits.test.ts
 ```
 
 检查脚本报告的旧文件，确认不再引用后再清理。把生成清单 `src/data/nichika-outfits.json` 与 `public/assets/nichika/` 下新增文件一起提交。每个包由四字节小端压缩段长度、gzip 压缩的骨骼与图集 JSON、WebP 纹理组成，文件名取自内容摘要。打包脚本从默认校服提取需要保留的动作和过渡。若增加动作，也要更新默认资源。
+
+## 管理员自由聊天和视频电话
+
+先按 sleepy 仓库的 `nichika_call/README.md` 启动本机服务，再在主页运行 `pnpm dev`。使用 localhost 或 127.0.0.1 进入桌面版，登录管理员后切到日花，右击打开「自由聊天」或「视频电话」，在拨号页点「预览来电」检查接听和拒接的布局。预览不消耗当天的主动来电次数，点击接听或拨打会开启真实付费会话。密钥只配置在后端。
+
+来电日期和优先级由 [occasions.ts](./phone/occasions.ts) 控制。测试命令为 `pnpm exec vitest run src/components/layout/pet/phone`，不会使用麦克风或调用付费 API。生产构建对管理员开启，设置 `VITE_NICHIKA_CONNECT=false` 可关掉入口。生产代理由后端 `pnpm ship --nichika` 安装。三位桌宠的管理员菜单都可查模型余额，语音和只读余额密钥分别配置在后端。
 
 ## 发布前检查
 

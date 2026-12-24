@@ -5,7 +5,8 @@
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
-import { defineAsyncComponent, h, ref, onMounted, onBeforeUnmount } from 'vue'
+import { defineAsyncComponent, h, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useAdminStore } from '@/stores/admin'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
@@ -13,6 +14,14 @@ import Live2DPet from './Live2DPet.vue'
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
+const admin = useAdminStore()
+// Keep the dialog chunk out of the initial download, even for administrators.
+const BalanceDialog = defineAsyncComponent(() => import('./pet/BalanceDialog.vue'))
+const balancesOpen = ref<boolean>()
+function showBalances() {
+  if (admin.isLoggedIn && !petEnv.dialogActive) balancesOpen.value = true
+}
+watch(() => admin.secret, () => { balancesOpen.value = undefined }, { flush: 'sync' })
 // Watch only portal roots, including exit transitions and stacked dialogs.
 // Do not observe the changing DOM inside a dialog (lyrics, lists, etc.).
 const syncDialog = () => {
@@ -80,18 +89,20 @@ function onRage() { emit('rage') }
       <DesktopPet
         v-if="petEnv.activePetType === 'static'"
         ref="desktopPetRef"
+        @balances="showBalances"
         @rage="onRage"
         @rage-start="onRageStart"
       />
     </Transition>
 
     <Transition name="pet-fade">
-      <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" />
+      <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" @balances="showBalances" />
     </Transition>
     <Transition name="pet-fade">
-      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" />
+      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" @balances="showBalances" />
     </Transition>
   </div>
+  <BalanceDialog v-if="admin.isLoggedIn && balancesOpen !== undefined" v-model:open="balancesOpen" />
 </template>
 
 <style scoped>

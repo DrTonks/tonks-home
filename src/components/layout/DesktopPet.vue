@@ -18,7 +18,7 @@ import { usePetReactions } from '@/composables/usePetReactions'
 import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
-import { petSwitchItems } from './pet/switchItems'
+import { balanceItem, petSwitchItems } from './pet/switchItems'
 import {
   Switch,
   InfoFilled,
@@ -48,7 +48,7 @@ import { useSpecialDate } from '@/composables/useSpecialDate'
 import { useWeatherVisitor, type WeatherIcon } from '@/composables/useWeatherVisitor'
 import WeatherBubble from './pet/WeatherBubble.vue'
 
-const emit = defineEmits<{ rage: []; rageStart: [] }>()
+const emit = defineEmits<{ rage: []; rageStart: []; balances: [] }>()
 const state = createPetState()
 let disposed = false
 const petRef = ref<HTMLElement | null>(null)
@@ -578,6 +578,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
     },
   })
   if (adminStore.isLoggedIn) {
+    items.push(balanceItem(() => emit('balances')))
     items.push({
       label: '推荐收件箱',
       icon: MessageBox,

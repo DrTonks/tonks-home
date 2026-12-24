@@ -10,8 +10,10 @@ export function nichikaLayout(width: number, height: number, horizontal: number,
   const gap = width * (compact ? .44 : .4) - cardWidth
   const beside = (gap + 12) / .33
   const below = compact ? height * .58 + 82 : height * .55 + 100
-  const h = Math.round(Math.min(height * .87, width * .95, 960, Math.max(beside, below)))
-  const w = Math.round(h * .37)
+  // Keep the hit area anchored to the viewport. The last 4% of the standing
+  // portrait extends below the screen so the cropped legs end cleanly.
+  const h = Math.round(Math.min(height * .87, width * .95, 960, Math.max(beside, below)) * .885)
+  const w = Math.round(h * 1.04 * .37)
   const right = horizontal >= .5
   const room = (width - panel) / 2
   const x = horizontal * (width - w)

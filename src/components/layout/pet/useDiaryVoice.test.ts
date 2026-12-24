@@ -10,7 +10,9 @@ const host = createRenderer<object, object>({
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
-it.each(['static', 'live2d', 'nichika'] as const)('waits for visible reading and picks only the current %s line once', async pet => {
+it.each(['static', 'live2d', 'nichika', 'legacy', 'unavailable', 'malformed', 'interrupted'] as const)(
+  'waits for visible reading and picks the right line for %s', async scenario => {
+  const pet = scenario === 'static' || scenario === 'live2d' ? scenario : 'nichika'
   // Each session has a global cooldown shared by all personas.
   vi.resetModules()
   vi.stubEnv('VITE_API_TARGET', 'https://example.org')
@@ -24,7 +26,15 @@ it.each(['static', 'live2d', 'nichika'] as const)('waits for visible reading and
   const say = vi.fn(() => true)
   const hide = vi.fn()
   const bubble = { visible: ref(false), revision: ref(0), say, hide } as unknown as SpeechBubbleApi
-  const request = vi.fn().mockResolvedValue({ status: 200, json: async () => ({ lines }) })
+  const request = vi.fn().mockResolvedValue({
+    status: scenario === 'unavailable' ? 204 : 200,
+    json: async () => {
+      if (scenario === 'malformed') return {}
+      if (scenario === 'interrupted') bubble.revision.value++
+      if (scenario === 'legacy' || scenario === 'interrupted') return { lines: { ...lines, nichika: '  ' } }
+      return { lines }
+    },
+  })
   vi.stubGlobal('fetch', request)
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout }))
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }))
@@ -46,8 +56,13 @@ it.each(['static', 'live2d', 'nichika'] as const)('waits for visible reading and
     expect(request).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(request).toHaveBeenCalledWith('/api/pet/diary/2026-12-07', expect.objectContaining({ body: '{"revision":3}' }))
+    if (scenario === 'malformed' || scenario === 'unavailable' || scenario === 'interrupted') {
+      expect(say).not.toHaveBeenCalled()
+      expect(request).toHaveBeenCalledOnce()
+      return
+    }
     expect(say).toHaveBeenCalledOnce()
-    expect(say).toHaveBeenCalledWith(lines[pet], true, true)
+    expect(say).toHaveBeenCalledWith(scenario === 'legacy' ? expect.stringMatching(/页|记下来/) : lines[pet], true, true)
     const first = entry.value
     entry.value = { ...first, day: '2026-12-09' }
     await nextTick()
