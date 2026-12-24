@@ -1,11 +1,12 @@
 // Run locally after changing a take: FFMPEG=/path/to/ffmpeg node scripts/prepare-welcome-voice.mjs
 // Originals stay in ignored .tmp/. Publish only the processed MP3 and its mouth track.
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
-const originals = fileURLToPath(new URL('../.tmp/welcome-voice/', import.meta.url))
+const originals = process.env.WELCOME_TAKES_DIR || fileURLToPath(new URL('../.tmp/welcome-voice/', import.meta.url))
 const output = fileURLToPath(new URL('../src/assets/welcome-voice/', import.meta.url))
 const cues = JSON.parse(await readFile(join(output, 'cues.json'), 'utf8'))
 const clips = process.argv.length > 2 ? process.argv.slice(2) : cues
@@ -36,7 +37,9 @@ function mouthTrack(data) {
 // Delaying play() alone would leave a sleeping device asleep.
 const lead = Buffer.alloc(44100 * 2 * 350 / 1000)
 for (const name of clips) {
-  const source = pcm(join(originals, name + '.mp3'), 44100)
+  // Prefer lossless takes; keep the original MP3 workflow for existing lines.
+  const wav = join(originals, name + '.wav')
+  const source = pcm(existsSync(wav) ? wav : join(originals, name + '.mp3'), 44100)
   const dest = join(output, name + '.mp3')
   ffmpeg(['-y', '-f', 's16le', '-ar', '44100', '-ac', '1', '-i', 'pipe:0',
     '-c:a', 'libmp3lame', '-b:a', '96k', dest], Buffer.concat([lead, source]))

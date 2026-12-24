@@ -320,7 +320,7 @@
   color: color-mix(in srgb, var(--ink) 78%, transparent);
 }
 .blog:hover { text-decoration: underline; }
-.weather-source {
+.speech-note {
   position: absolute;
   left: clamp(28px,3.3vw,58px);
   bottom: 12px;
@@ -329,6 +329,8 @@
   line-height: 1.4;
   pointer-events: none;
 }
+.voice-hint { color: #1d629a; }
+.dark .voice-hint { color: var(--light); }
 .welcome:focus { outline: none; }
 @media (height < 520px) {
   .welcome { --edge: 12px; --box: 136px; }
@@ -339,14 +341,14 @@
   .choices button { padding-block: 3px; }
   .line { font-size: 16px; line-height: 1.45; }
   .choice-info { bottom: var(--edge); }
-  .weather-source { bottom: 4px; font-size: 12px; }
+  .speech-note { bottom: 4px; font-size: 12px; }
   .advance { bottom: 6px; }
 }
 @media (height < 415px) {
   .welcome { --box: clamp(88px, 50dvh - 70px, 136px); }
   .speech:not(.final) { padding-block: 16px 10px; }
   .speech.final { height: 136px; }
-  .speech.weather { height: auto; min-height: var(--box); padding-block: 20px 22px; }
+  .speech.with-note { height: auto; min-height: var(--box); padding-block: 20px 22px; }
 }
 @media (height < 400px) {
   .skip { left: 3vw; right: auto; }

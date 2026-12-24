@@ -16,29 +16,33 @@ export function isWelcomePreview() {
 export function shouldShowWelcome() {
   if (!isDesktopWelcome()) return false
   if (isWelcomePreview()) return true
-  try {
-    if (localStorage.getItem(WELCOME_LS_KEY) === WELCOME_VERSION) return false
-  } catch { /* The shared notice can still settle the question. */ }
-  if (readSharedCookie('tonks_notice') !== WELCOME_VERSION) return true
-  markSeen()
-  return false
+  // The blog has a short consent prompt, not the homepage tour.
+  try { return localStorage.getItem(WELCOME_LS_KEY) !== WELCOME_VERSION }
+  catch { return true }
 }
 
-function markSeen() {
+// readSharedCookie also requires an explicit tonks_consent=allow.
+export function hasWelcomeConsent() {
+  return !isWelcomePreview() && readSharedCookie('tonks_notice') === WELCOME_VERSION
+}
+
+export function markWelcomeSeen() {
   try { localStorage.setItem(WELCOME_LS_KEY, WELCOME_VERSION) } catch { /* Current visit only. */ }
 }
 
-// The loading screen and router share a single bounded check. A positive
-// answer records only the notice version, never a cookie preference.
+// Keep the existing no-cookie path for a blog refusal. An acknowledgement
+// from the bridge alone never grants sharing or reopens a declined prompt.
 let peerCheck: Promise<boolean> | undefined
 export async function resolveWelcome(refresh = false): Promise<boolean> {
   if (!shouldShowWelcome()) return false
-  if (isWelcomePreview()) return true
+  if (isWelcomePreview() || hasWelcomeConsent()) return true
   if (refresh || !peerCheck) {
     peerCheck = seenOnPeer(WELCOME_VERSION).catch(() => false)
   }
-  if (await peerCheck) {
-    markSeen()
+  const peerSeen = await peerCheck
+  // Consent may have changed in another tab while the iframe was loading.
+  if (peerSeen && !hasWelcomeConsent()) {
+    markWelcomeSeen()
     return false
   }
   return shouldShowWelcome()

@@ -1,5 +1,6 @@
 import { createVoiceOutput } from './voiceOutput'
 import { sampleMouth } from '@/lib/lip-sync'
+import { lines } from './lines'
 
 // Production uses content-hashed MP3s and inlines the small 24 Hz mouth tracks.
 const files: Record<string, string> = import.meta.env.WELCOME_CLIPS
@@ -39,10 +40,10 @@ type Clip = ReturnType<typeof requestClip>
 let opening: Clip | undefined
 
 export function primeWelcomeVoice() {
-  if (mayPrefetch()) opening ??= requestClip('hello', 'low')
+  if (mayPrefetch()) opening ??= requestClip(lines[0].cue, 'low')
 }
 
-export function createWelcomeVoice() {
+export function createWelcomeVoice(events: { blocked?: (value: boolean) => void; ended?: () => void } = {}) {
   const output = createVoiceOutput()
   // Fallback for missing Web Audio, unsupported decoding or blocked contexts.
   const media = new Audio()
@@ -54,6 +55,23 @@ export function createWelcomeVoice() {
   let finished = true
   let muted = false
   let disposed = false
+  let blocked = false
+  let triedOpening = false
+  // Keep this for the whole notice, including mute/resume and revisiting page one.
+  let openingStarted = false
+
+  function setBlocked(value: boolean) {
+    if (blocked === value) return
+    blocked = value
+    events.blocked?.(value)
+  }
+
+  function finish(clip: Clip) {
+    if (current !== clip || finished) return
+    finished = true
+    setBlocked(false)
+    events.ended?.()
+  }
 
   function stop() {
     output.stop()
@@ -61,6 +79,8 @@ export function createWelcomeVoice() {
     current = undefined
     finished = true
     mediaStarted = false
+    setBlocked(false)
+    triedOpening = false
     media.onplaying = media.onended = media.onerror = null
     if (url) {
       media.pause()
@@ -72,11 +92,33 @@ export function createWelcomeVoice() {
   }
 
   function resume() {
-    if (!current || finished || !url || !media.paused || muted || document.hidden) return
+    if (!current || finished || !url || !media.paused || muted || blocked || document.hidden) return
     const clip = current
-    void media.play().catch(() => {
-      if (clip === current && !muted && !document.hidden) finished = true
+    void media.play().catch(error => {
+      if (clip !== current || finished || muted || document.hidden) return
+      if (error?.name === 'NotAllowedError') {
+        // Keep the blob and its untouched playhead for a real user gesture.
+        setBlocked(true)
+        return
+      }
+      finish(clip)
     })
+  }
+
+  // Don't spend the first click on advancing past an unheard opening.
+  // A second click still advances, even on a slow network or a strict browser.
+  function startOpening() {
+    if (current?.name !== lines[0].cue || triedOpening || muted || finished || openingStarted) return false
+    triedOpening = true
+    output.warm()
+    if (blocked) unlock()
+    return true
+  }
+
+  function unlock() {
+    if (!blocked || muted || disposed || document.hidden) return
+    setBlocked(false)
+    resume()
   }
 
   function speak(name: string, following: () => string | undefined) {
@@ -97,15 +139,16 @@ export function createWelcomeVoice() {
       if (!blob) {
         // Only a failed speculative request gets one retry at normal priority.
         if (prefetched && !document.hidden) return speak(name, following)
-        finished = true
-        return
+        return finish(clip)
       }
-      const ended = () => { if (current === clip) finished = true }
+      const ended = () => finish(clip)
       // HTMLMediaElement fires playing again on every resume. Do not
       // re-request an already discarded prefetch after a mute toggle.
       let prefetchedNext = false
-      const prefetch = () => {
-        if (current !== clip || muted || ahead || prefetchedNext || !mayPrefetch()) return
+      const onPlayback = () => {
+        if (current !== clip) return
+        if (name === lines[0].cue) openingStarted = true
+        if (muted || ahead || prefetchedNext || !mayPrefetch()) return
         const next = following()
         if (next) {
           prefetchedNext = true
@@ -114,12 +157,12 @@ export function createWelcomeVoice() {
       }
       const scheduled = await output.play(blob, clip.controller.signal, ended)
       if (current !== clip) return
-      if (scheduled) return prefetch()
+      if (scheduled) return onPlayback()
       media.onended = media.onerror = ended
       media.onplaying = () => {
         if (current !== clip) return
         mediaStarted = true
-        prefetch()
+        onPlayback()
       }
       url = URL.createObjectURL(blob)
       media.src = url
@@ -140,9 +183,10 @@ export function createWelcomeVoice() {
   }
 
   return {
-    speak, stop, time, visibility,
+    speak, stop, time, visibility, startOpening, unlock,
+    get openingStarted() { return openingStarted },
     warm() { if (!muted) output.warm() },
-    playing: () => !muted && !finished,
+    playing: () => !muted && !finished && !blocked,
     mouth() {
       // Explicit mute must not fall back to the text-only talking animation.
       if (muted) return 0
