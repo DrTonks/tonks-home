@@ -28,7 +28,7 @@ const selected = computed(() => music.performanceFor(props.song.filename))
             @click.stop="music.selectPerformance(song.filename, take.id)"
           >{{ take.artist }}<small v-if="!player">AI</small></button>
         </TooltipTrigger>
-        <TooltipContent v-if="player" side="top" :side-offset="30">AI 翻唱，非本人演唱</TooltipContent>
+        <TooltipContent v-if="player" side="top" :side-offset="30">AI 翻唱</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   </span>

@@ -27,3 +27,13 @@ export function nichikaLayout(width: number, height: number, horizontal: number,
     ...fit,
   }
 }
+
+// Use the resident's scale. Reserve space for a bilingual lyric (up to
+// three lines per language) so changing lines never resizes the canvas.
+export function guestHeight(width: number, height: number, panel: number) {
+  const resident = nichikaLayout(width, height, 0, 0)
+  const room = (width - panel) / 2
+  const besidePanel = Math.max(235, (room - 10) * 2.45)
+  const belowLyrics = Math.max(height * .56, height - 160)
+  return Math.min(resident.h, belowLyrics, besidePanel)
+}

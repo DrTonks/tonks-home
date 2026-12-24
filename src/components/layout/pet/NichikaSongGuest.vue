@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { useDocumentVisibility, useElementSize, useMediaQuery } from '@vueuse/core'
+import { useDocumentVisibility, useElementSize, useMediaQuery, useWindowSize } from '@vueuse/core'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import type { WelcomeActor } from '../welcome/actor'
 import SpeechBubble from './SpeechBubble.vue'
 import { useSpeechBubble } from './useSpeechBubble'
 import { useSpineSinging } from './useSpineSinging'
+import { guestHeight } from './nichikaSize'
 import { useOutfitClock } from './useOutfitClock'
 
 // Only the portrait and its captions. A guest has no question scheduler,
@@ -15,7 +16,9 @@ const props = defineProps<{ visible: boolean; greeting: string }>()
 const emit = defineEmits<{ departed: [] }>()
 const env = usePetEnvStore()
 const music = useMusicStore()
-const { width } = useElementSize(() => env.dialogPanel)
+const { width: panelWidth } = useElementSize(() => env.dialogPanel, undefined, { box: 'border-box' })
+const { width, height } = useWindowSize()
+const size = computed(() => guestHeight(width.value, height.value, panelWidth.value))
 const bubble = useSpeechBubble()
 const { singing, mouth } = useSpineSinging(bubble,
   () => !props.visible || music.currentPerformance?.id !== 'nichika')
@@ -74,7 +77,7 @@ onBeforeUnmount(() => {
 <template>
   <Transition name="guest" appear @after-leave="emit('departed')">
     <div v-show="visible" class="song-guest" :class="{ 'pet-collapsing': env.isCollapsing }"
-      :style="{ '--panel': width + 'px' }" :data-singing="singing">
+      :style="{ '--panel': panelWidth + 'px', height: size + 'px' }" :data-singing="singing">
       <img v-if="!model" alt="" src="/assets/welcome/preview.png" draggable="false" />
       <canvas ref="canvas" :class="{ ready: model }" aria-label="七草日花" @webglcontextlost="fallback"></canvas>
       <SpeechBubble :visible="!!greeting || bubble.visible.value" placement="right"
@@ -90,8 +93,7 @@ onBeforeUnmount(() => {
   position: fixed;
   left: 0;
   bottom: 0;
-  height: min(56dvh, 620px, max(235px, calc((var(--room) - 10px) * 2.45)));
-  aspect-ratio: .4;
+  aspect-ratio: .385;
   pointer-events: none;
   user-select: none;
 }
@@ -130,6 +132,9 @@ canvas:not(.ready) { opacity: 0; }
 .guest-enter-active, .guest-leave-active { transition: transform .48s cubic-bezier(.2,.76,.28,1), opacity .25s; }
 .guest-leave-active { transition-timing-function: ease-in; }
 .guest-enter-from, .guest-leave-to { transform: translateX(-150%); opacity: 0; }
+@media (max-height: 360px) {
+  .song-guest :deep(.lyric-main), .song-guest :deep(.lyric-sub) { -webkit-line-clamp: 2; }
+}
 @media (prefers-reduced-motion: reduce) {
   .guest-enter-active, .guest-leave-active { transition: none; }
 }
