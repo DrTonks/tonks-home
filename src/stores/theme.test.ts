@@ -4,7 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 async function setup(dark: boolean, stored: 'light' | 'dark' | 'system', allowed = true) {
   vi.resetModules()
   const entries = new Map<string, string>([['theme', stored]])
-  if (allowed) entries.set('tonks_home_cookie_preference', 'allow')
+  const cookies = new Map<string, string>()
+  if (allowed) cookies.set('tonks_consent', 'allow')
   const classes = new Set<string>()
   const root = {
     classList: {
@@ -25,18 +26,26 @@ async function setup(dark: boolean, stored: 'light' | 'dark' | 'system', allowed
     location: { hostname: 'localhost' }, innerWidth: 1280, innerHeight: 900,
   })
   const meta = { setAttribute: vi.fn() }
-  const document = Object.assign(new EventTarget(), {
-    cookie: '', documentElement: root, querySelector: () => meta,
+  const document = {
+    addEventListener: vi.fn(),
+    get cookie() { return Array.from(cookies, ([key, value]) => key + '=' + value).join('; ') },
+    set cookie(line: string) {
+      const [name, value] = line.split(';')[0].split('=')
+      if (line.includes('Max-Age=0;')) cookies.delete(name)
+      else cookies.set(name, value)
+    },
+    documentElement: root, querySelector: () => meta,
     startViewTransition: vi.fn((update: () => unknown) => {
       const finished = Promise.resolve(update())
       return { finished }
     }),
-  })
+  }
   const raf = vi.fn(() => 1)
   vi.stubGlobal('window', window)
   vi.stubGlobal('document', document)
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => entries.get(key) ?? null,
+    removeItem: (key: string) => entries.delete(key),
     setItem: (key: string, value: string) => entries.set(key, value),
   })
   vi.stubGlobal('requestAnimationFrame', raf)
@@ -62,10 +71,10 @@ it('waits for the choice, then imports a shared theme only when allowed', async 
   window.dispatchEvent(new Event('focus'))
   expect(env.store.mode).toBe('light')
   const { setCookiePreference } = await import('@/lib/cookiePreference')
-  setCookiePreference(true)
+  setCookiePreference(true, '1.5')
   expect(env.store.mode).toBe('dark')
   expect(env.entries.get('theme')).toBe('dark')
-  setCookiePreference(false)
+  setCookiePreference(false, '1.5')
   env.document.cookie = 'tonks_theme=light'
   window.dispatchEvent(new Event('focus'))
   expect(env.store.mode).toBe('dark')
@@ -80,7 +89,7 @@ describe('theme preference changes with unchanged resolved appearance', () => {
     env.store.cycle(10, 10)
     expect(env.store.mode).toBe('system')
     expect(env.entries.get('theme')).toBe('system')
-    expect(env.document.cookie).toContain('tonks_theme=system;')
+    expect(env.document.cookie).toContain('tonks_theme=system')
     expect(env.document.startViewTransition).not.toHaveBeenCalled()
     expect(env.raf).not.toHaveBeenCalled()
     expect([...env.classes]).toEqual(['dark'])
@@ -99,7 +108,7 @@ describe('theme preference changes with unchanged resolved appearance', () => {
     env.store.cycle(10, 10)
     expect(env.store.mode).toBe('light')
     expect(env.entries.get('theme')).toBe('light')
-    expect(env.document.cookie).toContain('tonks_theme=light;')
+    expect(env.document.cookie).toContain('tonks_theme=light')
     expect(env.document.startViewTransition).not.toHaveBeenCalled()
     expect(env.raf).not.toHaveBeenCalled()
     expect([...env.classes]).toEqual([])

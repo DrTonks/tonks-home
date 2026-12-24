@@ -55,10 +55,8 @@
       ;(function () {
         try {
           // Mirror cookiePreference.ts before Vue starts. The store handles writes.
-          var choice = localStorage.getItem('tonks_home_cookie_preference')
-          var allowed = choice === 'allow' || (!choice &&
-            window.matchMedia('(max-width: 768px), (hover: none) and (pointer: coarse)').matches)
-          var entry = allowed && document.cookie.split('; ').find(function (item) {
+          var cookies = document.cookie.split(/;\s*/)
+          var entry = cookies.includes('tonks_consent=allow') && cookies.find(function (item) {
             return item.indexOf('tonks_theme=') === 0
           })
           var shared = entry ? decodeURIComponent(entry.slice('tonks_theme='.length)) : ''

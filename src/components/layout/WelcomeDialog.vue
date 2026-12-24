@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowUpRight, ChevronsRight } from 'lucide-vue-next'
+import { ArrowUpRight, ChevronsRight, Volume2, VolumeX } from 'lucide-vue-next'
 import { setCookiePreference } from '@/lib/cookiePreference'
-import { WELCOME_VERSION, WELCOME_LS_KEY, isWelcomePreview, shouldShowWelcome, loadWelcomeVoice } from '@/lib/welcomePolicy'
+import { syncExistingCommunityIdentity } from '@/lib/community-identity'
+import { syncFriendApplicationTokens } from '@/lib/friend-application-tracking'
+import { WELCOME_VERSION, WELCOME_LS_KEY, isWelcomePreview, shouldShowWelcome, resolveWelcome, loadWelcomeVoice } from '@/lib/welcomePolicy'
 import { makeCues } from './welcome/typewriter'
 import type { WelcomeWeather } from './welcome/weather'
 import ClickSparkles from './welcome/ClickSparkles.vue'
@@ -11,12 +13,14 @@ import type { WelcomeActor } from './welcome/actor'
 
 const WelcomePet = defineAsyncComponent(() => import('./welcome/WelcomePet.vue'))
 const props = defineProps<{ avatar?: HTMLElement }>()
-const emit = defineEmits<{ ready: [] }>()
+const emit = defineEmits<{ opened: []; ready: [] }>()
 const preview = isWelcomePreview()
 const stage = ref<HTMLDialogElement>()
 const canvas = ref<HTMLCanvasElement>()
 const visible = ref(false)
 const withVoice = ref(false)
+const muted = ref(false)
+const voiceLabel = computed(() => muted.value ? 'AI 合成语音 · 点击开启声音' : 'AI 合成语音 · 点击静音')
 const seatReady = ref(false)
 const index = ref(0)
 const line = computed(() => lines[index.value]!)
@@ -117,6 +121,31 @@ function speakLine() {
   if (!nichika.value) return voice?.stop()
   const clip = cue.value === 'weather' ? weather?.clip ?? weather?.kind : cue.value
   if (clip) voice?.speak(clip, nextRecording)
+}
+
+function toggleVoice() {
+  if (closing || !voice) return
+  muted.value = !muted.value
+  voice.setMuted(muted.value)
+  if (!muted.value) {
+    voice.warm()
+    if (nichika.value && !voice.playing()) speakLine()
+  }
+  // A silent tour follows the visible text instead of a paused audio clock.
+  if (cue.value === 'tour') guide()
+}
+
+// Opening the blog from this dialog may finish the shared notice there.
+// Recheck before resuming the suspended clip on return to this tab.
+let visibilityCheck = 0
+async function onVisibility() {
+  const check = ++visibilityCheck
+  if (!document.hidden && !preview && !declined.value && !closing) {
+    const show = await resolveWelcome(true)
+    if (check !== visibilityCheck || disposed || closing) return
+    if (!show && !declined.value) return dismiss()
+  }
+  updateMotion()
 }
 
 function updateMotion() {
@@ -235,8 +264,12 @@ function skip() {
 }
 function choose(allowed: boolean) {
   if (closing || !choosing.value || !complete.value) return
-  setCookiePreference(allowed)
   if (!preview) {
+    setCookiePreference(allowed, WELCOME_VERSION)
+    if (allowed) {
+      syncExistingCommunityIdentity()
+      syncFriendApplicationTokens()
+    }
     try { localStorage.setItem(WELCOME_LS_KEY, WELCOME_VERSION) } catch { /* current visit only */ }
   }
   if (allowed) void dismiss()
@@ -337,6 +370,7 @@ onMounted(() => {
   visible.value = true
   stage.value.showModal()
   changeLine(0)
+  emit('opened')
   void loadWelcomeVoice()?.then(module => {
     if (disposed || closing) return
     module.primeWelcomeVoice()
@@ -355,7 +389,7 @@ onMounted(() => {
     readWeather = module.getWelcomeWeather
     module.prepareWelcomeWeather()
   }).catch(() => { /* offline copy uses the fallback line */ })
-  document.addEventListener('visibilitychange', updateMotion)
+  document.addEventListener('visibilitychange', onVisibility)
   reduced.addEventListener('change', motionChange)
   kickoff = requestAnimationFrame(() => {
     kickoff = requestAnimationFrame(() => { void prepare() })
@@ -372,7 +406,7 @@ onBeforeUnmount(() => {
   allowActor()
   cancelAnimationFrame(frame)
   clearTimeout(fallback)
-  document.removeEventListener('visibilitychange', updateMotion)
+  document.removeEventListener('visibilitychange', onVisibility)
   reduced.removeEventListener('change', motionChange)
   loading.abort()
   actor?.dispose()
@@ -394,19 +428,29 @@ onBeforeUnmount(() => {
           <canvas ref="canvas" aria-hidden="true" :class="{ shown: live }" @webglcontextlost="useStill"></canvas>
           <button v-if="nichika" type="button" class="poke" aria-label="戳戳七草日花" @click="poke" />
         </div>
-        <div class="speech" :class="{ final: choosing, 'seat-ready': seatReady }">
-          <span class="speaker">{{ nichika ? '七草日花' : '普瑞赛斯' }}<small v-if="nichika && withVoice">AI 合成语音</small></span>
+        <div class="speech" :class="{ final: choosing, weather: cue === 'weather', 'seat-ready': seatReady }">
+          <span class="speaker">{{ nichika ? '七草日花' : '普瑞赛斯' }}
+            <button v-if="nichika && withVoice" type="button" class="voice-switch" aria-label="公告语音"
+              :aria-pressed="!muted" :title="voiceLabel" @click="toggleVoice">
+              <VolumeX v-if="muted" :size="18" aria-hidden="true" />
+              <Volume2 v-else :size="18" aria-hidden="true" />
+            </button>
+          </span>
           <span id="welcome-line" class="sr-only" aria-live="polite" aria-atomic="true">{{ full }}</span>
           <span :key="index" class="line" aria-hidden="true">{{ full.slice(0, end) }}<span class="unread">{{ full.slice(end) }}</span></span>
+          <small v-if="cue === 'weather'" class="weather-source">天气由 IP 估算，结果在本机和服务器短时缓存</small>
           <button v-if="!declined && (!choosing || !complete)" class="advance-hit" type="button"
             :aria-label="complete ? '下一句' : '显示整句'" aria-describedby="welcome-line" @click="advance">
             <span v-if="complete" class="advance" aria-hidden="true" />
           </button>
         </div>
         <template v-if="choosing && complete">
-          <a class="blog" href="https://blog.tonks.top" rel="noopener noreferrer" target="_blank">
-            逛逛博客 <ArrowUpRight :size="14" />
-          </a>
+          <div class="choice-info">
+            <a class="blog" href="https://blog.tonks.top" rel="noopener noreferrer" target="_blank">
+              逛逛博客 <ArrowUpRight :size="14" />
+            </a>
+            <small>Cookie 跨站同步主题、访客资料和友链进度，并用于访问统计。</small>
+          </div>
           <div class="choices">
             <button type="button" @click="choose(false)">拒绝</button>
             <button type="button" @click="choose(true)">我知道了</button>

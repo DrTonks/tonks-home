@@ -4,7 +4,7 @@ import { useClickHalo } from '@/useClickHalo'
 import publicProfile from '@/config/public-profile.json'
 import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
-import { loadWelcomeDialog, shouldShowWelcome } from '@/lib/welcomePolicy'
+import { loadWelcomeDialog, resolveWelcome, shouldShowWelcome } from '@/lib/welcomePolicy'
 import { restoresHome } from '@/lib/driftFeed'
 import BackgroundLayer from '@/components/layout/BackgroundLayer.vue'
 import GalaxyBackground from '@/components/layout/GalaxyBackground.vue'
@@ -198,10 +198,28 @@ const EXPAND_TOTAL = 1400 + 720 + 800
 const COLLAPSE_TOTAL = 700
 const isCollapsing = ref(false)
 const welcomeReady = ref(!shouldShowWelcome())
+const welcomeRequired = ref(false)
+// Bound only the wait for the desktop dialog to mount. Skipping this visit
+// unmounts the async wrapper, so a late import cannot interrupt the visitor.
+let welcomeTimer = 0
+function cancelWelcomeTimeout() {
+  clearTimeout(welcomeTimer)
+}
+function releaseHome() {
+  cancelWelcomeTimeout()
+  welcomeReady.value = true
+}
+if (!welcomeReady.value) {
+  welcomeTimer = window.setTimeout(releaseHome, 5000)
+  void resolveWelcome().then(show => {
+    if (show) welcomeRequired.value = true
+    else releaseHome()
+  })
+}
 const WelcomeDialog = defineAsyncComponent({
   loader: loadWelcomeDialog,
   onError(_error, _retry, fail) {
-    welcomeReady.value = true
+    releaseHome()
     fail()
   },
 })
@@ -379,6 +397,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelWelcomeTimeout()
   clearTimeout(expandTimer)
   document.removeEventListener('visibilitychange', scheduleRestore)
   window.removeEventListener('resize', onResize)
@@ -435,7 +454,7 @@ onBeforeUnmount(() => {
       <CRTShutdown :show="showCRT" />
     </Teleport>
 
-    <WelcomeDialog v-if="!isMobile && !welcomeReady" :avatar="desktopAvatar" @ready="welcomeReady = true" />
+    <WelcomeDialog v-if="!isMobile && welcomeRequired && !welcomeReady" :avatar="desktopAvatar" @opened="cancelWelcomeTimeout" @ready="releaseHome" />
     <Teleport to="body">
       <HomeDrift
         v-if="!isMobile && welcomeReady"

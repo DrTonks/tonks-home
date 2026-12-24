@@ -13,4 +13,7 @@ AddType application/xml .xml
     Header set Cache-Control "no-cache"
     Header set X-Content-Type-Options "nosniff"
   </FilesMatch>
+  <Files "notice-bridge.html">
+    Header always set Content-Security-Policy "frame-ancestors https://blog.tonks.top"
+  </Files>
 </IfModule>

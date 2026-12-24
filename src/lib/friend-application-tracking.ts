@@ -32,6 +32,11 @@ export function readFriendApplicationTokens(): string[] {
   return normalizeTokens([...readCookieTokens(), ...localTokens])
 }
 
+export function syncFriendApplicationTokens(): void {
+  const tokens = readFriendApplicationTokens()
+  if (tokens.length) writeSharedCookie(STORAGE_KEY, JSON.stringify(tokens))
+}
+
 export function rememberFriendApplicationToken(token: string): string[] {
   const tokens = normalizeTokens([...readFriendApplicationTokens(), token])
   const value = JSON.stringify(tokens)

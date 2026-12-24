@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { loadWelcomeDialog, loadWelcomeVoice, shouldShowWelcome } from '@/lib/welcomePolicy'
+import { loadWelcomeDialog, loadWelcomeVoice, resolveWelcome } from '@/lib/welcomePolicy'
 import { preloadDrift } from '@/lib/driftFeed'
 import { getInitialBackgroundPaths } from '@/config/backgroundImages'
 import { PHONE_WALLPAPER, preloadWallpaper } from '@/config/wallpaper'
@@ -134,6 +134,7 @@ onMounted(async () => {
   // 图片 + JS chunk 并行预加载
   const preloadPromise = preloadImages()
   const jsPreloadPromise = preloadHomeChunk()
+  const welcome = location.pathname === '/' ? resolveWelcome() : undefined
   if (!isMobile && location.pathname === '/') preloadDrift()
 
   // 等 SVG 渲染完成再获取 hex 元素
@@ -206,10 +207,11 @@ onMounted(async () => {
   await jsPreloadPromise
 
   // No contention with critical downloads. Never wait for speech to finish opening.
-  if (location.pathname === '/' && shouldShowWelcome() && !document.hidden) {
+  void welcome?.then(show => {
+    if (!show || document.hidden) return
     void loadWelcomeDialog().catch(() => {})
     void loadWelcomeVoice()?.then(m => m.primeWelcomeVoice()).catch(() => {})
-  }
+  })
 
   // 加载完成：亮圈表示完成。暗色用亮金（白光扫描后定格金色）；亮色用原始绿色（通过/完成）
   clearInterval(spinnerTimer)

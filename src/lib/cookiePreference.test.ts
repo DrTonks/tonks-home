@@ -4,7 +4,7 @@ async function setup(mobile = false) {
   vi.resetModules()
   const storage = new Map<string, string>()
   const writes: string[] = []
-  const read = vi.fn(() => 'tonks_theme=light; unrelated=value')
+  const cookies = new Map([['tonks_theme', 'light'], ['unrelated', 'value']])
   vi.stubGlobal('window', Object.assign(new EventTarget(), {
     location: { hostname: 'tonks.top' },
     matchMedia: () => ({ matches: mobile }),
@@ -15,40 +15,47 @@ async function setup(mobile = false) {
     removeItem: (key: string) => storage.delete(key),
   })
   vi.stubGlobal('document', {
-    get cookie() { return read() },
-    set cookie(value: string) { writes.push(value) },
+    get cookie() { return Array.from(cookies, ([k, v]) => k + '=' + v).join('; ') },
+    set cookie(line: string) {
+      const [key, value] = line.split(';')[0].split('=')
+      if (line.includes('Max-Age=0;')) cookies.delete(key)
+      else cookies.set(key, value)
+      writes.push(line)
+    },
   })
-  return { storage, read, writes, ...await import('./cookiePreference') }
+  return { storage, cookies, writes, ...await import('./cookiePreference') }
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('home cookie preference', () => {
-  it('keeps the first desktop visit local until the visitor chooses', async () => {
-    const env = await setup()
+  it.each([true, false])('requires explicit consent even with legacy settings (mobile=%s)', async mobile => {
+    const env = await setup(mobile)
+    env.storage.set('tonks_home_cookie_preference', 'allow')
     expect(env.readSharedCookie('tonks_theme')).toBe('')
     env.writeSharedCookie('tonks_theme', 'dark')
-    expect(env.read).not.toHaveBeenCalled()
     expect(env.writes).toHaveLength(0)
 
-    env.setCookiePreference(true)
+    env.setCookiePreference(true, '1.5')
     expect(env.readSharedCookie('tonks_theme')).toBe('light')
     env.writeSharedCookie('tonks_theme', 'dark')
-    expect(env.writes).toEqual(['tonks_theme=dark; Path=/; Max-Age=31536000; SameSite=Lax; Domain=.tonks.top; Secure'])
+    const scope = '; Path=/; Max-Age=31536000; SameSite=Lax; Domain=.tonks.top; Secure'
+    expect(env.writes).toEqual(['tonks_consent=allow' + scope, 'tonks_notice=1.5' + scope, 'tonks_theme=dark' + scope])
   })
 
   it('expires only site cookies, keeps local identity, and honours refusal after reload', async () => {
     const env = await setup()
     const identity = 'a'.repeat(32)
     env.storage.set('tonks_community_identity', identity)
-    env.setCookiePreference(false)
-    expect(env.writes).toHaveLength(8)
-    for (const name of ['tonks_theme', 'tonks_community_identity', 'tonks_community_profile', 'tonks_friend_application_tokens']) {
+    env.setCookiePreference(false, '1.5')
+    expect(env.writes).toHaveLength(12)
+    for (const name of ['tonks_consent', 'tonks_notice', 'tonks_theme', 'tonks_community_identity', 'tonks_community_profile', 'tonks_friend_application_tokens']) {
       const deletion = name + '=; Path=/; Max-Age=0; SameSite=Lax'
       expect(env.writes).toContain(deletion)
       expect(env.writes).toContain(deletion + '; Domain=.tonks.top; Secure')
     }
 
+    expect([...env.cookies.keys()]).toEqual(['unrelated'])
     vi.resetModules()
     env.writes.length = 0
     const community = await import('./community-identity')
@@ -58,23 +65,52 @@ describe('home cookie preference', () => {
     expect(community.getCommunityProfile().nickname).toBe('visitor')
     friends.rememberFriendApplicationToken('x'.repeat(32))
     expect(friends.readFriendApplicationTokens()).toEqual(['x'.repeat(32)])
-    expect(env.read).not.toHaveBeenCalled()
     expect(env.writes).toHaveLength(0)
   })
 
-  it('retains mobile defaults unless this browser already declined', async () => {
-    const env = await setup(true)
-    expect(env.readSharedCookie('tonks_theme')).toBe('light')
-    env.setCookiePreference(false)
-    expect(env.readSharedCookie('tonks_theme')).toBe('')
+  it('exports existing data on consent without replacing a blog identity or creating a new one', async () => {
+    const env = await setup()
+    const { syncExistingCommunityIdentity } = await import('./community-identity')
+    const { syncFriendApplicationTokens } = await import('./friend-application-tracking')
+    env.setCookiePreference(true, '1.5')
+    syncExistingCommunityIdentity()
+    syncFriendApplicationTokens()
+    expect(env.cookies.has('tonks_community_identity')).toBe(false)
+    expect(env.cookies.has('tonks_friend_application_tokens')).toBe(false)
+    const existing = 'a'.repeat(32)
+    const progress = JSON.stringify(['x'.repeat(32)])
+    env.storage.set('tonks_community_identity', existing)
+    env.storage.set('tonks_community_profile', JSON.stringify({ nickname: 'visitor' }))
+    env.storage.set('tonks_friend_application_tokens', progress)
+    syncExistingCommunityIdentity()
+    syncFriendApplicationTokens()
+    expect(env.cookies.get('tonks_community_identity')).toBe(existing)
+    expect(decodeURIComponent(env.cookies.get('tonks_community_profile')!)).toContain('visitor')
+    expect(decodeURIComponent(env.cookies.get('tonks_friend_application_tokens')!)).toBe(progress)
+
+    const blog = 'b'.repeat(32)
+    env.cookies.set('tonks_community_identity', blog)
+    syncExistingCommunityIdentity()
+    expect(env.cookies.get('tonks_community_identity')).toBe(blog)
+    expect(env.storage.get('tonks_community_identity')).toBe(blog)
   })
 
-  it('falls back to the current tab when local storage is blocked', async () => {
+  it('responds to a blog opt-in or revocation without reloading the home tab', async () => {
+    const env = await setup()
+    env.cookies.set('tonks_consent', 'allow')
+    expect(env.readSharedCookie('tonks_theme')).toBe('light')
+    env.cookies.delete('tonks_consent')
+    expect(env.readSharedCookie('tonks_theme')).toBe('')
+    env.writeSharedCookie('tonks_theme', 'dark')
+    expect(env.writes).toHaveLength(0)
+  })
+
+  it('fails closed when storage and cookies are blocked', async () => {
     const env = await setup()
     const blocked = () => { throw new Error('blocked') }
-    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })
-    env.setCookiePreference(false)
-    env.writes.length = 0
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked })
+    vi.stubGlobal('document', Object.defineProperty({}, 'cookie', { get: blocked, set: blocked }))
+    env.setCookiePreference(true, '1.5')
     env.writeSharedCookie('tonks_theme', 'dark')
     expect(env.writes).toHaveLength(0)
     expect(env.readSharedCookie('tonks_theme')).toBe('')

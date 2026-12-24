@@ -51,13 +51,24 @@
   height: min(87dvh, 95vw);
   aspect-ratio: .68;
   pointer-events: none;
-  transition: transform .55s cubic-bezier(.2,.72,.18,1), opacity .35s;
+  transform-origin: 50% 95%;
+  transition: opacity .25s;
   max-width: 98%;
   overflow: hidden;
   opacity: 0;
-  transform: translate(-43%, 15px);
+  transform: translateX(-50%);
 }
-.second .idol { transition-delay: .13s; opacity: 1; transform: translate(-50%,0); }
+.second .idol { opacity: 1; }
+/* Match the first smile pose with a small step and settle. Wait for the
+   actor itself, so slow connections don't spend the entrance on a spinner. */
+.second .idol:not(.waiting) { animation: arrive .84s cubic-bezier(.22,.68,.38,1) both; }
+@keyframes arrive {
+  0% { opacity: 0; transform: translate(-15%,2%) rotate(-3deg); }
+  40% { opacity: 1; transform: translate(-42%,0) rotate(-1deg); }
+  62% { transform: translate(-49%,1%) rotate(.7deg); }
+  82% { transform: translate(-50.5%,-.25%) rotate(.25deg); }
+  100% { transform: translateX(-50%); }
+}
 .idol canvas, .idol img {
   display: block;
   position: absolute;
@@ -66,7 +77,6 @@
   height: 100%;
   opacity: 0;
   transition: opacity .25s ease;
-  mask-image: linear-gradient(black 93%, transparent 100%);
 }
 .idol img { top: 0; height: 100%; object-fit: contain; object-position: center top; }
 .idol .shown { opacity: 1; }
@@ -200,7 +210,12 @@
   position: absolute;
   left: clamp(24px,3vw,50px);
   top: -19px;
-  padding: 7px 48px 7px 24px;
+  display: inline-flex;
+  align-items: center;
+  z-index: 1;
+  pointer-events: none;
+  height: 38px;
+  padding: 0 48px 0 24px;
   line-height: 24px;
   min-width: 180px;
   font-size: 18px;
@@ -211,13 +226,19 @@
   clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
   border-radius: 7px 0 0 7px;
 }
-.speaker small {
-  margin-left: 12px;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: .04em;
-  vertical-align: 1px;
+.voice-switch {
+  display: grid;
+  place-items: center;
+  margin-left: 8px;
+  width: 30px;
+  height: 30px;
+  color: inherit;
+  pointer-events: auto;
+  border-radius: 50%;
+  transition: background-color .16s;
 }
+.voice-switch:hover, .voice-switch:focus-visible { background: #fff3; }
+.voice-switch:focus-visible { outline: 2px solid white; outline-offset: 0; }
 .speaker::after {
   content: '';
   position: absolute;
@@ -280,8 +301,34 @@
   color: white;
 }
 .skip:hover { background: #192235bd; }
-.blog { left: clamp(28px,3.3vw,58px); bottom: calc(var(--edge) + 9px); padding-block: 6px; }
+.choice-info {
+  position: absolute;
+  left: clamp(28px,3.3vw,58px);
+  right: calc(clamp(28px,3.3vw,58px) + 210px);
+  bottom: calc(var(--edge) + 9px);
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+}
+.blog { position: static; padding-block: 6px; flex-shrink: 0; }
+.choice-info small {
+  text-wrap: balance;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--ink) 78%, transparent);
+}
 .blog:hover { text-decoration: underline; }
+.weather-source {
+  position: absolute;
+  left: clamp(28px,3.3vw,58px);
+  bottom: 12px;
+  color: color-mix(in srgb, var(--ink) 76%, transparent);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+}
 .welcome:focus { outline: none; }
 @media (height < 520px) {
   .welcome { --edge: 12px; --box: 136px; }
@@ -291,13 +338,15 @@
   .choices { bottom: calc(var(--edge) + 5px); }
   .choices button { padding-block: 3px; }
   .line { font-size: 16px; line-height: 1.45; }
-  .blog { bottom: var(--edge); }
+  .choice-info { bottom: var(--edge); }
+  .weather-source { bottom: 4px; font-size: 12px; }
   .advance { bottom: 6px; }
 }
 @media (height < 415px) {
   .welcome { --box: clamp(88px, 50dvh - 70px, 136px); }
   .speech:not(.final) { padding-block: 16px 10px; }
   .speech.final { height: 136px; }
+  .speech.weather { height: auto; min-height: var(--box); padding-block: 20px 22px; }
 }
 @media (height < 400px) {
   .skip { left: 3vw; right: auto; }

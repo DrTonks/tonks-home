@@ -76,9 +76,9 @@ export function createVoiceOutput() {
 
   return {
     warm, play, stop, time,
-    visibility() {
+    visibility(muted = false) {
       if (!context || context.state === 'closed') return
-      if (document.hidden) {
+      if (document.hidden || muted) {
         warmed = false
         void context.suspend().catch(() => {})
       } else warm()

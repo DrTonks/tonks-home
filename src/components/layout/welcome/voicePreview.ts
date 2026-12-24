@@ -23,10 +23,11 @@ function requestClip(name: string, priority: 'low' | 'auto') {
   // Don't let a stalled prefetch hold up the line or its fallback indefinitely.
   const timeout = setTimeout(() => controller.abort(), 6000)
   const clip = {
-    name, controller,
+    name, controller, complete: false,
     audio: load('.mp3').then(r => r.blob()).catch(() => undefined).finally(() => clearTimeout(timeout)),
     frames: undefined as Uint8Array | undefined,
   }
+  void clip.audio.then(blob => { clip.complete = !!blob })
   // Missing or late lip data must never delay audio playback.
   void load('.bin').then(r => r.arrayBuffer()).then(bytes => {
     clip.frames = new Uint8Array(bytes)
@@ -51,6 +52,7 @@ export function createWelcomeVoice() {
   let url = ''
   let mediaStarted = false
   let finished = true
+  let muted = false
   let disposed = false
 
   function stop() {
@@ -70,16 +72,17 @@ export function createWelcomeVoice() {
   }
 
   function resume() {
-    if (!current || finished || !url || !media.paused || document.hidden) return
+    if (!current || finished || !url || !media.paused || muted || document.hidden) return
     const clip = current
     void media.play().catch(() => {
-      if (clip === current && !document.hidden) finished = true
+      if (clip === current && !muted && !document.hidden) finished = true
     })
   }
 
   function speak(name: string, following: () => string | undefined) {
     if (disposed) return
     stop()
+    if (muted) return
     if (ahead && ahead.name !== name) {
       ahead.controller.abort()
       ahead = undefined
@@ -98,10 +101,16 @@ export function createWelcomeVoice() {
         return
       }
       const ended = () => { if (current === clip) finished = true }
+      // HTMLMediaElement fires playing again on every resume. Do not
+      // re-request an already discarded prefetch after a mute toggle.
+      let prefetchedNext = false
       const prefetch = () => {
-        if (current !== clip || ahead || !mayPrefetch()) return
+        if (current !== clip || muted || ahead || prefetchedNext || !mayPrefetch()) return
         const next = following()
-        if (next) ahead = requestClip(next, 'low')
+        if (next) {
+          prefetchedNext = true
+          ahead = requestClip(next, 'low')
+        }
       }
       const scheduled = await output.play(blob, clip.controller.signal, ended)
       if (current !== clip) return
@@ -119,22 +128,37 @@ export function createWelcomeVoice() {
   }
 
   function time() {
-    if (finished) return
+    if (finished || muted) return
     if (url) return mediaStarted ? media.currentTime : undefined
     return output.time()
   }
 
+  function visibility() {
+    output.visibility(muted)
+    if (muted || document.hidden) media.pause()
+    else resume()
+  }
+
   return {
-    speak, stop, time, warm: output.warm,
-    playing: () => !finished,
+    speak, stop, time, visibility,
+    warm() { if (!muted) output.warm() },
+    playing: () => !muted && !finished,
     mouth() {
+      // Explicit mute must not fall back to the text-only talking animation.
+      if (muted) return 0
       const seconds = time()
       if (seconds !== undefined && current?.frames) return sampleMouth(current.frames, seconds)
     },
-    visibility() {
-      output.visibility()
-      if (document.hidden) media.pause()
-      else resume()
+    setMuted(value: boolean) {
+      if (disposed || muted === value) return
+      muted = value
+      if (muted && ahead && !ahead.complete) {
+        ahead.controller.abort()
+        ahead = undefined
+      }
+      // Keep the current position. Changing the page while muted drops the
+      // old clip; the dialog can then restart the new line on demand.
+      visibility()
     },
     dispose() {
       disposed = true

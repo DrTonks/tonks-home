@@ -52,7 +52,7 @@ function generateToken(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function getCommunityIdentityToken(): string {
+function syncIdentityToken(create: boolean): string {
   const cookieToken = readCookie()
   let localToken = ''
   try {
@@ -62,7 +62,10 @@ export function getCommunityIdentityToken(): string {
     // Cookie remains available when local storage is restricted.
   }
 
-  const token = cookieToken || localToken || generateToken()
+  // Granting permission should only sync an existing visitor. Creating an
+  // empty home identity here could overwrite a local identity on the blog.
+  const token = cookieToken || localToken || (create ? generateToken() : '')
+  if (!token) return ''
   try {
     localStorage.setItem(COMMUNITY_IDENTITY_KEY, token)
   } catch {
@@ -70,6 +73,15 @@ export function getCommunityIdentityToken(): string {
   }
   if (cookieToken !== token) writeCookie(token)
   return token
+}
+
+export function getCommunityIdentityToken(): string {
+  return syncIdentityToken(true)
+}
+
+export function syncExistingCommunityIdentity(): void {
+  syncIdentityToken(false)
+  getCommunityProfile()
 }
 
 export function getCommunityProfile(): CommunityProfile {
