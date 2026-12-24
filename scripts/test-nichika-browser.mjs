@@ -29,11 +29,13 @@ try {
   }, version)
   // Install the local WebSocket stub before the page initializes.
   let hangups = 0
+  let sendCall
   await page.routeWebSocket('**/api/nichika/phone', ws => {
     ws.onMessage(data => {
       if (typeof data !== 'string') return
       assert.equal(JSON.parse(data).ticket, 'local-test-ticket')
-      ws.send(JSON.stringify({ type: 'ready', sampleRate: 16000 }))
+      sendCall = packet => ws.send(JSON.stringify(packet))
+      sendCall({ type: 'ready', sampleRate: 16000 })
     })
     ws.onClose(() => { hangups++ })
   })
@@ -139,6 +141,27 @@ try {
     await phone.getByRole('button', { name: '拨打', exact: true }).click()
     await phone.getByRole('button', { name: '静音', exact: true, disabled: false }).waitFor({ timeout: 6000 })
     assert.equal(await page.evaluate(() => window.testMic.readyState), 'live')
+    if (how === 'native') {
+      const subtitles = phone.locator('.subtitle')
+      const cc = phone.getByRole('button', { name: '字幕', exact: true })
+      sendCall({ type: 'thinking', text: '这是我的提问' })
+      await page.waitForTimeout(120)
+      assert.equal(await subtitles.count(), 0)
+      sendCall({ type: 'text', delta: 'おはよう' })
+      await subtitles.waitFor()
+      assert.equal(await subtitles.innerText(), 'おはよう')
+      sendCall({ type: 'done', pose: 'smile1', text: 'おはよう！', translation: '早上好！' })
+      await subtitles.getByText('早上好！').waitFor()
+      assert.equal(await subtitles.locator('[lang=ja]').innerText(), 'おはよう！')
+      await cc.click()
+      assert.equal(await subtitles.count(), 0)
+      await cc.click()
+      await subtitles.waitFor()
+      sendCall({ type: 'interrupt' })
+      sendCall({ type: 'thinking', text: '换个话题吧' })
+      await subtitles.waitFor({ state: 'detached' })
+      assert.doesNotMatch(await phone.innerText(), /这是我的提问|换个话题吧/)
+    }
     const callStatus = phone.getByRole('button', { name: 'AI 说明' })
     assert.match((await callStatus.innerText()).trim(), /^\d{2}:\d{2}$/)
     await callStatus.click()

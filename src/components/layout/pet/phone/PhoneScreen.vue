@@ -43,7 +43,7 @@ function dismiss() {
 onBeforeUnmount(() => clearTimeout(finish))
 const { priestess, expression, textSpeech, voiceLevel, chat, guest, remaining, dailyLimit, maxLength,
   ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
-  scene, unknownSignal, preview, previewRing, status, live, translated, userLine, notice, micOff, toggleMic, captions, clock } =
+  scene, unknownSignal, preview, previewRing, status, live, translated, notice, micOff, toggleMic, captions, clock } =
   usePhone(props, dismiss, () => {
     // A panel or editor may have opened while the incoming ticket was pending.
     if (document.hidden || !document.hasFocus() || document.querySelector(
@@ -121,8 +121,7 @@ onMounted(() => {
         </template>
         <footer v-else>
           <template v-if="state === 'live' || state === 'opening'">
-            <div class="subtitle" aria-live="polite" v-if="captions && (translated || live || userLine)">
-              <small v-if="userLine && !live">我 · {{ userLine }}</small>
+            <div class="subtitle" aria-live="polite" v-if="captions && (translated || live)">
               <div v-if="live" lang="ja">{{ live }}</div>
               <strong v-if="translated">{{ translated }}</strong>
             </div>

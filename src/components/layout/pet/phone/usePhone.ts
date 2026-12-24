@@ -40,7 +40,6 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   const captions = ref(true)
   const live = ref('')
   const translated = ref('')
-  const userLine = ref('')
   const draft = ref('')
   const pending = ref(false)
   const transcript = ref<HTMLElement>()
@@ -187,7 +186,6 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         break
       case 'thinking':
         clearTimeout(speakEnd)
-        userLine.value = packet.text
         pose('think1')
         break
       case 'text':
@@ -355,5 +353,5 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   })
   return { priestess, unknownSignal, expression, textSpeech, voiceLevel: () => audio?.mouth() ?? 0,
     chat, guest, remaining, dailyLimit, maxLength, ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
-    scene, preview, previewRing, status, duration, live, translated, userLine, notice, micOff, toggleMic, captions, clock }
+    scene, preview, previewRing, status, duration, live, translated, notice, micOff, toggleMic, captions, clock }
 }
