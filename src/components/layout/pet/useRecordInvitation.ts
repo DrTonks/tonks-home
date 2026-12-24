@@ -3,7 +3,7 @@ import type { SpeechBubbleApi } from './useSpeechBubble'
 
 type Library = {
   readonly firstAlternateTitle: string | undefined
-  readonly currentPerformance: unknown
+  readonly nichikaSource: string | null
   readonly isPlaying: boolean
 }
 
@@ -16,7 +16,7 @@ export function useRecordInvitation({ music, bubble, panel, busy }: {
   panel: () => HTMLElement | null
   busy: () => boolean
 }) {
-  watch(() => music.isPlaying && !!music.currentPerformance, heard => {
+  watch(() => music.isPlaying && music.nichikaSource === 'alternate', heard => {
     if (heard) introduced.add(music)
   }, { immediate: true })
 
@@ -27,7 +27,7 @@ export function useRecordInvitation({ music, bubble, panel, busy }: {
     if (bubble.visible.value) inviting.value = revision === own
   })
 
-  const blocked = () => music.isPlaying || !!music.currentPerformance || busy()
+  const blocked = () => music.isPlaying || music.nichikaSource === 'alternate' || busy()
   watch(panel, (room, _, cleanup) => {
     if (!room || room.dataset.petPanel !== 'records' || introduced.has(music) ||
         blocked() || bubble.visible.value || document.hidden || !document.hasFocus()) return

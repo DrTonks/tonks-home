@@ -4,6 +4,8 @@ export interface MusicFile {
   filename: string
   title: string
   artist: string
+  versionOf?: string
+  isAiCover?: boolean
   hasLyrics?: boolean
   hasLipSync?: boolean
   lipSyncVersion?: string | null
@@ -23,11 +25,13 @@ export function getMusicList() {
 }
 
 /** 上传音乐（管理员）；可选一并上传 LRC 歌词，无则为纯音乐 */
-export function uploadMusic(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null) {
+export function uploadMusic(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null, isAiCover = false, versionOf = '') {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('title', title || file.name.replace(/\.[^.]+$/, ''))
   formData.append('artist', artist || 'Unknown')
+  formData.append('isAiCover', String(isAiCover))
+  if (versionOf) formData.append('versionOf', versionOf)
   if (lyrics) formData.append('lyrics', lyrics)
   if (cover) formData.append('cover', cover)
   return api

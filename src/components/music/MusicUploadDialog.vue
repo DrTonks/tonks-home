@@ -18,6 +18,9 @@ const open = defineModel<boolean>('open')
 const store = useMusicStore()
 
 const uploadTitle = ref('')
+const versionOf = ref('')
+const uploadError = ref('')
+const isAiCover = ref(false)
 const uploadArtist = ref('')
 const uploadFile = ref<File | null>(null)
 const uploadLyrics = ref<File | null>(null)
@@ -27,6 +30,9 @@ const isUploading = ref(false)
 
 watch(open, (val) => {
   if (!val) {
+    versionOf.value = ''
+    uploadError.value = ''
+    isAiCover.value = false
     uploadTitle.value = ''
     uploadArtist.value = ''
     uploadFile.value = null
@@ -80,16 +86,30 @@ function pickCover() {
 
 async function doUpload() {
   if (!uploadFile.value) return
+  uploadError.value = ''
+  const parent = store.songs.find(s => s.filename === versionOf.value)
+  if (parent) {
+    const singers = [parent.artist, ...store.performancesFor(parent.filename).map(t => t.artist)]
+    if (singers.some(name => name.trim().toLowerCase() === uploadArtist.value.trim().toLowerCase())) {
+      uploadError.value = '这首歌已有该歌手的版本，请填写不同的歌手名。'
+      return
+    }
+  }
   isUploading.value = true
   try {
-    await store.upload(
+    const result = await store.upload(
       uploadFile.value,
       uploadTitle.value,
       uploadArtist.value,
       uploadLyrics.value,
       uploadCover.value,
+      isAiCover.value,
+      versionOf.value,
     )
-    open.value = false
+    if (result.success) open.value = false
+    else uploadError.value = '上传失败，请检查歌曲和歌手是否重复。'
+  } catch {
+    uploadError.value = '上传失败，请检查歌曲和登录状态后重试。'
   } finally {
     isUploading.value = false
   }
@@ -98,7 +118,7 @@ async function doUpload() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-w-md">
+    <DialogContent class="max-w-md max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>上传音乐</DialogTitle>
         <DialogDescription>
@@ -115,7 +135,17 @@ async function doUpload() {
             {{ uploadFile ? uploadFile.name : '点击选择文件' }}
           </p>
         </button>
-        <div class="space-y-1.5">
+        <label v-if="store.songs.length" class="block space-y-1.5 text-xs text-muted-foreground">
+          <span>上传方式</span>
+          <select v-model="versionOf" class="block w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
+            <option value="">新增歌曲</option>
+            <optgroup label="为已有歌曲添加版本">
+              <option v-for="s in store.songs" :key="s.filename" :value="s.filename">{{ s.title }} · {{ s.artist }}</option>
+            </optgroup>
+          </select>
+          <span v-if="versionOf" class="block">切换歌手会沿用播放进度。请上传时间对齐的音频和对应歌词。</span>
+        </label>
+        <div v-if="!versionOf" class="space-y-1.5">
           <label class="text-xs text-muted-foreground">标题</label>
           <input
             v-model="uploadTitle"
@@ -125,8 +155,15 @@ async function doUpload() {
           />
         </div>
         <div class="space-y-1.5">
-          <label class="text-xs text-muted-foreground">艺术家</label>
+          <div class="flex items-center justify-between">
+            <label for="upload-artist" class="text-xs text-muted-foreground">艺术家</label>
+            <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+              <input v-model="isAiCover" type="checkbox" class="size-4 cursor-pointer accent-primary" />
+              AI 翻唱
+            </label>
+          </div>
           <input
+            id="upload-artist"
             v-model="uploadArtist"
             type="text"
             class="w-full px-3 py-2 text-sm bg-background/60 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
@@ -159,11 +196,12 @@ async function doUpload() {
           <p v-if="coverError" class="text-xs text-destructive" role="alert">{{ coverError }}</p>
         </div>
       </div>
+      <p v-if="uploadError" role="alert" class="text-sm text-destructive">{{ uploadError }}</p>
       <DialogFooter>
         <DialogClose as-child>
           <Button variant="ghost">取消</Button>
         </DialogClose>
-        <Button :disabled="!uploadFile || isUploading" @click="doUpload">
+        <Button :disabled="!uploadFile || isUploading || (!!versionOf && !uploadArtist.trim())" @click="doUpload">
           {{ isUploading ? '上传中…' : '上传' }}
         </Button>
       </DialogFooter>

@@ -16,7 +16,6 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import SingerSwitch from './SingerSwitch.vue'
-import { performancesFor } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
@@ -27,7 +26,7 @@ import { cn, formatTime } from '@/lib/utils'
 defineProps<{ isCompact?: boolean }>()
 const store = useMusicStore()
 const admin = useAdminStore()
-const hasSingers = computed(() => store.originalSong && performancesFor(store.originalSong.filename).length > 0)
+const hasSingers = computed(() => store.originalSong && store.performancesFor(store.originalSong.filename).length > 0)
 
 function moveTrack(idx: number, dir: -1 | 1) {
   const to = idx + dir
@@ -154,8 +153,8 @@ function onMediaError() {
   if (store.currentPerformance) {
     // A failed decoder can report zero before the original stream is restored.
     pendingSeek ??= currentTime.value
-    showPlaybackNotice('翻唱暂时无法播放，已切回原版')
-    store.selectPerformance(filename, undefined)
+    showPlaybackNotice('该版本暂时无法播放，已切回原版')
+    store.selectPerformance(store.originalSong?.filename ?? filename, undefined)
   } else {
     store.isPlaying = false
     showPlaybackNotice('歌曲加载失败，请稍后重试')
@@ -166,7 +165,7 @@ function onMediaError() {
 // before writing src, including between two timeupdate events in a background tab.
 onMounted(() => {
   watch(
-    [() => store.currentSong?.filename, () => store.currentStreamUrl, () => store.isPlaying],
+    [() => store.originalSong?.filename, () => store.currentStreamUrl, () => store.isPlaying],
     ([filename, src, playing], [oldFilename, oldSrc]) => {
       const element = audio.value
       const revision = ++playbackRevision
@@ -446,7 +445,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
             </p>
             <p class="text-[10px] text-muted-foreground line-clamp-1">
               {{ store.performanceFor(song.filename)?.artist || song.artist }}
-              <span v-if="performancesFor(song.filename).length" class="text-primary"> · 可换歌手</span>
+              <span v-if="store.performancesFor(song.filename).length" class="text-primary"> · 可换歌手</span>
             </p>
           </div>
           <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col -my-1">

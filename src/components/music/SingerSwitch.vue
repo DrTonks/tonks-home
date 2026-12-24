@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { MusicFile } from '@/api/music'
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
-import { performancesFor } from '@/lib/performances'
+import { isUploadedAiCover } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 
 const props = defineProps<{ song: MusicFile; player?: boolean }>()
@@ -15,20 +15,21 @@ const selected = computed(() => music.performanceFor(props.song.filename))
     <button
       type="button"
       :aria-pressed="!selected"
-      :aria-label="`切换到${song.artist}原唱`"
+      :title="isUploadedAiCover(song) ? 'AI 翻唱' : undefined"
+      :aria-label="`切换到${song.artist}${isUploadedAiCover(song) ? ' AI 翻唱' : '原唱'}`"
       @click.stop="music.selectPerformance(song.filename, undefined)"
-    >{{ song.artist || '原唱' }}</button>
+    >{{ song.artist || '原唱' }}<small v-if="!player && isUploadedAiCover(song)">AI</small></button>
     <TooltipProvider>
-      <Tooltip v-for="take in performancesFor(song.filename)" :key="take.id" :disabled="!player">
+      <Tooltip v-for="take in music.performancesFor(song.filename)" :key="take.id" :disabled="!player || !take.isAiCover">
         <TooltipTrigger as-child>
           <button
             type="button"
             :aria-pressed="selected?.id === take.id"
-            :aria-label="`切换到${take.artist} AI 翻唱`"
+            :aria-label="`切换到${take.artist}${take.isAiCover ? ' AI 翻唱' : ''}`"
             @click.stop="music.selectPerformance(song.filename, take.id)"
-          >{{ take.artist }}<small v-if="!player">AI</small></button>
+          >{{ take.artist }}<small v-if="!player && take.isAiCover">AI</small></button>
         </TooltipTrigger>
-        <TooltipContent v-if="player" side="top" :side-offset="30">AI 翻唱</TooltipContent>
+        <TooltipContent v-if="player && take.isAiCover" side="top" :side-offset="30">AI 翻唱</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   </span>
@@ -37,6 +38,8 @@ const selected = computed(() => music.performanceFor(props.song.filename))
 <style scoped>
 .singers {
   display: inline-flex;
+  overflow-x: auto;
+  scrollbar-width: thin;
   align-self: center;
   width: fit-content;
   max-width: 100%;

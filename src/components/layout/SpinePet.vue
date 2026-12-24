@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { MessageBox, Microphone, Sunny, Notebook, Setting } from '@element-plus/icons-vue'
 import { useMusicStore } from '@/stores/music'
-import { performancesFor } from '@/lib/performances'
 import { checkOccasion, markOffered, type Occasion } from './pet/phone/occasions'
 import type { Mode } from './pet/phone/usePhone'
 import { Shirt, ArrowLeftRight, MessagesSquare, Video, Pin } from 'lucide-vue-next'
@@ -31,7 +30,7 @@ import { useWeatherVisitor, type WeatherData, type WeatherIcon } from '@/composa
 import dialogue from '@/data/pet-dialogue-nichika.json'
 import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
-import { guestLayout, nichikaLayout } from './pet/nichikaSize'
+import { guestLayout, nichikaLayout, recordLayout } from './pet/nichikaSize'
 
 const props = defineProps<{ songGreeting?: string; guest: boolean; present: boolean }>()
 const petEnv = usePetEnvStore()
@@ -108,11 +107,17 @@ const Wardrobe = defineAsyncComponent({
 const root = ref<HTMLElement>()
 const crossing = ref(false)
 const greeting = ref(false)
+// Only a fresh song invitation enters from the left. Track selection never
+// repositions a resident or overrides a visitor's drag.
 const horizontal = ref(props.guest ? 0 : 1)
-let positionedByVisitor = false
 const viewport = ref({ w: innerWidth, h: innerHeight })
 const panelWidth = ref(0)
+const inRecords = computed(() => petEnv.dialogPanel?.dataset.petPanel === 'records')
+const dragging = ref(false)
 const pos = computed(() => {
+  if (inRecords.value && panelWidth.value) {
+    return recordLayout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value, props.guest, dragging.value)
+  }
   const layout = props.guest ? guestLayout : nichikaLayout
   return layout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value)
 })
@@ -138,7 +143,6 @@ const previewFailed = ref(false)
 const unavailable = computed(() => previewFailed.value && still.value)
 const menu = ref(false)
 const point = ref({ x: 0, y: 0 })
-const dragging = ref(false)
 const muted = ref(false)
 const active = computed(() => props.present && !petEnv.isCollapsing)
 const bubble = useSpeechBubble()
@@ -148,7 +152,7 @@ const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
 const { singing, mouth } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
-  (props.guest && music.currentPerformance?.id !== 'nichika') ||
+  (props.guest && !music.nichikaSource) ||
   (bubble.visible.value && !bubble.isMusicMode()))
 // Overlay only the caption. The live mouth track and LRC keep advancing.
 const songHello = computed(() => props.songGreeting && active.value && !phone.value &&
@@ -198,9 +202,9 @@ watch(() => props.guest && (pressed.value || menu.value || crossing.value || pen
 
 watch(() => petEnv.dialogPanel, (panel, _, cleanup) => {
   panelWidth.value = panel?.offsetWidth ?? 0
-  if (!panel) return
   pointer = undefined
   pressed.value = dragging.value = false
+  if (!panel) return
   const observer = new ResizeObserver(() => { panelWidth.value = panel.offsetWidth })
   observer.observe(panel)
   cleanup(() => observer.disconnect())
@@ -364,18 +368,7 @@ async function changeSide() {
   crossing.value = false
 }
 
-// Keep the singer selector reachable. Once the visitor drags or uses the
-// side command, their placement wins for the rest of this mount.
 const portraitReady = computed(() => !!actor.value || (still.value && previewReady.value))
-watch(() => {
-  const song = music.originalSong
-  return !!song && performancesFor(song.filename).some(take => take.id === 'nichika') &&
-    !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value && !menu.value
-}, avoidPlayer => {
-  if (props.guest || !avoidPlayer || positionedByVisitor || horizontal.value < .5) return
-  if (portraitReady.value) void changeSide()
-  else horizontal.value = 0
-}, { immediate: true })
 watch(portraitReady, shown => {
   if (!props.guest && shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value)
     enter(horizontal.value < .5 ? -1 : 1)
@@ -394,10 +387,7 @@ const items = computed(() => [
   }] : petSwitchItems(petEnv, false)),
   { label: '打开衣橱', icon: Shirt, action: openWardrobe, disabled: asking.value || loading.value || (!actor.value && !reduced.value && !still.value) },
   { label: horizontal.value >= .5 ? '移到左侧' : '移到右侧', icon: ArrowLeftRight,
-    action: () => {
-      positionedByVisitor = true
-      void changeSide()
-    } },
+    action: changeSide },
   ...(connectEnabled ? [
     { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled: petEnv.isQuestionActive },
   ] : []),
@@ -419,7 +409,8 @@ function context(e: MouseEvent) {
   menu.value = true
 }
 function down(e: PointerEvent) {
-  if (!active.value || e.button !== 0 || !e.isPrimary || petEnv.dialogActive) return
+  if (!active.value || e.button !== 0 || !e.isPrimary || (petEnv.dialogActive && !inRecords.value)) return
+  if (inRecords.value) e.preventDefault() // keep keyboard focus in the player
   if (crossing.value) return
   if (trip?.playState === 'running') trip.finish()
   pressed.value = true
@@ -431,13 +422,12 @@ function move(e: PointerEvent) {
   if (!pointer || e.pointerId !== pointer.id) return
   const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y
   if (!dragging.value && Math.hypot(dx, dy) < 5) return
-  positionedByVisitor = true
   dragging.value = true
   horizontal.value = Math.max(0, Math.min(1, (pointer.left + dx) / Math.max(1, innerWidth - W.value)))
 }
 function up(e: PointerEvent) {
   if (pointer?.id !== e.pointerId) return
-  const click = e.type === 'pointerup' && !dragging.value
+  const click = e.type === 'pointerup' && !dragging.value && !petEnv.dialogActive
   pressed.value = dragging.value = false
   pointer = undefined
   if (click) poke()
@@ -602,7 +592,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="fixed nichika-pet select-none" :inert="!present" :data-singing="singing"
-    :class="{ 'pet-collapsing': petEnv.isCollapsing, 'song-guest': guest, dragging, crossing, inviting: aboveHead }"
+    :class="{ 'pet-collapsing': petEnv.isCollapsing, 'song-guest': guest, dragging, crossing, inviting: aboveHead,
+      'record-edge': inRecords && !dragging && W > (viewport.w - panelWidth) / 2, 'record-right': inRecords && horizontal >= .5 }"
     :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px',
       '--panel': panelWidth+'px', '--guest-exit': (horizontal < .5 ? -pos.x - W * 1.5 : viewport.w - pos.x + W * .5) + 'px' }">
     <button v-if="unavailable && !guest" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
@@ -734,6 +725,12 @@ onBeforeUnmount(() => {
   clip-path: polygon(12% 0, 88% 0, 88% 23%, 100% 45%, 100% min(78%, 100% - 75px),
     var(--inner) var(--knee), var(--inner) 100%, 28% 100%, 28% var(--knee), 0 78%, 0 45%, 12% 23%);
 }
+/* On a narrow desktop, keep the overhanging part click-through. */
+.record-edge .figure::before {
+  --overlap: max(0px, 100% - (100vw - var(--panel)) / 2);
+  clip-path: inset(0 var(--overlap) 0 0);
+}
+.record-edge.record-right .figure::before { clip-path: inset(0 0 0 var(--overlap)); }
 .dock, .portrait {
   position: absolute; top: 0; left: 50%; translate: -50% 0; aspect-ratio: .68; height: 100%; pointer-events: none;
 }

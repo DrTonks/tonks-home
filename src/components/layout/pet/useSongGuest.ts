@@ -1,6 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
-import { performancesFor } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 
@@ -23,12 +22,14 @@ export function useSongGuest() {
   // own recording. Give the lyric line priority, including mid-invitation
   // switches, resume after a pause, and a guest becoming the resident.
   const singing = computed(() => music.isPlaying &&
-    (music.currentPerformance?.id === 'nichika' || env.activePetType === 'nichika'))
+    (!!music.nichikaSource || env.activePetType === 'nichika'))
   function clearGreeting() {
     clearTimeout(helloTimer)
     greeting.value = ''
   }
-  watch(singing, active => { if (active) clearGreeting() })
+  watch(singing, active => {
+    if (active && music.nichikaSource !== 'original') clearGreeting()
+  })
 
   function leave() {
     clearGreeting()
@@ -36,7 +37,7 @@ export function useSongGuest() {
     env.nichikaOnStage = false
   }
 
-  watch([() => music.originalSong?.filename, () => music.currentPerformance?.id,
+  watch([() => music.originalSong?.filename, () => music.nichikaSource,
     () => music.isPlaying, () => music.singerSelection],
   ([name, singer, playing, revision], [previous, previousSinger, wasPlaying, lastRevision]) => {
     const switched = name !== previous
@@ -45,28 +46,32 @@ export function useSongGuest() {
       leave()
       introduced = undefined
     }
-    if (!name || !performancesFor(name).some(take => take.id === 'nichika')) return
+    if (!name || (!singer && !music.performancesFor(name).some(take => take.artist.trim() === '七草日花'))) return leave()
 
-    if (singer !== 'nichika') {
+    if (!singer) {
       // A deliberate switch back (or audio error fallback) must clear the stage.
-      if (!playing || (!switched && (picked || previousSinger === 'nichika'))) return leave()
+      if (!playing || (!switched && (picked || previousSinger))) return leave()
       // Offer the alternate once per track, never on every pause/resume.
       if (introduced === name || (!switched && wasPlaying)) return
     } else if (!playing && !picked && (!wasPlaying || audioEl.value?.ended)) {
       return leave()
     }
 
+    if (!playing && singer === 'original') clearGreeting()
     clearTimeout(leaveTimer)
     if (!env.nichikaOnStage) {
-      introduced = name
       env.nichikaOnStage = true
-      if (!singing.value) {
+      // Introduce an uploaded original once. Only the caption is replaced,
+      // so playback and lip sync continue underneath the short greeting.
+      const firstOriginal = singer === 'original' && playing && introduced !== name
+      introduced = name
+      if (!singing.value || firstOriginal) {
         greeting.value = '......这首歌我也会唱哦！'
         helloTimer = setTimeout(clearGreeting, GREETING_MS)
       }
     }
-    if (singer !== 'nichika' || !playing) {
-      leaveTimer = setTimeout(leave, singer === 'nichika' ? WAIT_MS : INVITE_MS)
+    if (!singer || !playing) {
+      leaveTimer = setTimeout(leave, singer ? WAIT_MS : INVITE_MS)
     }
   }, { immediate: true })
 

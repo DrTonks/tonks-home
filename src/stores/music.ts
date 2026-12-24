@@ -10,7 +10,7 @@ import {
   uploadMusicCover,
   type MusicFile,
 } from '@/api/music'
-import { performancesFor } from '@/lib/performances'
+import { performancesFor as bundled, type Performance } from '@/lib/performances'
 
 export type ShuffleMode = 'off' | 'on'
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -27,7 +27,27 @@ export const useMusicStore = defineStore('music', () => {
   const repeatMode = ref<RepeatMode>('all')
 
   // Keep the queue keyed by the uploaded original. Changing singers never
-  // duplicates a track or changes the filename used for lyrics/admin actions.
+  // duplicates a track. Uploads use their own stream, lyrics and mouth track.
+  const versions = ref<MusicFile[]>([])
+  const groups = computed(() => {
+    const map = new Map<string, Performance[]>()
+    for (const upload of versions.value) {
+      const key = upload.versionOf
+      if (!key) continue
+      const group = map.get(key) ?? [...bundled(key)]
+      group.push({
+        id: 'upload:' + upload.filename, artist: upload.artist, upload,
+        audioUrl: getMusicStreamUrl(upload.filename),
+        isAiCover: upload.isAiCover === true,
+        coverUrl: upload.hasCover ? getMusicCoverUrl(upload.filename) + '?v=' + (upload.coverVersion ?? 0) : undefined,
+      })
+      map.set(key, group)
+    }
+    return map
+  })
+  function performancesFor(filename: string): readonly Performance[] {
+    return groups.value.get(filename) ?? bundled(filename)
+  }
   const choices = ref(new Map<string, string>())
   // Re-selecting a paused singer should also invite them back after a timeout.
   const singerSelection = ref(0)
@@ -44,11 +64,16 @@ export const useMusicStore = defineStore('music', () => {
   }
 
   const firstAlternateTitle = computed(() =>
-    songs.value.find(song => performancesFor(song.filename).length && !performanceFor(song.filename))?.title,
+    songs.value.find(song => performancesFor(song.filename).some(t => t.artist.trim() === '七草日花') && performanceFor(song.filename)?.artist.trim() !== '七草日花')?.title,
   )
   const currentPerformance = computed(() =>
     originalSong.value ? performanceFor(originalSong.value.filename) : undefined,
   )
+  // Artist metadata controls the stage independently of the AI cover label.
+  const nichikaSource = computed(() => {
+    if (currentPerformance.value) return currentPerformance.value.artist.trim() === '七草日花' ? 'alternate' : null
+    return originalSong.value?.artist?.trim() === '七草日花' ? 'original' : null
+  })
   const currentStreamUrl = computed(() =>
     currentPerformance.value?.audioUrl ??
       (originalSong.value ? getMusicStreamUrl(originalSong.value.filename) : ''),
@@ -57,6 +82,7 @@ export const useMusicStore = defineStore('music', () => {
     const song = originalSong.value
     const take = currentPerformance.value
     if (!song || !take) return song
+    if (take.upload) return take.upload
     return {
       ...song,
       artist: take.artist,
@@ -86,10 +112,11 @@ export const useMusicStore = defineStore('music', () => {
     try {
       const res = await getMusicList()
       if (res.success) {
-        const prevFilename = currentSong.value?.filename
-        songs.value = res.music
+        const prevFilename = originalSong.value?.filename
+        versions.value = res.music.filter(song => song.versionOf)
+        songs.value = res.music.filter(song => !song.versionOf)
         for (const name of choices.value.keys()) {
-          if (!songs.value.some(song => song.filename === name)) choices.value.delete(name)
+          if (!songs.value.some(song => song.filename === name) || !performanceFor(name)) choices.value.delete(name)
         }
         if (prevFilename && !songs.value.some((s) => s.filename === prevFilename)) {
           currentIndex.value = -1
@@ -168,8 +195,8 @@ export const useMusicStore = defineStore('music', () => {
   }
 
   // 管理员
-  async function upload(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null) {
-    const res = await uploadMusic(file, title, artist, lyrics, cover)
+  async function upload(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null, isAiCover = false, versionOf = '') {
+    const res = await uploadMusic(file, title, artist, lyrics, cover, isAiCover, versionOf)
     if (res.success) await fetchList()
     return res
   }
@@ -182,8 +209,9 @@ export const useMusicStore = defineStore('music', () => {
 
   async function remove(filename: string) {
     const res = await deleteMusic(filename)
-    if (res.success) {
-      const wasCurrent = currentSong.value?.filename === filename
+    if (!res.success) throw new Error('Music deletion failed')
+    {
+      const wasCurrent = originalSong.value?.filename === filename
       const wasPlaying = isPlaying.value
       await fetchList()
       if (wasCurrent) {
@@ -223,7 +251,9 @@ export const useMusicStore = defineStore('music', () => {
     playbackNotice,
     firstAlternateTitle,
     currentPerformance,
+    nichikaSource,
     currentStreamUrl,
+    performancesFor,
     performanceFor,
     selectPerformance,
     singerSelection,

@@ -14,7 +14,7 @@ function mount() {
   })
 
   const panel = shallowRef<HTMLElement | null>(null)
-  const music = reactive({ firstAlternateTitle: 'Eclipse' as string | undefined, currentPerformance: false, isPlaying: false })
+  const music = reactive({ firstAlternateTitle: 'Eclipse' as string | undefined, nichikaSource: null as string | null, isPlaying: false })
   const busy = ref(false)
   const visible = ref(false)
   const revision = ref(0)
@@ -110,15 +110,28 @@ it.each(['blur', 'hidden', 'search', 'return', 'play', 'unmount'])(
   },
 )
 
+it('does not count another singer as having heard Nichika', async () => {
+  const { scope, open, say, music } = mount()
+  try {
+    music.isPlaying = true
+    await nextTick()
+    music.isPlaying = false
+    await open()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(say).toHaveBeenCalledOnce()
+  } finally { scope.stop() }
+})
+
 it('skips an already selected or previously played alternate', async () => {
   const { scope, open, say, music } = mount()
   try {
-    music.currentPerformance = true
+    music.nichikaSource = 'alternate'
     await open()
     await vi.advanceTimersByTimeAsync(2000)
     music.isPlaying = true
     await nextTick()
-    music.isPlaying = music.currentPerformance = false
+    music.isPlaying = false
+    music.nichikaSource = null
     await open()
     await vi.advanceTimersByTimeAsync(2000)
     expect(say).not.toHaveBeenCalled()

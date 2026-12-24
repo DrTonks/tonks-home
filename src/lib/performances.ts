@@ -1,9 +1,13 @@
+import type { MusicFile } from '@/api/music'
+
 export interface Performance {
+  readonly upload?: MusicFile
+  readonly isAiCover: boolean
   readonly id: string
   readonly artist: string
   readonly audioUrl: string
-  readonly coverUrl: string
-  readonly mouthUrl: string
+  readonly coverUrl?: string
+  readonly mouthUrl?: string
 }
 
 // Only registered, time-aligned mixes can reuse the original LRC and timeline.
@@ -11,6 +15,7 @@ export interface Performance {
 const catalogue = new Map<string, readonly Performance[]>([
   ['ECLIPSE_4a41e344.mp3', [{
     id: 'nichika',
+    isAiCover: true,
     artist: '七草日花',
     audioUrl: '/assets/performances/eclipse-nichika-eb6d85d6500e.mp3',
     coverUrl: '/assets/performances/nichika-stage.jpg',
@@ -20,4 +25,9 @@ const catalogue = new Map<string, readonly Performance[]>([
 
 export function performancesFor(filename: string): readonly Performance[] {
   return catalogue.get(filename) ?? []
+}
+
+export function isUploadedAiCover(song: { filename: string; isAiCover?: boolean }): boolean {
+  // 单车 predates the upload checkbox. Explicit metadata always wins.
+  return song.isAiCover ?? (song.filename === '-_b3b6a9cd.mp3')
 }

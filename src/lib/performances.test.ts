@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useMusicStore } from '@/stores/music'
 import { getMusicList } from '@/api/music'
-import { performancesFor } from './performances'
+import { isUploadedAiCover, performancesFor } from './performances'
 import { requestMouthTrack } from './lip-sync'
 
 vi.mock('@/api/music', async original => ({
@@ -54,4 +54,35 @@ it('only uses a registered mouth track for the matching song', () => {
     requestMouthTrack({ ...other, lipSyncVersion: take.mouthUrl }, vi.fn())()
     expect(fetcher.mock.calls[1]?.[0]).toMatch(/^\/music\/lipsync\/reupload\.mp3\?v=/)
   } finally { vi.unstubAllGlobals() }
+})
+
+it('uses upload metadata and keeps the legacy 单车 label only when metadata is absent', () => {
+  expect(isUploadedAiCover({ filename: 'new.mp3', isAiCover: true })).toBe(true)
+  expect(isUploadedAiCover({ filename: 'new.mp3' })).toBe(false)
+  expect(isUploadedAiCover({ filename: '-_b3b6a9cd.mp3' })).toBe(true)
+  expect(isUploadedAiCover({ filename: '-_b3b6a9cd.mp3', isAiCover: false })).toBe(false)
+})
+
+it('groups uploaded recordings and retains their own stream and timeline after refresh', async () => {
+  const store = useMusicStore()
+  const alt = { ...other, versionOf: other.filename, filename: 'take.mp3', artist: '七草日花', hasLyrics: false }
+  const second = { ...alt, filename: 'second.mp3', artist: 'Other' }
+  const list = (music: import('@/api/music').MusicFile[]) => vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music })
+  list([other, alt, second])
+  await store.fetchList()
+  expect(store.songs).toHaveLength(1)
+  store.selectPerformance(other.filename, 'upload:second.mp3')
+  expect(store.firstAlternateTitle).toBe(other.title)
+  expect(store.nichikaSource).toBeNull()
+  store.selectPerformance(other.filename, 'upload:take.mp3')
+  expect(store.nichikaSource).toBe('alternate')
+  expect(store.currentSong).toEqual(alt)
+  expect(store.currentStreamUrl).toBe('/music/take.mp3')
+  list([song, other, alt])
+  await store.fetchList()
+  expect(store.currentIndex).toBe(1)
+  expect(store.currentSong).toEqual(alt)
+  list([other])
+  await store.fetchList()
+  expect(store.currentSong).toEqual(other)
 })

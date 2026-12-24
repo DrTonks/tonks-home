@@ -44,7 +44,7 @@ export function guestLayout(width: number, height: number, horizontal: number, p
   const right = horizontal >= .5
   const x = horizontal * (width - w)
   const room = (width - panel) / 2
-  // The library owns all pointer input while it is open. Return to the
+  // Other panels retain pointer input while open. Return to the
   // visitor's dragged position when it closes, without saving over it.
   return {
     w, h, y: height - h,
@@ -52,4 +52,19 @@ export function guestLayout(width: number, height: number, horizontal: number, p
     origin: right ? 'right' : 'left',
     scale: 1, interactive: !panel,
   }
+}
+
+// Keep the same hit box across the whole drag. Apply the gutter constraint
+// only at rest, so crossing the panel never teleports or resizes the singer.
+export function recordLayout(width: number, height: number, at: number, panel: number, guest: boolean, dragging: boolean) {
+  const base = guest ? guestLayout(width, height, at, panel) : nichikaLayout(width, height, at, 0)
+  const room = (width - panel) / 2
+  const scale = guest ? 1 : fitCanvas(width, panel, base.w + 12).scale
+  const w = Math.round(base.w * scale)
+  const h = Math.round(base.h * scale)
+  const travel = width - w
+  const limit = Math.max(0, room - w - (guest ? 8 : 16))
+  const x = at * travel
+  const parked = at < .5 ? Math.min(x, limit) : Math.max(x, travel - limit)
+  return { ...base, w, h, y: height - h, scale: 1, interactive: true, x: dragging ? x : parked }
 }

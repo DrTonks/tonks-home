@@ -53,7 +53,7 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   const nichikaOnStage = ref(false)
   // Keep a manual interaction alive independently of the audio invitation.
   const nichikaInteracting = ref(false)
-  const listeningToNichika = computed(() => musicStore.currentPerformance?.id === 'nichika' ||
+  const listeningToNichika = computed(() => !!musicStore.nichikaSource ||
     (activePetType.value !== 'nichika' && nichikaOnStage.value))
 
   /** 检查是否允许切换（暴怒中拒绝） */

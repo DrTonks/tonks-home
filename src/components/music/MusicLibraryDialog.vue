@@ -18,7 +18,7 @@ import { useAdminStore } from '@/stores/admin'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import SingerSwitch from './SingerSwitch.vue'
-import { performancesFor } from '@/lib/performances'
+import { isUploadedAiCover } from '@/lib/performances'
 import MusicUploadDialog from './MusicUploadDialog.vue'
 
 defineProps<{ returning: boolean }>()
@@ -36,9 +36,17 @@ function focusTitle(event: Event) {
 const filter = ref('')
 const tracks = computed(() =>
   store.songs
-    .map((song, idx) => ({ song, idx, take: store.performanceFor(song.filename) }))
+    .map((song, idx) => {
+      const take = store.performanceFor(song.filename)
+      return { song, idx, take, media: take?.upload ?? song }
+    })
     .filter(({ song }) =>
-      [song.title, song.artist, ...performancesFor(song.filename).map(t => t.artist + ' AI 翻唱')]
+      [
+        song.title,
+        song.artist,
+        isUploadedAiCover(song) ? 'AI 翻唱' : '',
+        ...store.performancesFor(song.filename).map(t => t.artist + (t.isAiCover ? ' AI 翻唱' : '')),
+      ]
         .join(' ').toLowerCase().includes(filter.value.trim().toLowerCase()),
     ),
 )
@@ -92,6 +100,15 @@ function pickCover(filename: string) {
     }
   }
   input.click()
+}
+
+function requestDelete(filename: string) {
+  error.value = ''
+  if (store.performancesFor(filename).some(t => t.upload)) {
+    error.value = '请先切换到其他上传版本并逐个删除，再删除主版本。'
+    return
+  }
+  pendingDelete.value = filename
 }
 
 async function confirmDelete(filename: string) {
@@ -204,9 +221,9 @@ async function confirmDelete(filename: string) {
             <p v-else-if="!tracks.length">没有匹配的歌曲</p>
             <ul v-else aria-label="歌曲列表">
               <li
-                v-for="{ song, idx, take } in tracks"
+                v-for="{ song, idx, take, media } in tracks"
                 :key="song.filename"
-                :class="{ chosen: song.filename === store.currentSong?.filename }"
+                :class="{ chosen: song.filename === store.originalSong?.filename }"
               >
                 <button
                   type="button"
@@ -220,21 +237,21 @@ async function confirmDelete(filename: string) {
                   type="button"
                   class="group relative grid h-12 w-12 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   :aria-label="
-                    song.hasCover ? `替换《${song.title}》的封面` : `为《${song.title}》上传封面`
+                    media.hasCover ? `替换《${media.title}》的封面` : `为《${media.title}》上传封面`
                   "
-                  :disabled="coverUploadingFor === song.filename"
-                  @click.stop="pickCover(song.filename)"
+                  :disabled="coverUploadingFor === media.filename"
+                  @click.stop="pickCover(media.filename)"
                 >
                   <img
                     loading="lazy"
-                    v-if="song.hasCover"
-                    :src="`${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
+                    v-if="media.hasCover"
+                    :src="`${store.getCoverUrl(media.filename)}?v=${media.coverVersion || 0}`"
                     alt=""
                     class="h-full w-full object-cover transition-opacity group-hover:opacity-70"
                   />
                   <ImagePlus v-else class="h-5 w-5" aria-hidden="true" />
                   <LoaderCircle
-                    v-if="coverUploadingFor === song.filename"
+                    v-if="coverUploadingFor === media.filename"
                     class="absolute h-5 w-5 animate-spin text-primary"
                     aria-hidden="true"
                   />
@@ -246,8 +263,8 @@ async function confirmDelete(filename: string) {
                 >
                   <img
                     loading="lazy"
-                    v-if="take || song.hasCover"
-                    :src="take?.coverUrl ?? `${store.getCoverUrl(song.filename)}?v=${song.coverVersion || 0}`"
+                    v-if="take?.coverUrl || media.hasCover"
+                    :src="take?.coverUrl ?? `${store.getCoverUrl(media.filename)}?v=${media.coverVersion || 0}`"
                     alt=""
                     class="h-full w-full object-cover"
                   />
@@ -256,9 +273,15 @@ async function confirmDelete(filename: string) {
 
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-sm font-medium text-foreground">{{ song.title }}</p>
-                  <SingerSwitch v-if="performancesFor(song.filename).length" :song="song" />
+                  <SingerSwitch v-if="store.performancesFor(song.filename).length" :song="song" />
                   <p v-else class="truncate text-xs text-muted-foreground">
                     {{ song.artist || 'Unknown' }}
+                    <small
+                      v-if="isUploadedAiCover(song)"
+                      class="ml-1 inline-block rounded-[3px] border border-current px-0.5 align-middle font-sans text-[9px] font-semibold leading-[1.2]"
+                      title="AI 翻唱"
+                      aria-label="AI 翻唱"
+                    >AI</small>
                   </p>
                 </div>
 
@@ -284,21 +307,21 @@ async function confirmDelete(filename: string) {
                 </div>
 
                 <div
-                  v-if="admin.isLoggedIn && pendingDelete === song.filename"
+                  v-if="admin.isLoggedIn && pendingDelete === media.filename"
                   class="flex shrink-0 items-center gap-1"
                 >
                   <Button
                     size="sm"
                     variant="destructive"
-                    :disabled="deleting === song.filename"
-                    @click.stop="confirmDelete(song.filename)"
+                    :disabled="deleting === media.filename"
+                    @click.stop="confirmDelete(media.filename)"
                   >
-                    {{ deleting === song.filename ? '删除中…' : '确认' }}
+                    {{ deleting === media.filename ? '删除中…' : '确认' }}
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    :disabled="deleting === song.filename"
+                    :disabled="deleting === media.filename"
                     @click.stop="pendingDelete = null"
                   >
                     取消
@@ -309,8 +332,9 @@ async function confirmDelete(filename: string) {
                   size="icon"
                   variant="ghost"
                   class="shrink-0 text-muted-foreground hover:text-destructive"
-                  :aria-label="`删除歌曲《${song.title}》`"
-                  @click.stop="pendingDelete = song.filename"
+                  :aria-label="`删除《${song.title}》的${media.artist}版本`"
+                  :disabled="!!take && !take.upload"
+                  @click.stop="requestDelete(media.filename)"
                 >
                   <Trash2 class="h-4 w-4" aria-hidden="true" />
                 </Button>
