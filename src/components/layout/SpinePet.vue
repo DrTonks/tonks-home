@@ -16,6 +16,7 @@ import ContextMenu from './ContextMenu.vue'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
+import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { useSpineSinging } from './pet/useSpineSinging'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
 import { useRecordInvitation } from './pet/useRecordInvitation'
@@ -146,6 +147,8 @@ const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
 const busy = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value || !active.value || hidden.value || !!songHello.value || singing.value || dragging.value || asking.value || menu.value
+const reactions = useNichikaReactions(bubble, () =>
+  busy() || !!props.songGreeting || music.isPlaying || petEnv.dialogActive || notebook.value || inbox.value || debug.value)
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
 usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value })
@@ -202,22 +205,24 @@ function respond(answer: string, recommended = false) {
   closeQuestion()
   void responder.respond(current, submitted, recommended ? '收到推荐啦。' : '')
 }
-function say(text: string, startle = false) {
+function say(text: string) {
   if (!active.value || singing.value || asking.value || petEnv.dialogActive) return
-  surprised = startle
   bubble.say(text, true, true)
 }
-function poke() {
-  if (singing.value) return
-  lastPoke = (lastPoke + 1) % dialogue.poke.length
-  say(dialogue.poke[lastPoke]!, lastPoke === 0)
-}
-function signal(_x: number, _y: number, double: boolean) {
-  if (!double || busy() || petEnv.dialogActive) return false
-  say('嗯？在叫我吗？', true)
+function react(text: string, id: string) {
+  if (!reactions.reply(text, id)) return false
+  surprised = id === 'n_startle' || id === 'n_curious'
   return true
 }
-defineExpose({ getCenter, signal, provoke: () => say('喂……这个手势我可是看得懂的。', true) })
+function poke() {
+  const next = (lastPoke + 1) % dialogue.poke.length
+  const line = dialogue.poke[next]!
+  if (react(line.text, line.reaction)) lastPoke = next
+}
+function signal(_x: number, _y: number, double: boolean) {
+  return double && react('嗯？在叫我吗？', 'n_curious')
+}
+defineExpose({ getCenter, signal, provoke: () => react('喂……这个手势我可是看得懂的。', 'n_angry') })
 
 async function showWeather() {
   forecast.value = null
@@ -463,7 +468,8 @@ watch([actor, singing, phone, asking, bubble.mode, bubble.visible, bubble.text, 
       surprised = false
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), Math.min(6200, 200 + bubble.text.value.length * 90))
-    } else if (greeting.value) model.pose('smile1', 'smile')
+    } else if (bubble.visible.value && bubble.mode.value === 'emoji') model.pose(...reactionPose(bubble.emoji.value))
+    else if (greeting.value) model.pose('smile1', 'smile')
     else model.pose('wait', 'wait')
 })
 watch([actor, hidden, reduced, active], () => {
@@ -516,7 +522,9 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
   chatter = window.setInterval(async () => {
     if (busy() || petEnv.dialogActive || bubble.visible.value || await offerNews()) return
-    if (!busy() && !bubble.visible.value && questions.canAskNow() && Math.random() < .32) ask(false)
+    if (controller.signal.aborted || busy() || petEnv.dialogActive || bubble.visible.value) return
+    if (questions.canAskNow() && Math.random() < .32) ask(false)
+    else if (portraitReady.value && !greeting.value) reactions.idle()
   }, 28000)
 })
 onBeforeUnmount(() => {

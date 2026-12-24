@@ -10,6 +10,10 @@
     "live2d": {
       "chance": 0.6,
       "pureImageChance": 0.3
+    },
+    "nichika": {
+      "chance": 0.15,
+      "pureImageChance": 0.15
     }
   },
   "items": [
@@ -447,6 +451,178 @@
         "live2d"
       ],
       "scenes": [
+        "reply"
+      ]
+    },
+    {
+      "id": "n_startle",
+      "token": ":azukisan:6f621f0da8bcef8a:",
+      "description": "突然被戳到，吓了一跳",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "turn",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_curious",
+      "token": ":azukisan:a4709638e22b6bca:",
+      "description": "好奇地歪头，没听明白",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "turn",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_music",
+      "token": ":azukisan:f020f65b75f1369e:",
+      "description": "轻快地哼歌，心情很好",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "happy",
+        "idle",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_idea",
+      "token": ":azukisan:16e454d271f4bb81:",
+      "description": "灵光一闪，想到办法",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "idle",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_thanks",
+      "token": ":azukisan:ea2dc8ad5541de35:",
+      "description": "送一颗爱心，表示感谢",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "happy",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_moved",
+      "token": ":azukisan:b7120beee1a17ed6:",
+      "description": "眼泪汪汪，有点感动",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "cry",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_ok",
+      "token": ":azukisan:07d70104d81f0480:",
+      "description": "比个 OK，交给我吧",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "happy",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_cheer",
+      "token": ":azukisan:bd3cc68ff1767bd0:",
+      "description": "笑着加油，替你高兴",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "happy",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_angry",
+      "token": ":azukisan:076fccce65e2dd0d:",
+      "description": "气鼓鼓地抗议",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "angry",
+        "threat",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_flat",
+      "token": ":azukisan:37721bc372203f8a:",
+      "description": "眯眼看你，有一点无语",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "angry",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_sweat",
+      "token": ":azukisan:1292aec70fac7e19:",
+      "description": "紧张冒汗，有点尴尬",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "turn",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_wave",
+      "token": ":azukisan:b3aa51a4b9a50ec1:",
+      "description": "挥爪打招呼",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "greeting",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_star",
+      "token": ":azukisan:23a6e42ae841187b:",
+      "description": "眼睛闪闪发亮，期待新事物",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "happy",
+        "idle",
+        "reply"
+      ]
+    },
+    {
+      "id": "n_rest",
+      "token": ":azukisan:34be346884d8d6e8:",
+      "description": "趴着等你，偷偷休息",
+      "pets": [
+        "nichika"
+      ],
+      "scenes": [
+        "idle",
+        "sleep",
         "reply"
       ]
     }

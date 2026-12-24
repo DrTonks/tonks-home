@@ -134,5 +134,61 @@
   "u_tv_surprise": {
     "src": "/emojis/v1/bilibili/14acf6a273ebc27e.png",
     "label": "小电视惊吓，突然听到意外消息"
+  },
+  "n_startle": {
+    "src": "/emojis/v1/azukisan/6f621f0da8bcef8a.png",
+    "label": "突然被戳到，吓了一跳"
+  },
+  "n_curious": {
+    "src": "/emojis/v1/azukisan/a4709638e22b6bca.png",
+    "label": "好奇地歪头，没听明白"
+  },
+  "n_music": {
+    "src": "/emojis/v1/azukisan/f020f65b75f1369e.png",
+    "label": "轻快地哼歌，心情很好"
+  },
+  "n_idea": {
+    "src": "/emojis/v1/azukisan/16e454d271f4bb81.png",
+    "label": "灵光一闪，想到办法"
+  },
+  "n_thanks": {
+    "src": "/emojis/v1/azukisan/ea2dc8ad5541de35.png",
+    "label": "送一颗爱心，表示感谢"
+  },
+  "n_moved": {
+    "src": "/emojis/v1/azukisan/b7120beee1a17ed6.png",
+    "label": "眼泪汪汪，有点感动"
+  },
+  "n_ok": {
+    "src": "/emojis/v1/azukisan/07d70104d81f0480.png",
+    "label": "比个 OK，交给我吧"
+  },
+  "n_cheer": {
+    "src": "/emojis/v1/azukisan/bd3cc68ff1767bd0.png",
+    "label": "笑着加油，替你高兴"
+  },
+  "n_angry": {
+    "src": "/emojis/v1/azukisan/076fccce65e2dd0d.png",
+    "label": "气鼓鼓地抗议"
+  },
+  "n_flat": {
+    "src": "/emojis/v1/azukisan/37721bc372203f8a.png",
+    "label": "眯眼看你，有一点无语"
+  },
+  "n_sweat": {
+    "src": "/emojis/v1/azukisan/1292aec70fac7e19.png",
+    "label": "紧张冒汗，有点尴尬"
+  },
+  "n_wave": {
+    "src": "/emojis/v1/azukisan/b3aa51a4b9a50ec1.png",
+    "label": "挥爪打招呼"
+  },
+  "n_star": {
+    "src": "/emojis/v1/azukisan/23a6e42ae841187b.png",
+    "label": "眼睛闪闪发亮，期待新事物"
+  },
+  "n_rest": {
+    "src": "/emojis/v1/azukisan/34be346884d8d6e8.png",
+    "label": "趴着等你，偷偷休息"
   }
 }

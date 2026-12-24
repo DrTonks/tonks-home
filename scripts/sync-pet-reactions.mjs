@@ -8,7 +8,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'public/emojis/manif
 const assets = new Map(manifest.groups.flatMap(g => g.items).map(i => [i.token, i]));
 const seen = new Set();
 const resolved = {};
-const pets = new Set(['static', 'live2d']);
+const pets = new Set(['static', 'live2d', 'nichika']);
 for (const item of config.items) {
   const asset = assets.get(item.token);
   if (!/^[a-z][a-z0-9_]{0,39}$/.test(item.id) || seen.has(item.id) || !item.description?.trim()
