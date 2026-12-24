@@ -51,17 +51,35 @@ export async function defaultLook(signal) {
   return { model, atlas, image }
 }
 
-export async function loadWelcomeActor(canvas, signal, ready, outfit) {
+export async function loadWelcomeActor(canvas, signal, ready, outfit, extra) {
   signal.throwIfAborted()
   const [look] = await Promise.all([outfit ?? defaultLook(signal), runtime(signal)])
   if (ready) await ready
   signal.throwIfAborted()
-  return createActor(canvas, look)
+  return createActor(canvas, look, extra, signal)
 }
 
 function buildRig(canvas, renderer, gl, atlas, model) {
   const spine = window.spine
-  const data = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas)).readSkeletonData(model)
+  const reader = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas))
+  const data = reader.readSkeletonData(model)
+  const clips = { ...model.animations }
+  function extend(pack, requested) {
+    if (!pack) return
+    const missing = !clips[requested]
+    for (const [key, clip] of Object.entries(pack)) {
+      if (clips[key]) continue
+      reader.readAnimation(clip, key, data)
+      clips[key] = clip
+    }
+    return missing && !!clips[requested]
+  }
+  function glance(name) {
+    if (!clips[name]) return
+    const entry = state.setAnimation(2,name,false)
+    entry.mixDuration = .22
+    state.addEmptyAnimation(2,.32, name.startsWith('eye_') ? 1.5 : entry.animationEnd)
+  }
   const skeleton = new spine.Skeleton(data)
   const mix = new spine.AnimationStateData(data)
   mix.defaultMix = .27
@@ -135,19 +153,24 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   function pose(name, voice='wait') {
     motion.reset()
     lip = voice
-    const loop = model.animations[name].events?.find(e=>e.name==='loop_start')
+    if (!clips[name]) name = voice === 'smile' ? 'smile1' : 'wait'
+    const loop = clips[name].events?.find(e=>e.name==='loop_start')
     const prev = state.getCurrent(0)
     // Wait has no arm slot timelines. Mixing straight into it makes the bent
     // and resting sleeves translucent together. Respect the outgoing pose's
     // authored arm_down / arm_down_L / arm_down_R relay, even on return to idle.
-    const relay = prev && model.animations[prev.animation.name].events?.find(e=>e.name==='relay')?.string
+    const relay = prev && clips[prev.animation.name].events?.find(e=>e.name==='relay')?.string
     let entry
+    if (prev?.animation.name === name && (!prev.next || prev.next.animation.name === name)) {
+      speaking(false,true)
+      return
+    }
     if (prev?.animation.name.startsWith('arm_down')) {
       // A second command may change the destination, but never cut a sleeve swap.
       state.disposeNext(prev)
       entry = state.addAnimation(0,name,!loop,.65)
       entry.mixDuration = .18
-    } else if (relay && model.animations[relay] && (prev.trackTime > 0 || prev.animationStart > 0)) {
+    } else if (relay && clips[relay] && (prev.trackTime > 0 || prev.animationStart > 0)) {
       // The outfits swap to bent sleeves at different times. For an early
       // interruption, finish the raise before lowering instead of guessing
       // which layer is on screen. Replace the queued hold, not the current pose.
@@ -172,12 +195,12 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     }
     speaking(false,true)
   }
-  return { pose, render }
+  return { pose, render, extend, glance }
 }
 
 // All outfits share the same renderer, context and clock. Keep the current
 // texture until its replacement can draw a valid frame.
-function createActor(canvas, initial) {
+function createActor(canvas, initial, extra, signal) {
   const spine = window.spine
   const context = new spine.webgl.ManagedWebGLRenderingContext(canvas, {
     alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false
@@ -198,6 +221,13 @@ function createActor(canvas, initial) {
       if (rig) next.render(0, sample, mode, talking)
       rig?.atlas.dispose()
       rig = { ...next, atlas }
+      // Optional motions must never delay the first frame or the wardrobe.
+      const target = rig
+      extra?.(model.skeleton.hash,signal).then(pack => {
+        // Only restore a pose that was using a fallback on the current rig.
+        if (rig === target && !signal.aborted && target.extend(pack, currentPose[0]))
+          target.pose(...currentPose)
+      }).catch(() => { /* Offline: use the original five poses. */ })
     } catch (error) {
       atlas.dispose()
       rig?.render(0, sample, mode, talking)
@@ -251,6 +281,7 @@ function createActor(canvas, initial) {
   }
   return {
     play, dispose, change,
+    glance(name) { rig.glance(name) },
     pose(...args) {
       currentPose = args
       talking = false

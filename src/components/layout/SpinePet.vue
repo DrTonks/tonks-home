@@ -16,6 +16,7 @@ import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
+import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
 import { useRecordInvitation } from './pet/useRecordInvitation'
@@ -150,7 +151,7 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, mouth } = useSpineSinging(bubble, () =>
+const { singing, mouth, line, emphasis, audioEl } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource) ||
   (bubble.visible.value && !bubble.isMusicMode()))
@@ -180,11 +181,15 @@ const aboveHead = computed(() => props.guest || inviting.value || (!!songHello.v
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
 let chatter = 0
 let speechEnd = 0
-let surprised = false
+let replyPose: Pose | undefined
+let replyRevision = -1
+const repertoire = createRepertoire()
+let nextChat = performance.now() + 95000 + Math.random() * 70000
+let lastComment = -Infinity
+let changedOutfit = false
 let pointer: { id: number; x: number; y: number; left: number } | undefined
 const pressed = ref(false)
 const pendingAction = ref(false)
-let lastPoke = -1
 const loading = ref(false)
 
 // A guest owns only explicit interactions. A pending gesture, the opening
@@ -241,15 +246,20 @@ function say(text: string) {
   if (!active.value || singing.value || asking.value || petEnv.dialogActive) return
   bubble.say(text, true, true)
 }
-function react(text: string, id: string) {
+function react(text: string, id: string, pose?: Pose) {
   if (!reactions.reply(text, id)) return false
-  surprised = id === 'n_startle' || id === 'n_curious'
+  replyRevision = bubble.revision.value
+  replyPose = pose ?? (id === 'n_angry' ? 'anger1' : 'surp1')
+  lastComment = performance.now()
   return true
 }
 function poke() {
-  const next = (lastPoke + 1) % dialogue.poke.length
-  const line = dialogue.poke[next]!
-  if (react(line.text, line.reaction)) lastPoke = next
+  if (busy() || petEnv.dialogActive || music.isPlaying) return
+  const hit = repertoire.poke(performance.now())
+  if (!hit) return
+  if (hit.scene === 'annoyed') react(hit.text, 'n_angry', 'anger1')
+  else if (hit.scene === 'again') react(hit.text, 'n_flat', pick(['think2', 'shy1', 'surp2'] as const))
+  else react(hit.text, 'n_wave', pick(['touch', 'surp2', 'smile2', 'shy1'] as const))
 }
 function signal(_x: number, _y: number, double: boolean) {
   return double && react('嗯？在叫我吗？', 'n_curious')
@@ -313,6 +323,7 @@ function applyOutfit(look: ActorLook, id: string) {
   actor.value.change(look)
   outfitId.value = id
   pin(id)
+  changedOutfit = true
 }
 
 // Dragging stays continuous. The menu shortcut takes the shorter route
@@ -465,7 +476,7 @@ async function prepare(explicit = false) {
     const previous = await restore(signal)
     signal.throwIfAborted()
     const current = canvas.value
-    const loaded = await loadWelcomeActor(current, signal, undefined, previous)
+    const loaded = await loadWelcomeActor(current, signal, undefined, previous, extraMotions)
     if (signal.aborted || current !== canvas.value) return loaded.dispose()
     actor.value = loaded
     still.value = false
@@ -480,23 +491,98 @@ async function prepare(explicit = false) {
   }
 }
 
-watch([actor, singing, phone, asking, bubble.mode, bubble.visible, bubble.text, greeting, songHello],
-  ([model, vocal, call], [previous, wasVocal, wasCalling]) => {
-    if (vocal && wasVocal && previous === model && !call && !wasCalling) return
+const stage = ref<Pose>('smile3')
+let lastPhrase = -Infinity
+watch([singing, line, () => music.currentSong?.filename], ([on, lyric, song], [, , oldSong], cleanup) => {
+  if (!on || song !== oldSong) {
+    lastPhrase = -Infinity
+    stage.value = 'smile3'
+  }
+  if (!on) return
+  if (!lyric) {
+    // Ignore short breaths. An instrumental break gets a quieter pose.
+    const timer = window.setTimeout(() => { stage.value = 'wait2' }, 2600)
+    cleanup(() => clearTimeout(timer))
+  } else if (stage.value === 'wait2' || performance.now() - lastPhrase > 14500) {
+    const strong = emphasis(lyric.time)
+    stage.value = strong === undefined
+      ? (stage.value === 'smile3' && Number.isFinite(lastPhrase) ? 'smile2' : 'smile3')
+      : strong ? 'smile3' : 'smile2'
+    lastPhrase = performance.now()
+  }
+})
+
+function idleReady() {
+  return !props.guest && !busy() && !petEnv.dialogActive && !bubble.visible.value &&
+    !greeting.value && !music.isPlaying && !pressed.value && portraitReady.value
+}
+function chatReady() {
+  return idleReady() && !document.querySelector('dialog[open],input:focus,textarea:focus,[contenteditable]:focus')
+}
+// Guest entrance: acknowledge the other pet without interrupting the song.
+watch([actor, active, () => props.guest], ([model, shown, guest], _, cleanup) => {
+  if (!model || !shown || !guest) return
+  const timer = window.setTimeout(() => {
+    if (!hidden.value && !reduced.value && !phone.value && !wardrobe.value && !dragging.value)
+      model.glance(horizontal.value < .5 ? 'eye_right' : 'eye_left')
+  }, 1250)
+  cleanup(() => clearTimeout(timer))
+})
+watch(wardrobe, open => {
+  if (open || !changedOutfit) return
+  changedOutfit = false
+  if (chatReady() && performance.now() - lastComment > 30000)
+    react(repertoire.draw(['outfit'], true)!, 'n_star', 'shy1')
+})
+watch(() => music.isPlaying, (playing, _, cleanup) => {
+  const player = audioEl.value
+  if (playing || !player?.ended || props.guest) return
+  const timer = window.setTimeout(() => {
+    if (player === audioEl.value && player.ended && chatReady() && performance.now() - lastComment > 75000 && Math.random() < .45)
+      react(repertoire.draw(['finish'], true)!, 'n_thanks', 'smile2')
+  }, 1100)
+  cleanup(() => clearTimeout(timer))
+})
+
+// One disposable timeout; never run an idle gesture under a dialog or a reply.
+watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) => {
+  if (!model) return
+  let timer = 0
+  let previous: Pose = 'wait'
+  function schedule() {
+    timer = window.setTimeout(() => {
+      if (!model || model !== actor.value) return
+      if (!chatReady()) return schedule()
+      if (Math.random() < .52) {
+        model.glance(pick(['eye_left', 'eye_right', 'yes'] as const))
+      } else {
+        const poses: Pose[] = ['wait1', 'wait2', 'wait3', 'wait4', 'wait']
+        previous = pick(poses.filter(p => p !== previous))
+        model.pose(previous, 'wait')
+      }
+      schedule()
+    }, 9500 + Math.random() * 11000)
+  }
+  schedule()
+  cleanup(() => clearTimeout(timer))
+}, { immediate: true })
+
+watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble.text, greeting, songHello, bubble.revision],
+  ([model, vocal, call], [previous, wasVocal, wasCalling, oldStage]) => {
+    if (vocal && wasVocal && previous === model && !call && !wasCalling && oldStage === stage.value) return
     clearTimeout(speechEnd)
     if (!model || call) return
     model.setVocalTrack(singing.value ? mouth : undefined, singing.value ? 'song' : 'speech')
     const speaking = bubble.visible.value && bubble.mode.value === 'typing'
-    if (singing.value) model.pose('smile3', 'smile')
+    if (singing.value) model.pose(stage.value, 'smile')
     else if (asking.value || (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value))) model.pose('think1', 'wait')
     else if (songHello.value) {
       model.pose('smile1', 'smile')
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), 1650)
     } else if (speaking) {
-      if (surprised) model.pose('surp1', 'surp')
-      else model.pose('smile1', 'smile')
-      surprised = false
+      const pose = replyRevision === bubble.revision.value && replyPose ? replyPose : 'smile1'
+      model.pose(pose, pose.startsWith('surp') ? 'surp' : pose.startsWith('smile') ? 'smile' : 'wait')
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), Math.min(6200, 200 + bubble.text.value.length * 90))
     } else if (bubble.visible.value && bubble.mode.value === 'emoji') model.pose(...reactionPose(bubble.emoji.value))
@@ -569,7 +655,13 @@ onMounted(() => {
     if (props.guest || busy() || petEnv.dialogActive || bubble.visible.value || await offerNews()) return
     if (controller.signal.aborted || props.guest || busy() || petEnv.dialogActive || bubble.visible.value) return
     if (questions.canAskNow() && Math.random() < .32) ask()
-    else if (portraitReady.value && !greeting.value) reactions.idle()
+    else if (chatReady()) {
+      const now = performance.now()
+      if (now < nextChat || now - lastComment < 95000) return reactions.idle()
+      nextChat = now + 155000 + Math.random() * 125000
+      const text = repertoire.draw(dailyScenes(new Date()))
+      if (text) react(text, 'n_idea', pick(['think2', 'smile2', 'wait3', 'shy1'] as const))
+    }
   }, 28000)
 })
 onBeforeUnmount(() => {

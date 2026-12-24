@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日花 · 动作排练</title>
+<style>
+:root{color-scheme:light dark;font:16px system-ui;color:#273b36;background:#eef1eb}
+body{margin:0;display:grid;grid-template-columns:minmax(320px,46%) 1fr;align-items:center}
+canvas{height:100dvh;width:100%;background:radial-gradient(ellipse,#eee3c955,transparent 68%)}
+main{padding:28px;max-width:540px}
+h1{font-size:26px;margin:8px 0 24px}
+small{letter-spacing:.15em;color:#57836d}
+select,button{font:inherit;background:#fff9;border:1px solid #74867c55;border-radius:10px;color:inherit;margin:4px;padding:9px 14px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#396d5c;color:white}
+p{line-height:1.7;font-size:14px}
+@media(prefers-color-scheme:dark){:root{color:#e1ebe5;background:#192622}small{color:#abd5bb}button,select{background:#273b36}}
+@media(max-width:760px){body{display:block}canvas{height:54dvh}main{padding:12px}}
+</style>
+<canvas></canvas>
+<main><small>LOCAL / 02 · REHEARSAL</small><h1>七草日花 · 动作排练</h1>
+<select aria-label="服装"></select><button id="sequence">试一次快速转场</button>
+<p id="status" role="status">载入立绘中…</p>
+<section></section>
+<p>可在抬手途中点另一个动作，观察手臂落下和下一段动作的衔接。这里的换装不会修改主页设置。</p>
+</main>
+<script type="module">
+import outfits from './src/data/nichika-outfits.json'
+import {defaultLook,loadWelcomeActor} from './src/components/layout/welcome/actor.js'
+import {unpack} from './src/components/layout/pet/outfits.ts'
+import {extraMotions} from './src/components/layout/pet/nichikaLife.ts'
+const select=document.querySelector('select'), status=document.querySelector('#status')
+const names={wait:'站立',wait1:'待机 1',wait2:'待机 2',wait3:'待机 3',wait4:'待机 4',smile1:'微笑',smile2:'笑意',smile3:'演唱姿态',touch:'被戳',surp1:'吃惊',surp2:'意外',shy1:'害羞',think1:'思考',think2:'犹豫',anger1:'生气',sad1:'失落',eye_left:'看左边',eye_right:'看右边',yes:'点头',no:'摇头'}
+let actor, ticket=0, timers=[]
+const stop=()=>{timers.forEach(clearTimeout);timers=[]}
+const signal=new AbortController().signal
+function play(key){
+ if(!actor)return
+ if(['yes','no','eye_left','eye_right'].includes(key)) actor.glance(key)
+ else actor.pose(key,key.startsWith('smile')?'smile':key.startsWith('surp')?'surp':'wait')
+ for(const b of document.querySelectorAll('section button')) b.setAttribute('aria-pressed',String(b.dataset.pose===key))
+}
+for(const [key,name] of Object.entries(names)){
+ const b=document.createElement('button')
+ b.textContent=name;b.dataset.pose=key
+ b.onclick=()=>{stop();play(key)}
+ document.querySelector('section').append(b)
+}
+document.querySelector('#sequence').onclick=()=>{
+ stop()
+ for(const [ms,key] of [[0,'touch'],[230,'shy1'],[540,'surp2'],[1650,'smile3'],[3000,'wait']])
+   timers.push(setTimeout(()=>play(key),ms))
+}
+for(const item of outfits) select.add(new Option(item.name))
+select.onchange=async()=>{
+ const request=++ticket,item=outfits[select.selectedIndex]
+ if (!actor) select.disabled=true
+ stop()
+ status.textContent='正在准备 '+item.name
+ try{
+ const look=item.url?await unpack(await (await fetch(item.url)).blob()):await defaultLook(signal)
+ const pack=await extraMotions(look.model.skeleton.hash,signal)
+ if(request!==ticket)return
+ if(!pack) throw Error('动作包缺失')
+ Object.assign(look.model.animations,pack)
+ if(!actor) actor=await loadWelcomeActor(document.querySelector('canvas'),signal,undefined,look)
+ else actor.change(look)
+ actor.play(true)
+ status.textContent=item.name+' · 已就绪'
+ }catch(e){if(request===ticket)status.textContent='载入失败 '+e.message}
+ finally{if(request===ticket)select.disabled=false}
+}
+select.onchange()
+document.addEventListener('visibilitychange',()=>actor?.play(!document.hidden))
+</script></html>

@@ -7,6 +7,9 @@ import type { WelcomeActor } from '../welcome/actor'
 // Use only expressions available on every outfit, including the default one.
 export function reactionPose(src: string): Parameters<WelcomeActor['pose']> {
   const item = legacyReaction('nichika', src)
+  if (item?.id === 'n_angry') return ['anger1', 'wait']
+  if (item?.id === 'n_moved') return ['sad1', 'wait']
+  if (item?.id === 'n_curious') return ['think2', 'wait']
   if (item?.id === 'n_startle') return ['surp1', 'surp']
   if (item?.scenes.some(scene => ['happy', 'greeting'].includes(scene))) return ['smile1', 'smile']
   if (item?.id === 'n_rest') return ['wait', 'wait']

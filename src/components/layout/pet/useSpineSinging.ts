@@ -62,5 +62,12 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     // Newly uploaded songs may still be processing. Match the Live2D fallback.
     return hasSignal.value ? .3 + .23 * Math.sin(audio.currentTime * 21) : 0
   }
-  return { singing, mouth, line }
+  // Only sampled at phrase boundaries. Reuse the precomputed vocal envelope.
+  function emphasis(start: number) {
+    if (!frames) return
+    let sum = 0
+    for (let n = 0; n < 16; n++) sum += sampleMouth(frames, start + n / 8)
+    return sum / 16 >= .36
+  }
+  return { singing, mouth, line, emphasis, audioEl }
 }

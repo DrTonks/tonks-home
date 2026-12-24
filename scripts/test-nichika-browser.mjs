@@ -206,6 +206,32 @@ try {
       assert.equal(await page.evaluate(() => window.returnFrames[0][0]), 1)
     } else await checkReturn()
   }
+  // Simulate an action pack arriving after the visitor has already changed
+  // poses twice. The delayed pack must resolve only the latest intent.
+  const restored = await page.evaluate(async () => {
+    const { loadWelcomeActor } = await import('/src/components/layout/welcome/actor.js')
+    const { extraMotions } = await import('/src/components/layout/pet/nichikaLife.ts')
+    const controller = new AbortController()
+    let release
+    const ready = new Promise(resolve => { release = resolve })
+    const canvas = document.createElement('canvas')
+    const actor = await loadWelcomeActor(canvas, controller.signal, undefined, undefined,
+      async (hash, signal) => { await ready; return extraMotions(hash, signal) })
+    try {
+      actor.pose('think2', 'wait')
+      actor.pose('smile2', 'smile')
+      const start = window.arms.length
+      release()
+      const until = performance.now() + 4500
+      while (performance.now() < until && !window.arms.slice(start).includes('smile2'))
+        await new Promise(resolve => setTimeout(resolve, 40))
+      return window.arms.slice(start)
+    } finally {
+      controller.abort()
+      actor.dispose()
+    }
+  })
+  assert.ok(restored.includes('smile2') && !restored.includes('think2'), restored.join('/'))
   await page.evaluate(() => window.silentSource.close())
   assert.deepEqual(errors, [])
   console.log('Nichika: arm relay, wardrobe return, double Esc and phone return (call/chat/reduced motion) passed')
