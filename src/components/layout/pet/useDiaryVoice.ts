@@ -1,3 +1,4 @@
+import { petAiAvailable } from '@/lib/petAiAvailable'
 import { onMounted, onScopeDispose, ref, computed, watch } from 'vue'
 import { getPetAIClientId } from '@/api/petAi'
 import type { DiaryPage } from '@/api/diary'
@@ -27,7 +28,7 @@ export function useDiaryVoice(reading: () => DiaryPage | null) {
   })
 
   watch([reading, speaker, focused], ([page, current, active], _, cleanup) => {
-    if (!active || !page || !current || seen.has(page.day)) return
+    if (!active || !page || !current || !petAiAvailable(current.pet) || seen.has(page.day)) return
     const earliest = performance.now() + 5000
     const { bubble, pet, busy } = current
     const controller = new AbortController()
@@ -47,7 +48,7 @@ export function useDiaryVoice(reading: () => DiaryPage | null) {
       const revision = bubble.revision.value
       try {
         const response = await fetch('/api/pet/diary/' + encodeURIComponent(page!.day), {
-          method: 'POST', signal: controller.signal,
+          method: 'POST', credentials: 'omit', signal: controller.signal,
           headers: { 'Content-Type': 'application/json', 'X-Client-ID': getPetAIClientId() },
           body: JSON.stringify({ revision: page!.revision }),
         })

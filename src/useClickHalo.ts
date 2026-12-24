@@ -9,7 +9,7 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 const random = (min: number, range: number) => min + Math.random() * range
 
-function burst(x: number, y: number, time: number) {
+function burst(x: number, y: number, time: number, host: HTMLElement) {
   const canvas = document.createElement('canvas')
   const scale = Math.min(2, window.devicePixelRatio || 1)
   canvas.width = canvas.height = size * scale
@@ -43,7 +43,7 @@ function burst(x: number, y: number, time: number) {
     angle: Math.random() * tau, distance: random(35, 6), speed: random(24, 9),
     life: random(600, 100), radius: random(5, 5), sign: Math.random() < .5 ? -1 : 1,
   }))
-  document.body.append(canvas)
+  host.append(canvas)
 
   function draw(now: number) {
     if (!c) return
@@ -132,11 +132,11 @@ export function useClickHalo() {
     for (const item of active) item.draw(time)
     frame = active.length ? requestAnimationFrame(render) : 0
   }
-  function showHalo(x: number, y: number) {
+  function showHalo(x: number, y: number, host: HTMLElement = document.body) {
     if (!enabled.matches || document.hidden) return
     const time = performance.now()
     if (time - last < interval) return
-    const item = burst(x, y, time)
+    const item = burst(x, y, time, host)
     if (!item) return
     last = time
     if (active.length >= 4) active.shift()?.canvas.remove()

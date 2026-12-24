@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { createHttpClient } from './httpClient'
 
 export interface DiaryPage {
   day: string
@@ -10,7 +10,7 @@ interface DiaryIndex {
   entry: DiaryPage | null
   today: string
 }
-const diary = axios.create({ baseURL: '/api/diary', timeout: 10000 })
+const diary = createHttpClient({ baseURL: '/api/diary', timeout: 10000 })
 
 export async function readDiary(signal: AbortSignal) {
   return (await diary.get<DiaryIndex>('', { signal })).data

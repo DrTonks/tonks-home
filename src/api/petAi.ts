@@ -1,8 +1,10 @@
+import type { PetType } from '@/stores/petEnv'
+
 export type PetAIStage = 'thinking' | 'searching'
 export interface PetAIReply { reply: string; emoji_id?: string }
 
 export interface PetAIRequest {
-  pet_id: 'static' | 'live2d'
+  pet_id: PetType
   question_id: string
   answer: string
   context?: {
@@ -29,16 +31,25 @@ export class PetAIError extends Error {
 }
 
 const CLIENT_ID_KEY = 'pet_ai_client_id'
+let temporaryClientId: string | undefined
+
+// HTTP previews on a LAN may expose getRandomValues but not randomUUID.
+// The rate limiter accepts an opaque ID and does not require UUID syntax.
+function newClientId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
 
 export function getPetAIClientId(): string {
   try {
     const existing = localStorage.getItem(CLIENT_ID_KEY)
     if (existing) return existing
-    const generated = crypto.randomUUID()
+    const generated = newClientId()
     localStorage.setItem(CLIENT_ID_KEY, generated)
     return generated
   } catch {
-    return crypto.randomUUID()
+    return temporaryClientId ??= newClientId()
   }
 }
 
@@ -71,7 +82,7 @@ export async function streamPetReply(
   const deadline = window.setTimeout(abort, 90_000)
   try {
     const response = await fetch('/api/pet/reply', {
-      method: 'POST',
+      method: 'POST', credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',

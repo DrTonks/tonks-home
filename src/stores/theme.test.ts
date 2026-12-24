@@ -1,16 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-async function setup(dark: boolean, stored: 'light' | 'dark' | 'system') {
+async function setup(dark: boolean, stored: 'light' | 'dark' | 'system', allowed = true) {
   vi.resetModules()
   const entries = new Map<string, string>([['theme', stored]])
+  if (allowed) entries.set('tonks_home_cookie_preference', 'allow')
   const classes = new Set<string>()
   const root = {
     classList: {
       contains: (name: string) => classes.has(name),
       add: (...names: string[]) => names.forEach((name) => classes.add(name)),
       remove: (...names: string[]) => names.forEach((name) => classes.delete(name)),
-      toggle(name: string, enabled: boolean) { enabled ? classes.add(name) : classes.delete(name) },
+      toggle(name: string, enabled: boolean) {
+        if (enabled) classes.add(name)
+        else classes.delete(name)
+      },
     },
     style: { setProperty: vi.fn() },
   }
@@ -50,6 +54,25 @@ async function setup(dark: boolean, stored: 'light' | 'dark' | 'system') {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('waits for the choice, then imports a shared theme only when allowed', async () => {
+  const env = await setup(false, 'light', false)
+  expect(env.document.cookie).toBe('')
+  env.document.cookie = 'tonks_theme=dark'
+  window.dispatchEvent(new Event('focus'))
+  expect(env.store.mode).toBe('light')
+  const { setCookiePreference } = await import('@/lib/cookiePreference')
+  setCookiePreference(true)
+  expect(env.store.mode).toBe('dark')
+  expect(env.entries.get('theme')).toBe('dark')
+  setCookiePreference(false)
+  env.document.cookie = 'tonks_theme=light'
+  window.dispatchEvent(new Event('focus'))
+  expect(env.store.mode).toBe('dark')
+  env.store.setMode('system')
+  expect(env.document.cookie).toBe('tonks_theme=light')
+  expect(env.entries.get('theme')).toBe('system')
+})
 
 describe('theme preference changes with unchanged resolved appearance', () => {
   it('dark -> system under dark skips VT/art fade, persists preference and resumes system following', async () => {

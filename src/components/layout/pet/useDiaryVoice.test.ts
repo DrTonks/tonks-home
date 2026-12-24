@@ -1,7 +1,5 @@
 import { createRenderer, nextTick, ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useDiaryVoice } from './useDiaryVoice'
-import { usePanelSpeaker } from './usePanelSpeaker'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 vi.mock('@/api/petAi', () => ({ getPetAIClientId: () => 'visitor' }))
 
@@ -10,22 +8,29 @@ const host = createRenderer<object, object>({
   parentNode: () => null, nextSibling: () => null,
   patchProp() {}, insert() {}, remove() {}, setText() {}, setElementText() {},
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
-it('counts visible reading during arrival, sends only revision, and suppresses stale and repeated lines', async () => {
+it.each(['static', 'live2d', 'nichika'] as const)('waits for visible reading and picks only the current %s line once', async pet => {
+  // Each session has a global cooldown shared by all personas.
+  vi.resetModules()
+  vi.stubEnv('VITE_API_TARGET', 'https://example.org')
+  vi.stubEnv('VITE_NICHIKA_AI', '')
+  const { useDiaryVoice } = await import('./useDiaryVoice')
+  const { usePanelSpeaker } = await import('./usePanelSpeaker')
+  const lines = { static: '普瑞赛斯的短评', live2d: 'U酱的短评', nichika: '日花的短评' }
   vi.useFakeTimers()
   const busy = ref(true)
   const entry = ref({ day: '2026-12-07', content: '不发送正文', revision: 3 })
   const say = vi.fn(() => true)
   const hide = vi.fn()
   const bubble = { visible: ref(false), revision: ref(0), say, hide } as unknown as SpeechBubbleApi
-  const request = vi.fn().mockResolvedValue({ status: 200, json: async () => ({ lines: { static: '短评' } }) })
+  const request = vi.fn().mockResolvedValue({ status: 200, json: async () => ({ lines }) })
   vi.stubGlobal('fetch', request)
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout }))
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }))
   const app = host.createApp({
     setup() {
-      usePanelSpeaker({ pet: 'static', bubble, busy: () => busy.value, figure: () => null,
+      usePanelSpeaker({ pet, bubble, busy: () => busy.value, figure: () => null,
         panel: () => ({ dataset: { petPanel: 'diary' } } as unknown as HTMLElement) })
       useDiaryVoice(() => entry.value)
       return () => null
@@ -42,6 +47,7 @@ it('counts visible reading during arrival, sends only revision, and suppresses s
     await vi.advanceTimersByTimeAsync(1)
     expect(request).toHaveBeenCalledWith('/api/pet/diary/2026-12-07', expect.objectContaining({ body: '{"revision":3}' }))
     expect(say).toHaveBeenCalledOnce()
+    expect(say).toHaveBeenCalledWith(lines[pet], true, true)
     const first = entry.value
     entry.value = { ...first, day: '2026-12-09' }
     await nextTick()

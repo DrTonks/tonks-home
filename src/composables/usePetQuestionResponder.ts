@@ -1,3 +1,5 @@
+import type { PetType } from '@/stores/petEnv'
+import { petAiAvailable } from '@/lib/petAiAvailable'
 import { onScopeDispose } from 'vue'
 import { usePetReactions } from './usePetReactions'
 import { useMusicStore } from '@/stores/music'
@@ -25,7 +27,7 @@ function renderTemplate(line: string, values: Record<string, string>): string {
 }
 
 export function usePetQuestionResponder(
-  petId: 'static' | 'live2d',
+  petId: PetType,
   dialogue: PetReplyDialogue,
   bubble: SpeechBubbleApi,
   getPetCenter?: () => { x: number; y: number },
@@ -52,7 +54,11 @@ export function usePetQuestionResponder(
 
   function sayFallback(question: PetQuestion, answer: string, replyPrefix = '') {
     const line = fallback(question, answer)
-    const reply = line || (petId === 'live2d' ? '好，我记住啦~' : '……我记下了。')
+    const reply = line || {
+      static: '……我记下了。',
+      live2d: '好，我记住啦~',
+      nichika: '嗯，这次我记住了。',
+    }[petId]
     reactions.sayReply(reply, undefined, replyPrefix)
   }
 
@@ -81,7 +87,8 @@ export function usePetQuestionResponder(
     if (disposed) return
     pending?.abort()
     const current = ++requestId
-    if (question.replyMode === 'fixed') {
+    if (question.replyMode === 'fixed' ||
+        (question.replyMode === 'ai_with_fallback' && !petAiAvailable(petId))) {
       sayFallback(question, submitted.answer, replyPrefix)
       return
     }

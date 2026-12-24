@@ -26,6 +26,7 @@ function getVisitId(): string {
 
 export async function recordSiteVisit(): Promise<number> {
   const response = await fetch('/api/blog/site-visits', {
+    credentials: 'omit',
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -45,6 +46,7 @@ export async function recordSiteVisit(): Promise<number> {
 
 export async function getSiteVisitCount(): Promise<number> {
   const response = await fetch('/api/blog/site-visits', {
+    credentials: 'omit',
     headers: { Accept: 'application/json' },
   })
   if (!response.ok) {

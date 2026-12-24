@@ -18,9 +18,9 @@ export function usePanelSpeaker(current: Speaker) {
 }
 
 const lines = {
-  calendar: { static: '记在这一天了。', live2d: '老板，帮你记在日历上啦！' },
-  memory: { static: '嗯，这次记住了。', live2d: '记好啦，老板！' },
-  help: { static: '点一下命令，就能填到下面。', live2d: '老板，点一条命令就不用自己敲啦！' },
+  calendar: { static: '记在这一天了。', live2d: '老板，帮你记在日历上啦！', nichika: '嗯，已经写进日历了。' },
+  memory: { static: '嗯，这次记住了。', live2d: '记好啦，老板！', nichika: '这下就不会记错了。' },
+  help: { static: '点一下命令，就能填到下面。', live2d: '老板，点一条命令就不用自己敲啦！', nichika: '试试点一下？命令会填到下面哦。' },
 }
 type Cue = keyof typeof lines
 const reacted = new WeakSet<HTMLElement>()

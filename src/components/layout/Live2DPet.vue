@@ -11,8 +11,8 @@ import { usePetReactions } from '@/composables/usePetReactions'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
+import { petSwitchItems } from './pet/switchItems'
 import {
-  RefreshRight,
   InfoFilled,
   Monitor,
   Microphone,
@@ -242,18 +242,7 @@ const ctxMenuShow = ref(false)
 const ctxMenuX = ref(0)
 const ctxMenuY = ref(0)
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
-  const items: ContextMenuItem[] = []
-  // 唱歌时隐藏切换项，堵死切换路径
-  if (!singing.isSinging.value) {
-    items.push({
-      label: '唤醒普瑞赛斯',
-      icon: RefreshRight,
-      action: () => {
-        if (petEnv.canSwitch()) petEnv.activePetType = 'static'
-      },
-      disabled: !petEnv.canSwitch(),
-    })
-  }
+  const items = petSwitchItems(petEnv, singing.isSinging.value)
   items.push(
     {
       label: propsEnabled.value.desk ? '桌子（已启用）' : '桌子',

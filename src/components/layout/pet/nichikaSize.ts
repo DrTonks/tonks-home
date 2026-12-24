@@ -1,0 +1,27 @@
+import { fitCanvas } from './usePetPlacement'
+
+// The hit area excludes the transparent canvas margins. Screen coordinates
+// always refer to the bottom edge, even while the panel is animating.
+export function nichikaLayout(width: number, height: number, horizontal: number, panel: number) {
+  // The status card ends at 42/45vh. In tall narrow windows, leave its
+  // refresh control clear by fitting the head either beside or below it.
+  const compact = width <= 1200
+  const cardWidth = compact ? 207 : Math.min(280, Math.max(220, width * .18))
+  const gap = width * (compact ? .44 : .4) - cardWidth
+  const beside = (gap + 12) / .33
+  const below = compact ? height * .58 + 82 : height * .55 + 100
+  const h = Math.round(Math.min(height * .87, width * .95, 960, Math.max(beside, below)))
+  const w = Math.round(h * .37)
+  const right = horizontal >= .5
+  const room = (width - panel) / 2
+  const x = horizontal * (width - w)
+  const margin = Math.max(0, room - w - 16)
+  const move = panel > 0 && x < width - room + 12 && x + w > room - 12
+  const fit = move ? fitCanvas(width, panel, w + 12) : { scale: 1, interactive: true }
+  return {
+    w, h, y: height - h,
+    x: move ? right ? width - w - margin : margin : x,
+    origin: right ? 'right' : 'left',
+    ...fit,
+  }
+}

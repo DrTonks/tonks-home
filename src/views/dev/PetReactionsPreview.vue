@@ -4,8 +4,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import SpeechBubble from '@/components/layout/pet/SpeechBubble.vue'
 import { useSpeechBubble } from '@/components/layout/pet/useSpeechBubble'
 import { usePetReactions } from '@/composables/usePetReactions'
-import { findReaction, petReactions, type PetPersona } from '@/lib/petReactions'
-const pet = ref<PetPersona>('static')
+import { findReaction, petReactions } from '@/lib/petReactions'
+const pet = ref<keyof typeof reactions>('static')
 const selected = ref('quiet_happy')
 const bubble = useSpeechBubble()
 const choices = computed(() => petReactions.filter(r => r.pets.includes(pet.value)))

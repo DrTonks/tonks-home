@@ -1,13 +1,24 @@
+import { petAiAvailable } from '@/lib/petAiAvailable'
 import { onScopeDispose } from 'vue'
 import { getPetAIClientId } from '@/api/petAi'
 import type { PetType } from '@/stores/petEnv'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 
 type Index = { day: string; diary: boolean; topics: string[] }
-type Review = { title: string; lines: Record<PetType, string> }
+type Review = { title: string; lines?: Partial<Record<PetType, string>> }
 const key = 'pet_idle_v1:'
 const memory = new Set<string>()
+const deferredByPet = new Map<PetType, string[]>()
+const recommendation = {
+  static: '最近有人向我推荐了',
+  live2d: '最近有人给我安利了',
+  nichika: '有人推荐了',
+}
 const diaryLines = {
+  nichika: [
+    '昨天的日记……要一起翻翻看吗？',
+    '站长昨天又写了日记，点一下日期就能看哦。',
+  ],
   static: [
     '昨天日记新添了一页',
     '日记似乎更新了，要不要看看？',
@@ -28,7 +39,7 @@ function remember(id: string) {
   try { localStorage.setItem(key + id, '1') } catch { /* session-only fallback */ }
 }
 
-// Both pets use the existing 28s idle slot. A reply belongs to that slot only:
+// All pets use the existing 28s idle slot. A reply belongs to that slot only:
 // switching pets, a newer bubble, a song or an interaction invalidates it.
 let nextCheck = 0
 export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible' | 'revision' | 'say'>,
@@ -60,7 +71,7 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
     document.addEventListener('visibilitychange', cancel)
     const timer = setTimeout(cancel, 23_000)
     try {
-      const res = await fetch('/api/pet/idle', { signal })
+      const res = await fetch('/api/pet/idle', { credentials: 'omit', signal })
       if (!res.ok) return interrupted()
       const data: Index = await res.json()
       if (interrupted()) return true
@@ -73,19 +84,28 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
         }
         return true
       }
-      const topic = data.topics.find(t => /^[a-f0-9]{24}$/.test(t) && !seen(t))
+      if (!petAiAvailable(pet)) return false
+      // Older shared results can lack this pet's voice. Try other unread titles
+      // on later slots before revisiting missing ones, without consuming them.
+      const unread = data.topics.filter(t => /^[a-f0-9]{24}$/.test(t) && !seen(t))
+      const deferred = (deferredByPet.get(pet) ?? []).filter(t => unread.includes(t))
+      const topic = unread.find(t => !deferred.includes(t)) ?? deferred[0]
       if (!topic) {
         nextCheck = Date.now() + 15 * 60_000
         return false
       }
       const response = await fetch('/api/pet/idle/' + topic, {
-        method: 'POST', signal, headers: { 'X-Client-ID': getPetAIClientId() },
+        method: 'POST', credentials: 'omit', signal, headers: { 'X-Client-ID': getPetAIClientId() },
       })
       if (!response.ok || response.status === 204) return interrupted()
       const { title, lines }: Review = await response.json()
       if (interrupted() || seen(topic)) return true
-      const line = pet === 'static' ? '最近有人向我推荐了' : '最近有人给我安利了'
-      if (title && lines?.[pet] && bubble.say(line + '《' + title + '》。' + lines[pet])) {
+      const line = lines?.[pet]
+      if (typeof line !== 'string' || !line.trim()) {
+        deferredByPet.set(pet, [...deferred.filter(t => t !== topic), topic])
+        return true
+      }
+      if (title && bubble.say(recommendation[pet] + '《' + title + '》。' + line)) {
         remember(topic)
         nextCheck = Date.now() + 180_000
       }

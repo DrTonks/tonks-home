@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { createHttpClient } from './httpClient'
 import { getCommunityIdentityToken } from '@/lib/community-identity'
 
 export type CommentPage = 'about' | 'friends'
@@ -202,7 +202,7 @@ export interface FeedbackRoomState {
   messages: FeedbackRoomMessage[]
 }
 
-const communityApi = axios.create({
+const communityApi = createHttpClient({
   baseURL: '/api',
   timeout: 10_000,
   headers: { 'Content-Type': 'application/json' },

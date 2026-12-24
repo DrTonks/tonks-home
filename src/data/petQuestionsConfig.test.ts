@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import questions from './pet-questions.json'
 
 describe('pet question configuration', () => {
+  it('has distinct Nichika text for every prompt and preserves interpolation tokens', () => {
+    for (const { personas } of questions) {
+      expect(personas.nichika.trim()).not.toBe('')
+      expect([personas.static, personas.live2d]).not.toContain(personas.nichika)
+      expect(personas.nichika.match(/{{\w+}}/g)).toEqual(personas.static.match(/{{\w+}}/g))
+    }
+  })
   it('keeps birthday local and routes other answers through AI with a local fallback', () => {
     expect(questions.find(q => q.id === 'q_birthday')?.replyMode).toBe('fixed')
     const inputs = questions.filter(q => q.kind !== 'action' && q.id !== 'q_birthday')

@@ -60,6 +60,7 @@ async function requestPermission() {
       size="icon"
       class="h-9 w-9 rounded-full bg-card backdrop-blur-sm border border-border hover:bg-card hover:border-primary/40 transition-all"
       :disabled="isLoading"
+      data-welcome-gesture
       aria-label="启用手势识别"
       @click="showPermission = true"
     >

@@ -1,3 +1,4 @@
+import { readSharedCookie, writeSharedCookie } from '@/lib/cookiePreference'
 import { defineStore } from 'pinia'
 import { ref, computed, nextTick } from 'vue'
 
@@ -12,34 +13,25 @@ function isThemeMode(value: string | null): value is ThemeMode {
 }
 
 function readSharedTheme(): ThemeMode | null {
-  const prefix = `${SHARED_THEME_COOKIE}=`
-  const entry = document.cookie.split('; ').find((item) => item.startsWith(prefix))
-  if (!entry) return null
-  try {
-    const value = decodeURIComponent(entry.slice(prefix.length))
-    return isThemeMode(value) ? value : null
-  } catch {
-    return null
-  }
+  const value = readSharedCookie(SHARED_THEME_COOKIE)
+  return isThemeMode(value) ? value : null
 }
 
 function writeSharedTheme(theme: ThemeMode): void {
-  const hostname = window.location.hostname.toLowerCase()
-  const sharedDomain = hostname === 'tonks.top' || hostname.endsWith('.tonks.top')
-  const attributes = [
-    'Path=/',
-    'Max-Age=31536000',
-    'SameSite=Lax',
-    ...(sharedDomain ? ['Domain=.tonks.top', 'Secure'] : []),
-  ]
-  document.cookie = `${SHARED_THEME_COOKIE}=${theme}; ${attributes.join('; ')}`
+  writeSharedCookie(SHARED_THEME_COOKIE, theme)
+}
+
+function persistLocal(theme: ThemeMode) {
+  try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* Session only. */ }
 }
 
 function initialTheme(): ThemeMode {
   const shared = readSharedTheme()
   if (shared) return shared
-  const stored = localStorage.getItem(STORAGE_KEY)
-  return isThemeMode(stored) ? stored : 'system'
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    return isThemeMode(stored) ? stored : 'system'
+  } catch { return 'system' }
 }
 
 export const useThemeStore = defineStore('theme', () => {
@@ -61,7 +53,7 @@ export const useThemeStore = defineStore('theme', () => {
   function setMode(m: ThemeMode) {
     systemDark.value = mql.matches
     mode.value = m
-    localStorage.setItem(STORAGE_KEY, m)
+    persistLocal(m)
     writeSharedTheme(m)
     applyClass()
   }
@@ -140,7 +132,7 @@ export const useThemeStore = defineStore('theme', () => {
   })
 
   // 初始应用（与 index.html 内联脚本一致，避免首屏闪烁）
-  localStorage.setItem(STORAGE_KEY, mode.value)
+  persistLocal(mode.value)
   writeSharedTheme(mode.value)
   applyClass()
 
@@ -148,9 +140,14 @@ export const useThemeStore = defineStore('theme', () => {
     const shared = readSharedTheme()
     if (!shared || shared === mode.value) return
     mode.value = shared
-    localStorage.setItem(STORAGE_KEY, shared)
+    persistLocal(shared)
     applyClass()
   }
+  window.addEventListener('tonks:cookie-allowed', () => {
+    // Prefer a visitor's existing blog setting to the home page default.
+    syncSharedTheme()
+    writeSharedTheme(mode.value)
+  })
   window.addEventListener('focus', syncSharedTheme)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') syncSharedTheme()

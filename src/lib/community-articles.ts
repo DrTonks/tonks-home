@@ -22,7 +22,7 @@ async function loadArticles() {
   if (!pending) pending = (async () => {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000)
     try {
-      const response = await fetch('/community/articles.json', {signal:controller.signal})
+      const response = await fetch('/community/articles.json', {credentials:'omit',signal:controller.signal})
       if (!response.ok) throw new Error('目录暂时无法读取，请稍后重试')
       articles = validateArticleIndex(await response.json()); return articles
     } finally { clearTimeout(timer); pending = undefined }

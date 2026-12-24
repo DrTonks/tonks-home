@@ -18,6 +18,7 @@ const props = defineProps<{
   x: number
   y: number
   show: boolean
+  host?: HTMLElement
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -40,7 +41,10 @@ function handleClickOutside(e: MouseEvent) {
 }
 
 function handleEscape(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key !== 'Escape') return
+  // Inside a native dialog Escape belongs to the innermost menu first.
+  if (props.host) e.preventDefault()
+  emit('close')
 }
 
 function adjustPosition() {
@@ -74,7 +78,7 @@ watch([() => props.show, () => props.x, () => props.y], ([show], _, onCleanup) =
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="host ?? 'body'">
     <Transition name="ctx-fade">
       <div
         v-if="show"

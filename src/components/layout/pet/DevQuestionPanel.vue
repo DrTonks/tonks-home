@@ -5,6 +5,7 @@
  * 列出所有问题 + 记忆句触发 + 天气模拟。
  * 仅管理员可见。
  */
+import type { PetType } from '@/stores/petEnv'
 import { ref } from 'vue'
 import { Close, Promotion } from '@element-plus/icons-vue'
 import { usePetMemory } from '@/composables/usePetMemory'
@@ -14,7 +15,7 @@ interface PetQuestion {
   id: string
   key: string | null
   kind: 'memory' | 'recurring' | 'action'
-  personas: { static: string; live2d: string }
+  personas: Record<PetType, string>
   inputType: string
   choices: string[] | null
   placeholder: string
@@ -25,7 +26,7 @@ const allQuestions = questionsData as PetQuestion[]
 withDefaults(
   defineProps<{
     visible?: boolean
-    persona?: 'static' | 'live2d'
+    persona?: PetType
     hasMemories?: boolean
     questionIsActive?: boolean
   }>(),

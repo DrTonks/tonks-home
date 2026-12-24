@@ -37,7 +37,7 @@ export function loadEmojiManifest(): Promise<void> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
-      const response = await fetch('/emojis/manifest.json', {signal:controller.signal})
+      const response = await fetch('/emojis/manifest.json', {credentials:'omit',signal:controller.signal})
       if (!response.ok) throw new Error('Emoji manifest unavailable')
       const next = validateEmojiManifest(await response.json())
       if (!next.length) throw new Error('Empty emoji manifest')

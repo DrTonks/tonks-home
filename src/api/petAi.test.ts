@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PetAIError, parseSSEBlock, streamPetReply } from './petAi'
+import { getPetAIClientId, PetAIError, parseSSEBlock, streamPetReply } from './petAi'
 
 describe('pet AI SSE parser', () => {
   it('parses only the public stage enum payload', () => {
@@ -22,6 +22,23 @@ describe('pet AI SSE parser', () => {
 
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+describe('pet request IDs', () => {
+  it('works on HTTP previews that lack crypto.randomUUID', () => {
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(15) })
+    const setItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem })
+    expect(getPetAIClientId()).toBe('0f'.repeat(16))
+    expect(setItem).toHaveBeenCalledWith('pet_ai_client_id', '0f'.repeat(16))
+  })
+
+  it('uses a stable in-memory ID when local storage is unavailable', () => {
+    vi.stubGlobal('localStorage', { getItem() { throw new Error('blocked') } })
+    const id = getPetAIClientId()
+    expect(id).toBeTruthy()
+    expect(getPetAIClientId()).toBe(id)
+  })
+})
+
 describe('pet reply transport compatibility', () => {
   const payload = { pet_id: 'static' as const, question_id: 'q_mood', answer: '开心' }
   function mockStream(emoji?: unknown) {

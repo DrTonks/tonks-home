@@ -1,5 +1,5 @@
 /**
- * 共享环境状态 — 两个桌宠通过它感知环境事件（音乐/暴怒/切换中）。
+ * 共享环境状态 — 桌宠通过它感知环境事件（音乐/暴怒/切换中）。
  * DesktopPet 写入 isRageActive，PetSwitcher 写入 activePetType，
  * Live2DPet 挂载时读取 isMusicPlaying 决定是否进唱歌模式。
  */
@@ -7,14 +7,15 @@ import { ref, shallowRef, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useMusicStore } from '@/stores/music'
 
-export type PetType = 'static' | 'live2d'
+export const PET_TYPES = ['static', 'live2d', 'nichika'] as const
+export type PetType = (typeof PET_TYPES)[number]
 
 const LS_PET_TYPE = 'pet_active_type'
 
 function loadSavedPetType(): PetType {
   try {
     const saved = localStorage.getItem(LS_PET_TYPE)
-    if (saved === 'live2d') return 'live2d'
+    return PET_TYPES.find(type => type === saved) ?? 'static'
   } catch { /* ignore */ }
   return 'static'
 }
@@ -38,7 +39,7 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   const isLive2DReady = ref(false)
   /** Live2D 加载是否出错（useLive2DModel 写入，PetSwitcher 读取以关闭 loading） */
   const isLive2DError = ref(false)
-  /** 提问气泡是否激活（两个桌宠通过它做气泡互斥） */
+  /** 提问气泡是否激活（各桌宠通过它做气泡互斥） */
   const isQuestionActive = ref(false)
 
   const musicStore = useMusicStore()

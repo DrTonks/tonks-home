@@ -1,0 +1,310 @@
+.welcome {
+  --paper: rgb(255 255 255 / .89);
+  --ink: #26374d;
+  --accent: #2779b6;
+  --light: #77d9f1;
+  --edge: clamp(24px, 6dvh, 80px);
+  --box: clamp(164px, 21dvh, 202px);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: transparent;
+
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  user-select: none;
+  border: none;
+}
+.welcome[open] { animation: reveal .54s ease-out both; }
+.dark .welcome {
+  --paper: rgb(27 33 49 / .89);
+  --ink: #f4f2f5;
+  --accent: #965025;
+  --light: #ffca6b;
+}
+.veil { position: absolute; inset: 0; height: 100%; width: 100%; pointer-events: none; }
+.veil {
+  background: linear-gradient(180deg, #21314642, #16213610 45%, #1a294c55);
+}
+.dark .veil { background: linear-gradient(180deg, #11132285, #27213b5c 56%, #0b0c20a1); }
+.scene {
+  /* Keep the actor on the right edge of the text box, with room for her hand.
+     On narrow desktops use the spare left margin before shrinking the box. */
+  --desired: min(82vw, 1010px);
+  /* Leave the hand control visible even in a short desktop window. */
+  --hand: min(max(24dvh, 178px), 24vw);
+  width: min(var(--desired), 96vw - var(--hand) + 24px);
+  height: 100%;
+  position: relative;
+  margin-left: clamp(4vw, 100vw - var(--desired) - var(--hand) + 24px, (100vw - var(--desired)) / 2);
+  pointer-events: none;
+}
+.idol {
+  position: absolute;
+  left: calc(100% - 24px);
+  bottom: -5dvh;
+  height: min(87dvh, 95vw);
+  aspect-ratio: .68;
+  pointer-events: none;
+  transition: transform .55s cubic-bezier(.2,.72,.18,1), opacity .35s;
+  max-width: 98%;
+  overflow: hidden;
+  opacity: 0;
+  transform: translate(-43%, 15px);
+}
+.second .idol { transition-delay: .13s; opacity: 1; transform: translate(-50%,0); }
+.idol canvas, .idol img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity .25s ease;
+  mask-image: linear-gradient(black 93%, transparent 100%);
+}
+.idol img { top: 0; height: 100%; object-fit: contain; object-position: center top; }
+.idol .shown { opacity: 1; }
+.idol.waiting::before {
+  content: '';
+  position: absolute;
+  width: 23%;
+  aspect-ratio: 1;
+  left: 38.5%;
+  top: 26%;
+  border-radius: 50%;
+  box-shadow: 0 5px 22px #1919334a;
+  background: radial-gradient(circle, #fff 3%,var(--light) 4% 27%,transparent 28%),
+    repeating-radial-gradient(circle, #26232d 0 2px,#1c1921 3px);
+}
+.speech {
+  position: absolute;
+  bottom: var(--edge);
+  left: 0;
+  width: 100%;
+  height: var(--box);
+  padding: 33px clamp(28px,3.3vw,58px) 38px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  border-radius: 13px 13px 26px 13px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 9px 45px #11243f35, inset 0 0 0 1px #ffffff35;
+  animation: enter .42s ease-out both;
+}
+.speech.seat-ready {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 25px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.speech.seat-ready::after {
+  content: '松手坐下';
+  position: absolute;
+  right: 18px;
+  top: 10px;
+  padding: 3px 11px;
+  color: white;
+  background: var(--accent);
+  border-radius: 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.speech.final { padding-top: 22px; padding-bottom: 50px; }
+.unread { visibility: hidden; }
+.advance-hit { position: absolute; inset: 0; border-radius: inherit; }
+.choices {
+  position: absolute;
+  bottom: calc(var(--edge) + 10px);
+  right: clamp(28px,3.3vw,58px);
+  display: flex;
+  gap: 12px;
+  pointer-events: auto;
+  animation: enter .22s ease-out both;
+}
+.choices button {
+  min-width: 92px;
+  padding: 6px 18px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent);
+  font-size: 15px;
+  font-weight: 600;
+  transition: background .18s, transform .18s;
+}
+.choices button:last-child { background-color: var(--accent); color: white; border-color: transparent; }
+.choices button:hover { transform: translateY(-2px); box-shadow: 0 3px 10px #15214525; }
+.choices button:first-child:hover { background-color: color-mix(in srgb, var(--ink) 9%, transparent); }
+.poke {
+  position: absolute;
+  left: 25%;
+  width: 50%;
+  top: 4%;
+  height: 89%;
+  pointer-events: auto;
+  border-radius: 44%;
+}
+
+/* Reveal the real controls through the blur. Both stay inert under the modal. */
+@property --welcome-mask {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+.welcome::backdrop {
+  background: transparent;
+  backdrop-filter: blur(9px);
+  --avatar-mask: radial-gradient(circle at center, rgb(0 0 0 / var(--welcome-mask)) 54px, black 69px);
+  mask-image: var(--avatar-mask);
+  transition: --welcome-mask .46s ease-out, opacity .26s ease-out;
+}
+.welcome.spotlight::backdrop { --welcome-mask: 0; }
+.welcome.guide-gesture::backdrop {
+  mask-image: var(--avatar-mask), radial-gradient(circle at var(--hand-x) var(--hand-y), transparent 21px, black 34px);
+  mask-composite: intersect;
+}
+.welcome.guide-gesture::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: var(--hand-y) auto auto var(--hand-x);
+  width: 46px;
+  height: 46px;
+  border: 2px solid var(--light);
+  border-radius: 50%;
+  translate: -50% -50%;
+  box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px var(--light);
+  animation: hand-pulse 1.2s ease-out 2;
+}
+@keyframes hand-pulse {
+  from { scale: .9; }
+  50% { scale: 1.18; }
+  to { scale: 1; }
+}
+.welcome.closing::backdrop { opacity: 0; }
+.speech::before {
+  content: '';
+  position: absolute;
+  width: 100%;
+  height: 4px;
+  top: 0;
+  left: 0;
+  border-radius: 13px;
+  background: linear-gradient(90deg, var(--light) 6%, var(--accent) 20%, transparent 68%);
+}
+.speaker {
+  position: absolute;
+  left: clamp(24px,3vw,50px);
+  top: -19px;
+  padding: 7px 48px 7px 24px;
+  line-height: 24px;
+  min-width: 180px;
+  font-size: 18px;
+  letter-spacing: .075em;
+  font-weight: 700;
+  color: white;
+  background: linear-gradient(110deg, var(--accent) 65%, color-mix(in srgb, var(--accent),var(--light) 53%));
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
+  border-radius: 7px 0 0 7px;
+}
+.speaker small {
+  margin-left: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  vertical-align: 1px;
+}
+.speaker::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 22px;
+  height: 100%;
+  width: 3px;
+  transform: skew(-28deg);
+  background: #ffffff85;
+  box-shadow: -6px 0 #ffffff40;
+}
+.line {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+  font-size: clamp(17px,1.48vw,21px);
+  font-weight: 500;
+  white-space: pre-line;
+  letter-spacing: .025em;
+  line-height: 1.64;
+  animation: enter .24s ease-out both;
+}
+.advance {
+  position: absolute;
+  right: 26px;
+  bottom: 14px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.advance::after {
+  content: '';
+  width: 15px;
+  height: 10px;
+  background: var(--accent);
+  clip-path: polygon(0 0,100% 0,50% 100%);
+  animation: hint 1.35s ease-in-out infinite;
+}
+.dark .advance::after { background: var(--light); }
+.skip, .blog {
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+  gap: 4px;
+  position: absolute;
+  font-weight: 600;
+  font-size: 14px;
+}
+.skip {
+  z-index: 1;
+  right: 3vw;
+  top: clamp(12px, 2.25dvh, 24px);
+  padding: 7px 15px 7px 19px;
+  border: 1px solid #fff7;
+  background: #19223572;
+  border-radius: 99px;
+  color: white;
+}
+.skip:hover { background: #192235bd; }
+.blog { left: clamp(28px,3.3vw,58px); bottom: calc(var(--edge) + 9px); padding-block: 6px; }
+.blog:hover { text-decoration: underline; }
+.welcome:focus { outline: none; }
+@media (height < 520px) {
+  .welcome { --edge: 12px; --box: 136px; }
+  .scene { --desired: min(90vw, 1010px); }
+  .speech { padding-block: 26px 30px; }
+  .speech.final { padding-block: 21px 39px; }
+  .choices { bottom: calc(var(--edge) + 5px); }
+  .choices button { padding-block: 3px; }
+  .line { font-size: 16px; line-height: 1.45; }
+  .blog { bottom: var(--edge); }
+  .advance { bottom: 6px; }
+}
+@media (height < 415px) {
+  .welcome { --box: clamp(88px, 50dvh - 70px, 136px); }
+  .speech:not(.final) { padding-block: 16px 10px; }
+  .speech.final { height: 136px; }
+}
+@media (height < 400px) {
+  .skip { left: 3vw; right: auto; }
+}
+@keyframes enter { from { opacity: 0; transform: translateY(5px); } }
+@keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hint { 50% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .welcome[open], .welcome::backdrop, .welcome.guide-gesture::after, .welcome *, .welcome *::before, .welcome *::after { animation: none !important; transition: none !important; }
+}

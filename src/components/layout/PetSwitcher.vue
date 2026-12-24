@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
  * 桌宠切换编排器
- * - DesktopPet 始终挂载，Live2DPet 首次切换时懒挂载
+ * - 只挂载当前角色，日花的组件和模型按需加载
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { defineAsyncComponent, h, ref, onMounted, onBeforeUnmount } from 'vue'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
@@ -32,21 +32,22 @@ onBeforeUnmount(() => {
 const desktopPetRef = ref<InstanceType<typeof DesktopPet> | null>(null)
 const live2DPetRef = ref<InstanceType<typeof Live2DPet> | null>(null)
 
-const live2dEverMounted = ref(false)
-
-watch(
-  () => petEnv.activePetType,
-  (type) => {
-    if (type === 'live2d' && !live2dEverMounted.value) {
-      live2dEverMounted.value = true
-    }
-  },
-  { immediate: true },
-)
+const SpinePet = defineAsyncComponent({
+  loader: () => import('./SpinePet.vue'),
+  // A broken or stale lazy chunk must not strand a visitor without a switch menu.
+  errorComponent: () => h('button', {
+    type: 'button',
+    class: 'fixed bottom-4 right-4',
+    onClick: () => { petEnv.activePetType = 'static' },
+  }, '日花加载失败，切回普瑞赛斯'),
+})
+const spinePetRef = ref<InstanceType<typeof SpinePet> | null>(null)
 
 function provoke() {
   if (petEnv.activePetType === 'static') {
     desktopPetRef.value?.provoke()
+  } else if (petEnv.activePetType === 'nichika') {
+    spinePetRef.value?.provoke?.()
   } else {
     // Live2D 中指 → 切 angry 表情
     live2DPetRef.value?.provokeLive2D?.()
@@ -54,13 +55,16 @@ function provoke() {
 }
 /** 返回当前活跃桌宠的屏幕中心坐标，供手势切主题使用 */
 function getPetCenter(): { x: number; y: number } {
-  // B7: 改用 defineExpose 契约 getCenter()
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const center = (petEnv.activePetType === 'static' ? desktopPetRef.value : live2DPetRef.value) as any
+  const center = {
+    static: desktopPetRef.value,
+    live2d: live2DPetRef.value,
+    nichika: spinePetRef.value,
+  }[petEnv.activePetType]
   return center?.getCenter?.() ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 }
 }
 function signal(x: number, y: number, double: boolean) {
   if (petEnv.activePetType === 'static') return desktopPetRef.value?.signal(x, y, double)
+  if (petEnv.activePetType === 'nichika') return spinePetRef.value?.signal?.(x, y, double)
   if (double) return live2DPetRef.value?.wakeFromWallpaper()
 }
 
@@ -81,11 +85,12 @@ function onRage() { emit('rage') }
       />
     </Transition>
 
-    <template v-if="live2dEverMounted">
-      <Transition name="pet-fade">
-        <Live2DPet ref="live2DPetRef" v-if="petEnv.activePetType === 'live2d'" />
-      </Transition>
-    </template>
+    <Transition name="pet-fade">
+      <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" />
+    </Transition>
+    <Transition name="pet-fade">
+      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" />
+    </Transition>
   </div>
 </template>
 

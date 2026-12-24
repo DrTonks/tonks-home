@@ -2,7 +2,7 @@
  * 桌宠提问调度器：候选过滤、自然日/周频控、问题上下文插值和回答持久化。
  */
 import { ref, watch } from 'vue'
-import { usePetEnvStore } from '@/stores/petEnv'
+import { usePetEnvStore, type PetType } from '@/stores/petEnv'
 import { PET_GLOBAL_QUESTION_COOLDOWN_MINUTES, usePetMemory } from './usePetMemory'
 import { useWeatherVisitor } from './useWeatherVisitor'
 import { useThemeStore } from '@/stores/theme'
@@ -25,7 +25,7 @@ export interface PetQuestion {
   condition?: PetQuestionCondition
   schedule: QuestionSchedule
   allowPermanentReject: boolean
-  personas: { static: string; live2d: string }
+  personas: Record<PetType, string>
   inputType: 'text' | 'choice' | 'confirm'
   choices: string[] | null
   placeholder: string
@@ -81,6 +81,7 @@ export function usePetQuestions(asleep: () => boolean) {
       personas: {
         static: replaceTokens(question.personas.static, values),
         live2d: replaceTokens(question.personas.live2d, values),
+        nichika: replaceTokens(question.personas.nichika, values),
       },
     }
   }

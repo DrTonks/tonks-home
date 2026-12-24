@@ -1,0 +1,82 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, reactive, ref } from 'vue'
+import { useSpineSinging } from './useSpineSinging'
+import { useSpeechBubble } from './useSpeechBubble'
+
+const music = reactive({ currentSong: { filename: 'a', hasLyrics: true }, isPlaying: false, currentTime: 1 })
+const audio = { currentTime: 1, paused: false, seeking: false, ended: false, readyState: 4 }
+const signal = ref(true)
+const cancel = vi.fn()
+const request = vi.fn<(song: unknown, done: (data: Uint8Array) => void) => typeof cancel>(() => cancel)
+const lyrics = vi.fn()
+vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
+vi.mock('@/composables/useAudioAnalyzer', () => ({ useAudioAnalyzer: () => ({ audioEl: { value: audio }, hasSignal: signal }) }))
+vi.mock('@/api/music', () => ({ getLyrics: (file: string) => lyrics(file) }))
+vi.mock('@/lib/lip-sync', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/lip-sync')>(),
+  requestMouthTrack: (song: unknown, done: (data: Uint8Array) => void) => request(song, done),
+}))
+
+afterEach(() => {
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+  Object.assign(music, { currentSong: { filename: 'a', hasLyrics: true }, isPlaying: false, currentTime: 1 })
+  Object.assign(audio, { currentTime: 1, paused: false, seeking: false })
+  signal.value = true
+})
+
+it('samples the playback clock only on a sung line, reuses a paused track and falls back while processing', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  lyrics.mockResolvedValue('[00:00.20]一句歌词\n[00:14.00]下一句')
+  const scope = effectScope()
+  try {
+    const bubble = useSpeechBubble()
+    const { mouth } = scope.run(() => useSpineSinging(bubble, () => false))!
+    expect(request).not.toHaveBeenCalled()
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    expect(bubble.original.value).toBe('一句歌词')
+    expect(mouth()).toBeGreaterThan(0)
+    signal.value = false
+    expect(mouth()).toBe(0)
+    const frames = new Uint8Array(480)
+    frames[24] = 255
+    request.mock.calls[0]![1](frames)
+    expect(mouth()).toBe(1)
+    audio.seeking = true
+    expect(mouth()).toBe(0)
+    audio.seeking = false
+    audio.currentTime = 1.5
+    expect(mouth()).toBe(0)
+    music.currentTime = 9
+    await nextTick()
+    expect(bubble.mode.value).toBe('notes')
+    music.isPlaying = false
+    await nextTick()
+    expect(bubble.visible.value).toBe(false)
+    music.isPlaying = true
+    await nextTick()
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally { scope.stop() }
+  expect(cancel).toHaveBeenCalledOnce()
+})
+
+it('ignores late lyrics after switching to an instrumental and releases the old request', async () => {
+  let finish!: (text: string) => void
+  lyrics.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  music.isPlaying = true
+  const scope = effectScope()
+  try {
+    const bubble = useSpeechBubble()
+    const { mouth } = scope.run(() => useSpineSinging(bubble, () => false))!
+    music.currentSong = { filename: 'b', hasLyrics: false }
+    await nextTick()
+    finish('[00:00.00]这句属于上一首')
+    await nextTick()
+    expect(bubble.mode.value).toBe('notes')
+    expect(mouth()).toBe(0)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(cancel).toHaveBeenCalledOnce()
+  } finally { scope.stop() }
+})

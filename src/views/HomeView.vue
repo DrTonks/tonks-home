@@ -4,7 +4,7 @@ import { useClickHalo } from '@/useClickHalo'
 import publicProfile from '@/config/public-profile.json'
 import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
-import WelcomeDialog from '@/components/layout/WelcomeDialog.vue'
+import { loadWelcomeDialog, shouldShowWelcome } from '@/lib/welcomePolicy'
 import { restoresHome } from '@/lib/driftFeed'
 import BackgroundLayer from '@/components/layout/BackgroundLayer.vue'
 import GalaxyBackground from '@/components/layout/GalaxyBackground.vue'
@@ -197,7 +197,14 @@ watch(hasSignal, (active) => {
 const EXPAND_TOTAL = 1400 + 720 + 800
 const COLLAPSE_TOTAL = 700
 const isCollapsing = ref(false)
-const welcomeReady = ref(false)
+const welcomeReady = ref(!shouldShowWelcome())
+const WelcomeDialog = defineAsyncComponent({
+  loader: loadWelcomeDialog,
+  onError(_error, _retry, fail) {
+    welcomeReady.value = true
+    fail()
+  },
+})
 const awaitingExpansion = ref(false)
 let expandTimer = 0
 function scheduleRestore() {
@@ -215,7 +222,7 @@ function saveExpansion(expanded: boolean) {
 const rageShutdown = ref(false) // CRT 依次关机清场：各卡片用关机特效依次消失
 
 function toggle(fromAvatar = false) {
-  if (isAnimating.value) return
+  if (isAnimating.value || (!isMobile.value && !welcomeReady.value)) return
   awaitingExpansion.value = false
   clearTimeout(expandTimer)
   isAnimating.value = true
@@ -407,23 +414,28 @@ onBeforeUnmount(() => {
     />
     <!-- 睁眼动画（仅亮色；图层在背景之上、内容之下，不遮挡内容） -->
     <img v-if="showEye" :src="eyeSrc" :class="['rage-eye select-none', { sharp: eyeSharp }]" alt="" aria-hidden="true" />
-    <ThemeToggle />
-    <AdminAuth />
-    <GestureToggle
-      v-if="!isMobile"
-      @palm="!isExpanded && toggle()"
-      @pinch="isExpanded && toggle()"
-      @snap="musicStore.togglePlay()"
-      @middle-finger="onMiddleFinger"
-      @swipe="onSwipe"
-    />
+    <!-- Keep the corners visible, but prevent stacked dialogs while the notice loads. -->
+    <div class="contents" :inert="!isMobile && !welcomeReady">
+      <ThemeToggle />
+      <AdminAuth />
+      <GestureToggle
+        v-if="!isMobile"
+        @palm="!isExpanded && toggle()"
+        @pinch="isExpanded && toggle()"
+        @snap="musicStore.togglePlay()"
+        @middle-finger="onMiddleFinger"
+        @swipe="onSwipe"
+      />
+    </div>
     <!-- 折叠期间保持挂载（isExpanded || isCollapsing），卡片坍塌动画结束后一起移除 -->
     <Teleport to="body">
       <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
+    </Teleport>
+    <Teleport to="body">
       <CRTShutdown :show="showCRT" />
     </Teleport>
 
-    <WelcomeDialog v-if="!isMobile" @ready="welcomeReady = true" />
+    <WelcomeDialog v-if="!isMobile && !welcomeReady" :avatar="desktopAvatar" @ready="welcomeReady = true" />
     <Teleport to="body">
       <HomeDrift
         v-if="!isMobile && welcomeReady"

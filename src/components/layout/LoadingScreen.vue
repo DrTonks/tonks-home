@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { loadWelcomeDialog, loadWelcomeVoice, shouldShowWelcome } from '@/lib/welcomePolicy'
 import { preloadDrift } from '@/lib/driftFeed'
 import { getInitialBackgroundPaths } from '@/config/backgroundImages'
 import { PHONE_WALLPAPER, preloadWallpaper } from '@/config/wallpaper'
@@ -203,6 +204,12 @@ onMounted(async () => {
 
   await preloadPromise
   await jsPreloadPromise
+
+  // No contention with critical downloads. Never wait for speech to finish opening.
+  if (location.pathname === '/' && shouldShowWelcome() && !document.hidden) {
+    void loadWelcomeDialog().catch(() => {})
+    void loadWelcomeVoice()?.then(m => m.primeWelcomeVoice()).catch(() => {})
+  }
 
   // 加载完成：亮圈表示完成。暗色用亮金（白光扫描后定格金色）；亮色用原始绿色（通过/完成）
   clearInterval(spinnerTimer)

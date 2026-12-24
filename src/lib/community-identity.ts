@@ -1,3 +1,5 @@
+import { readSharedCookie, writeSharedCookie } from './cookiePreference'
+
 const COMMUNITY_IDENTITY_KEY = 'tonks_community_identity'
 const COMMUNITY_PROFILE_KEY = 'tonks_community_profile'
 const LEGACY_PROFILE_KEYS = ['sleepy-blog-comment-profile'] as const
@@ -9,35 +11,13 @@ export interface CommunityProfile {
   website: string
 }
 
-function sharedCookieAttributes(maxAge = 31536000): string[] {
-  const hostname = window.location.hostname.toLowerCase()
-  const sharedDomain = hostname === 'tonks.top' || hostname.endsWith('.tonks.top')
-  return [
-    'Path=/',
-    `Max-Age=${maxAge}`,
-    'SameSite=Lax',
-    ...(sharedDomain ? ['Domain=.tonks.top', 'Secure'] : []),
-  ]
-}
-
-function readNamedCookie(name: string): string {
-  const prefix = `${name}=`
-  const entry = document.cookie.split('; ').find((item) => item.startsWith(prefix))
-  if (!entry) return ''
-  try {
-    return decodeURIComponent(entry.slice(prefix.length))
-  } catch {
-    return ''
-  }
-}
-
 function readCookie(): string {
-  const value = readNamedCookie(COMMUNITY_IDENTITY_KEY)
+  const value = readSharedCookie(COMMUNITY_IDENTITY_KEY)
   return TOKEN_RE.test(value) ? value : ''
 }
 
 function writeCookie(token: string): void {
-  document.cookie = `${COMMUNITY_IDENTITY_KEY}=${encodeURIComponent(token)}; ${sharedCookieAttributes().join('; ')}`
+  writeSharedCookie(COMMUNITY_IDENTITY_KEY, token)
 }
 
 function normalizeProfile(value: unknown): CommunityProfile | null {
@@ -62,7 +42,7 @@ function parseProfile(raw: string): CommunityProfile | null {
 
 function writeProfileCookie(profile: CommunityProfile | null): void {
   const value = profile ? JSON.stringify(profile) : ''
-  document.cookie = `${COMMUNITY_PROFILE_KEY}=${encodeURIComponent(value)}; ${sharedCookieAttributes(profile ? 31536000 : 0).join('; ')}`
+  writeSharedCookie(COMMUNITY_PROFILE_KEY, value)
 }
 
 function generateToken(): string {
@@ -93,7 +73,7 @@ export function getCommunityIdentityToken(): string {
 }
 
 export function getCommunityProfile(): CommunityProfile {
-  const cookieProfile = parseProfile(readNamedCookie(COMMUNITY_PROFILE_KEY))
+  const cookieProfile = parseProfile(readSharedCookie(COMMUNITY_PROFILE_KEY))
   if (cookieProfile) {
     try {
       localStorage.setItem(COMMUNITY_PROFILE_KEY, JSON.stringify(cookieProfile))

@@ -1,7 +1,9 @@
+import type { PetType } from '@/stores/petEnv'
 import config from '@/data/pet-reactions.json'
 import assets from '@/data/pet-reaction-assets.json'
 
-export type PetPersona = 'static' | 'live2d'
+export type PetPersona = PetType
+const profiles: Partial<Record<PetPersona, { chance: number; pureImageChance: number }>> = config.profiles
 export type ReactionScene = 'greeting' | 'happy' | 'angry' | 'cry' | 'sleep' | 'threat' | 'idle' | 'turn' | 'reply'
 export interface PetReaction {
   id: string
@@ -21,7 +23,7 @@ export function legacyReaction(pet: PetPersona, src: string) {
   return petReactions.find(item => item.pets.includes(pet) && (item.legacySrc === src || item.src === src))
 }
 
-// One session-wide history for both pets: switching characters does not reset cooldown.
+// One session-wide history for all pets: switching characters does not reset cooldown.
 export function createReactionPicker(now = Date.now, random = Math.random) {
   let lastShown = -Infinity
   let recent: string[] = []
@@ -34,8 +36,8 @@ export function createReactionPicker(now = Date.now, random = Math.random) {
       if (now() - lastShown < config.cooldownMs) return undefined
       // One roll partitions local replies into pure picture, text then picture, and text only.
       const roll = random()
-      const profile = config.profiles[pet]
-      if (roll >= profile.chance) return undefined
+      const profile = profiles[pet]
+      if (!profile || roll >= profile.chance) return undefined
       const choices = petReactions.filter(item => item.pets.includes(pet) && item.scenes.includes(scene) && allowed(item))
       const image = choices[Math.floor(random() * choices.length)]
       return image ? { ...image, imageOnly: roll < profile.pureImageChance } : undefined

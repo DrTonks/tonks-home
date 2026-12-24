@@ -24,7 +24,7 @@ export function requestMouthTrack(song: MusicFile, ready: (data: Uint8Array) => 
   async function load() {
     const timeout = setTimeout(() => controller.abort(), 10000)
     try {
-      const response = await fetch(url, { signal: controller.signal })
+      const response = await fetch(url, { credentials: 'omit', signal: controller.signal })
       if (response.status === 404 && delays.length && !controller.signal.aborted) {
         timer = setTimeout(load, delays.shift())
         return

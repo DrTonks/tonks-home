@@ -1,124 +1,421 @@
-<script lang="ts">
-// 更新版本号后，已读访客也会看到新版公告。
-export const WELCOME_VERSION = '1.3'
-export const WELCOME_LS_KEY = 'welcome_shown_version'
-</script>
-
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { ArrowUpRight, MousePointer2, Radio, Sparkles } from 'lucide-vue-next'
-import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ArrowUpRight, ChevronsRight } from 'lucide-vue-next'
+import { setCookiePreference } from '@/lib/cookiePreference'
+import { WELCOME_VERSION, WELCOME_LS_KEY, isWelcomePreview, shouldShowWelcome, loadWelcomeVoice } from '@/lib/welcomePolicy'
+import { makeCues } from './welcome/typewriter'
+import type { WelcomeWeather } from './welcome/weather'
+import ClickSparkles from './welcome/ClickSparkles.vue'
+import { lines } from './welcome/lines'
+import type { WelcomeActor } from './welcome/actor'
 
+const WelcomePet = defineAsyncComponent(() => import('./welcome/WelcomePet.vue'))
+const props = defineProps<{ avatar?: HTMLElement }>()
 const emit = defineEmits<{ ready: [] }>()
-const open = ref(false)
-const header = ref<HTMLElement>()
-function focusWelcome(event: Event) {
-  event.preventDefault()
-  header.value?.focus({ preventScroll: true })
+const preview = isWelcomePreview()
+const stage = ref<HTMLDialogElement>()
+const canvas = ref<HTMLCanvasElement>()
+const visible = ref(false)
+const withVoice = ref(false)
+const seatReady = ref(false)
+const index = ref(0)
+const line = computed(() => lines[index.value]!)
+const nichika = computed(() => 'pose' in line.value)
+const cue = computed(() => 'cue' in line.value ? line.value.cue : undefined)
+const choosing = computed(() => cue.value === 'cookies')
+const declined = computed(() => cue.value === 'declined')
+const fork = lines.findIndex(item => 'cue' in item && item.cue === 'cookies')
+const tour = lines.findIndex(item => 'cue' in item && item.cue === 'tour')
+const leaving = ref(false)
+const left = ref(false)
+const spotlight = ref(false)
+const gestureHint = ref(false)
+let avatarSpin: Animation | undefined
+let guideTimer = 0
+function positionGesture() {
+  const dialog = stage.value
+  const target = dialog?.closest('main')?.querySelector('[data-welcome-gesture]')
+  if (!dialog || !target) return
+  const rect = target.getBoundingClientRect()
+  dialog.style.setProperty('--hand-x', rect.left + rect.width / 2 + 'px')
+  dialog.style.setProperty('--hand-y', rect.top + rect.height / 2 + 'px')
+  gestureHint.value = true
 }
-onMounted(() => {
-  try {
-    open.value = localStorage.getItem(WELCOME_LS_KEY) !== WELCOME_VERSION
-  } catch {
-    // 禁用本地存储时仍可阅读和关闭，不阻塞访问。
-    open.value = true
-  }
-  if (!open.value) emit('ready')
-})
 
-function onOpenChange(value: boolean) {
-  if (value) return
-  emit('ready')
-  try { localStorage.setItem(WELCOME_LS_KEY, WELCOME_VERSION) } catch { /* 本次关闭仍有效 */ }
+// The two phrases in tour.mp3 start at ~0.8s and ~9.38s including its lead-in.
+// With no voice, or when manually revealing a line, follow the visible words.
+function guide(force = false) {
+  clearTimeout(guideTimer)
+  if (closing || disposed || document.hidden || cue.value !== 'tour' || gestureHint.value) return
+  const seconds = force || reduced.matches ? undefined : voice?.time()
+  const text = full.value.slice(0, end.value)
+  if (!spotlight.value && (seconds === undefined ? text.includes('头像') : seconds >= .8)) {
+    spotlight.value = true
+    if (!reduced.matches) {
+      avatarSpin = props.avatar?.animate([{ rotate: '0deg' }, { rotate: '-360deg' }],
+        { duration: 1150, easing: 'cubic-bezier(.37,0,.63,1)' })
+    }
+  }
+  if (seconds === undefined ? text.includes('手势控制') : seconds >= 9.38) {
+    positionGesture()
+    if (gestureHint.value) window.addEventListener('resize', positionGesture)
+  } else if (complete.value && seconds !== undefined) {
+    // The Chinese typewriter may finish well before the spoken Japanese.
+    guideTimer = window.setTimeout(guide, Math.max(40, Math.min(400, ((spotlight.value ? 9.38 : .8) - seconds) * 1000)))
+  }
 }
+function clearGuide() {
+  clearTimeout(guideTimer)
+  window.removeEventListener('resize', positionGesture)
+  gestureHint.value = false
+  avatarSpin?.cancel()
+  avatarSpin = undefined
+}
+const sparkles = ref<InstanceType<typeof ClickSparkles>>()
+const full = ref('')
+const end = ref(0)
+const complete = computed(() => end.value === full.value.length)
+let cues: ReturnType<typeof makeCues> = []
+let cursor = 0
+let declineTimer = 0
+let voice: ReturnType<typeof import('./welcome/voicePreview').createWelcomeVoice> | undefined
+let weather: WelcomeWeather | undefined
+let readWeather: (() => WelcomeWeather) | undefined
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
+const sprite = ref('happy')
+const live = ref(false)
+const still = ref(false)
+const showStill = ref(false)
+const loading = new AbortController()
+let actor: WelcomeActor | undefined
+let started = false
+const assetRoot = '/assets/welcome/'
+let disposed = false
+let closing = false
+let frame = 0
+let fallback = 0
+let releaseActor: (() => void) | undefined
+const firstLinePainted = new Promise<void>(resolve => { releaseActor = resolve })
+let paintFrame = 0
+function allowActor() {
+  releaseActor?.()
+  releaseActor = undefined
+}
+let start = 0
+let elapsed = 0
+
+function nextRecording() {
+  const next = lines[index.value + 1]
+  if (!next || !('pose' in next) || next.cue === 'declined') return
+  if (next.cue !== 'weather') return next.cue
+  const forecast = weather ?? readWeather?.()
+  if (forecast && forecast.kind !== 'unavailable') return forecast.clip ?? forecast.kind
+}
+
+function speakLine() {
+  if (!nichika.value) return voice?.stop()
+  const clip = cue.value === 'weather' ? weather?.clip ?? weather?.kind : cue.value
+  if (clip) voice?.speak(clip, nextRecording)
+}
+
+function updateMotion() {
+  cancelAnimationFrame(frame)
+  const active = !closing && !disposed && !document.hidden && !reduced.matches
+  actor?.play(active && nichika.value)
+  start = 0
+  voice?.visibility()
+  if (active && complete.value) guide()
+  if (active) frame = requestAnimationFrame(tick)
+  if (reduced.matches && !closing && !disposed) {
+    sprite.value = 'happy'
+    reveal()
+  }
+}
+
+function reveal(manual = false) {
+  cursor = cues.length
+  end.value = full.value.length
+  actor?.speaking(false)
+  if (choosing.value && document.activeElement?.closest('.advance-hit')) {
+    stage.value?.focus({ preventScroll: true })
+  }
+  if (releaseActor && !paintFrame) {
+    paintFrame = requestAnimationFrame(() => {
+      paintFrame = requestAnimationFrame(allowActor)
+    })
+  }
+  if (cue.value === 'farewell') leaving.value = true
+  if (cue.value === 'tour') guide(manual)
+  if (declined.value && !declineTimer) {
+    // Count visible time only. Audio is paused and browsers throttle background timers.
+    let remaining = 7800
+    let last = performance.now()
+    function finish() {
+      if (closing || disposed) return
+      const now = performance.now()
+      if (!document.hidden) remaining -= Math.min(now - last, 250)
+      last = now
+      if (document.hidden || (voice?.playing() && remaining > 0)) {
+        declineTimer = window.setTimeout(finish, document.hidden ? 1000 : 150)
+      } else void dismiss()
+    }
+    declineTimer = window.setTimeout(finish, 1550)
+  }
+}
+
+function tick(now: number) {
+  elapsed += start ? Math.min(100, now - start) : 0
+  start = now
+  if (!complete.value) {
+    while (cursor < cues.length && cues[cursor]!.time <= elapsed) {
+      end.value = cues[cursor++]!.end
+    }
+    if (cue.value === 'tour' && !complete.value) guide()
+    if (complete.value) reveal()
+    else if (nichika.value) actor?.speaking(cursor > 0 && !cues[cursor - 1]!.pause)
+  }
+  if (!nichika.value && !leaving.value) {
+    const blink = Math.abs(elapsed % 3900 - 2650)
+    sprite.value = elapsed < 1300 ? 'happy' : blink < 78 ? 'blink'
+      : blink < 115 ? 'almostClosed' : blink < 158 ? 'halfClosed' : 'idle'
+  } else if (complete.value) return
+  frame = requestAnimationFrame(tick)
+}
+
+function pose() {
+  const current = line.value
+  actor?.setVocalTrack(nichika.value ? voice?.mouth : undefined)
+  if ('pose' in current) actor?.pose(current.pose, current.lip)
+  updateMotion()
+}
+
+function changeLine(next: number) {
+  if (closing || next < 0 || next >= lines.length) return
+  stage.value?.focus({ preventScroll: true })
+  clearGuide()
+  index.value = next
+  const current = line.value
+  full.value = current.text
+  if ('unavailable' in current) {
+    // Freeze once, so a late reply never replaces a partially displayed line.
+    weather ??= readWeather?.() ?? { kind: 'unavailable', text: '' }
+    full.value = weather.kind === 'unavailable' ? current.unavailable
+      : current.text.replace('{weather}', weather.text)
+  }
+  speakLine()
+  end.value = 0
+  elapsed = cursor = 0
+  cues = makeCues(full.value)
+  if (!nichika.value) {
+    leaving.value = false
+    left.value = false
+  } else {
+    leaving.value = true
+    if (!actor && !fallback) {
+      fallback = window.setTimeout(() => { if (!actor) showStill.value = true }, 550)
+    }
+    if (releaseActor && !paintFrame) paintFrame = requestAnimationFrame(allowActor)
+  }
+  if (next <= tour) spotlight.value = false
+  pose()
+}
+
+function advance() {
+  if (closing || declined.value) return
+  voice?.warm()
+  if (!complete.value) return reveal(true)
+  if (!choosing.value) changeLine(index.value + 1)
+}
+function skip() {
+  if (declined.value) return dismiss()
+  voice?.warm()
+  if (!choosing.value) changeLine(fork)
+  reveal()
+}
+function choose(allowed: boolean) {
+  if (closing || !choosing.value || !complete.value) return
+  setCookiePreference(allowed)
+  if (!preview) {
+    try { localStorage.setItem(WELCOME_LS_KEY, WELCOME_VERSION) } catch { /* current visit only */ }
+  }
+  if (allowed) void dismiss()
+  else {
+    voice?.warm()
+    changeLine(fork + 1)
+  }
+}
+
+let reaction: Animation | undefined
+function poke(e: MouseEvent) {
+  if (!nichika.value || reduced.matches) return
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  sparkles.value?.burst(e.detail ? e.clientX : rect.x + rect.width / 2, e.detail ? e.clientY : rect.y + rect.height * .35)
+  reaction?.cancel()
+  reaction = canvas.value?.parentElement?.animate([
+    { translate: '0 0' }, { translate: '0 -7px', offset: .35 }, { translate: '0 0' },
+  ], { duration: 320, easing: 'ease-out' })
+}
+
+function useStill() {
+  if (disposed || closing) return
+  clearTimeout(fallback)
+  live.value = false
+  showStill.value = true
+  actor?.dispose()
+  actor = undefined
+}
+
+async function prepare() {
+  if (closing || disposed) return
+  if (reduced.matches || saveData) return useStill()
+  if (started) return
+  started = true
+  try {
+    const { loadWelcomeActor } = await import('./welcome/actor.js')
+    if (!canvas.value || closing || disposed) return
+    actor = await loadWelcomeActor(canvas.value, loading.signal, firstLinePainted)
+    if (closing || disposed) {
+      actor.dispose()
+      actor = undefined
+      return
+    }
+    clearTimeout(fallback)
+    pose()
+    live.value = !reduced.matches
+  } catch {
+    useStill()
+  }
+}
+
+function motionChange() {
+  if (reduced.matches) {
+    avatarSpin?.cancel()
+    live.value = false
+    showStill.value = true
+  } else if (actor) {
+    live.value = true
+  } else {
+    void prepare()
+  }
+  pose()
+}
+
+function key(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || declined.value) return
+  if (event.target === stage.value && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault()
+    advance()
+  }
+  if (event.key === 'ArrowLeft') changeLine(index.value - 1)
+  if (event.key === 'ArrowRight') advance()
+}
+
+async function dismiss() {
+  if (closing || disposed) return
+  closing = true
+  clearGuide()
+  voice?.dispose()
+  voice = undefined
+  clearTimeout(declineTimer)
+  updateMotion()
+  const dialog = stage.value
+  if (dialog?.animate && !reduced.matches) {
+    dialog.classList.add('closing')
+    await dialog.animate([{opacity: 1}, {opacity: 0}], { duration: 270, fill: 'forwards' })
+      .finished.catch(() => {})
+  }
+  if (disposed) return
+  dialog?.close()
+  // Only after the modal has left can HomeDrift start its batch and HomeView restore expansion.
+  emit('ready')
+}
+
+let kickoff = 0
+onMounted(() => {
+  if (!shouldShowWelcome() || typeof stage.value?.showModal !== 'function') return emit('ready')
+  visible.value = true
+  stage.value.showModal()
+  changeLine(0)
+  void loadWelcomeVoice()?.then(module => {
+    if (disposed || closing) return
+    module.primeWelcomeVoice()
+    voice = module.createWelcomeVoice()
+    withVoice.value = true
+    // A fast skip may already have advanced to a voiced line.
+    if (nichika.value) {
+      if (navigator.userActivation?.isActive) voice.warm()
+      speakLine()
+      actor?.setVocalTrack(voice.mouth)
+    }
+  }).catch(() => { /* Text remains usable if voice resources are unavailable. */ })
+  // Reuse the pet's weather cache. Skip this import on mobile or repeat visits.
+  void import('./welcome/weather').then(module => {
+    if (disposed || closing) return
+    readWeather = module.getWelcomeWeather
+    module.prepareWelcomeWeather()
+  }).catch(() => { /* offline copy uses the fallback line */ })
+  document.addEventListener('visibilitychange', updateMotion)
+  reduced.addEventListener('change', motionChange)
+  kickoff = requestAnimationFrame(() => {
+    kickoff = requestAnimationFrame(() => { void prepare() })
+  })
+})
+onBeforeUnmount(() => {
+  disposed = true
+  clearGuide()
+  voice?.dispose()
+  clearTimeout(declineTimer)
+  reaction?.cancel()
+  cancelAnimationFrame(kickoff)
+  cancelAnimationFrame(paintFrame)
+  allowActor()
+  cancelAnimationFrame(frame)
+  clearTimeout(fallback)
+  document.removeEventListener('visibilitychange', updateMotion)
+  reduced.removeEventListener('change', motionChange)
+  loading.abort()
+  actor?.dispose()
+  stage.value?.close?.()
+})
 </script>
 
 <template>
-  <Dialog v-model:open="open" @update:open="onOpenChange">
-    <DialogContent @open-auto-focus="focusWelcome" class="welcome-note w-[calc(100%-2rem)] max-w-[660px] max-h-[85dvh] overflow-y-auto rounded-2xl p-0 gap-0">
-      <header ref="header" tabindex="-1" class="note-header">
-        <div class="note-intro">
-          <img class="note-avatar" src="/assets/avatar.jpg" alt="Tonks 的头像" width="64" height="64" />
-          <div>
-            <p class="note-eyebrow">欢迎来访！</p>
-            <DialogTitle class="note-title">很高兴遇见你</DialogTitle>
-            <DialogDescription class="sr-only">本站功能、桌宠互动与来访提示。</DialogDescription>
+  <dialog ref="stage" class="welcome" :class="{ spotlight, 'guide-gesture': gestureHint }" aria-label="欢迎来访" @cancel.prevent="skip" @keydown="key">
+    <template v-if="visible">
+      <div class="veil"></div>
+      <WelcomePet v-if="!left" :sprite="sprite" :leaving="leaving" @seat-ready="seatReady = $event" @left="left = true" />
+      <button v-if="!choosing && !declined" type="button" class="skip" @click="skip">
+        跳过 <ChevronsRight :size="17" />
+      </button>
+      <section class="scene" :class="{ second: nichika }">
+        <div class="idol" :class="{ waiting: !live && !still }">
+          <img v-if="showStill" :src="assetRoot + 'preview.png'" alt="" :class="{ shown: still && !live }" @load="still = true" />
+          <canvas ref="canvas" aria-hidden="true" :class="{ shown: live }" @webglcontextlost="useStill"></canvas>
+          <button v-if="nichika" type="button" class="poke" aria-label="戳戳七草日花" @click="poke" />
+        </div>
+        <div class="speech" :class="{ final: choosing, 'seat-ready': seatReady }">
+          <span class="speaker">{{ nichika ? '七草日花' : '普瑞赛斯' }}<small v-if="nichika && withVoice">AI 合成语音</small></span>
+          <span id="welcome-line" class="sr-only" aria-live="polite" aria-atomic="true">{{ full }}</span>
+          <span :key="index" class="line" aria-hidden="true">{{ full.slice(0, end) }}<span class="unread">{{ full.slice(end) }}</span></span>
+          <button v-if="!declined && (!choosing || !complete)" class="advance-hit" type="button"
+            :aria-label="complete ? '下一句' : '显示整句'" aria-describedby="welcome-line" @click="advance">
+            <span v-if="complete" class="advance" aria-hidden="true" />
+          </button>
+        </div>
+        <template v-if="choosing && complete">
+          <a class="blog" href="https://blog.tonks.top" rel="noopener noreferrer" target="_blank">
+            逛逛博客 <ArrowUpRight :size="14" />
+          </a>
+          <div class="choices">
+            <button type="button" @click="choose(false)">拒绝</button>
+            <button type="button" @click="choose(true)">我知道了</button>
           </div>
-        </div>
-      </header>
-
-      <div class="note-body">
-        <aside class="note-postcard" aria-label="桌宠合影">
-          <span class="note-tape" aria-hidden="true"></span>
-          <img src="/assets/pet/happy.png" alt="普瑞赛斯向你打招呼" width="130" height="195" />
-          <p>请多指教。</p>
-        </aside>
-        <div class="note-guide">
-          <section>
-            <Radio aria-hidden="true" />
-            <div><h3>我最近在做什么</h3><p>动态会自动更新来自博客的文章与项目，不定时安利最近听过的歌。</p></div>
-          </section>
-          <section>
-            <MousePointer2 aria-hidden="true" />
-            <div><h3>和普瑞赛斯打个招呼</h3><p>左键可以戳戳、右键打开互动菜单，可以在空白壁纸上双击让她过来。</p></div>
-          </section>
-          <section>
-            <Sparkles aria-hidden="true" />
-            <div><h3>小提示</h3><p>可以打开终端、曲库、日记，也可以在“群聊”里评论/留言。右下角可启用手势控制。</p></div>
-          </section>
-        </div>
-      </div>
-
-      <div class="note-details">
-        <p><b>关于 AI</b>部分桌宠回答由大模型生成，仅供娱乐；可能答错，也可能受额度与频率限制暂时无法回复。</p>
-        <p><b>关于天气</b>通过访客 IP 查询当地天气，结果缓存在本地，仅用于天气播报。</p>
-        <p><b>关于 Cookie</b>用于同步主页与博客的主题偏好、记住评论身份和资料，以及查询友链申请进度。</p>
-      </div>
-      <footer class="note-footer">
-        <a href="https://blog.tonks.top" target="_blank" rel="noopener noreferrer">逛逛博客 <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" /></a>
-        <DialogClose as-child><Button class="rounded-full px-6">我知道了</Button></DialogClose>
-      </footer>
-    </DialogContent>
-  </Dialog>
+        </template>
+      </section>
+      <ClickSparkles ref="sparkles" />
+    </template>
+  </dialog>
 </template>
 
-<style scoped>
-.note-header:focus { outline: none; }
-.welcome-note { background: hsl(var(--background)); color: hsl(var(--foreground)); }
-.note-header { padding: 26px 30px 23px; border-bottom: 1px solid hsl(var(--border)); }
-.note-intro { display: flex; align-items: center; gap: 18px; }
-.note-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 3px solid hsl(var(--background)); box-shadow: 0 0 0 1px hsl(var(--border)); flex-shrink: 0; }
-.note-eyebrow { margin-bottom: 8px; color: hsl(var(--color-amber)); font-size: 11px; letter-spacing: .12em; }
-.note-title { font-size: 25px; font-weight: 750; line-height: 1.3; letter-spacing: -.035em; }
-.note-body { display: grid; grid-template-columns: 142px 1fr; gap: 28px; padding: 28px 30px 24px; align-items: center; }
-.note-postcard { position: relative; padding: 12px 10px 14px; text-align: center; transform: rotate(-4deg); background: #f1ecdf; color: #45433c; border: 1px solid #d7d0bd; box-shadow: 5px 6px 0 rgb(0 0 0 / .12); }
-.note-tape { position: absolute; width: 52px; height: 17px; top: -9px; left: 45px; transform: rotate(8deg); background: #c9c3b0; opacity: .8; }
-.note-postcard img { height: 142px; width: 100%; object-fit: contain; }
-.note-postcard p { font-size: 14px; font-weight: 600; margin-top: 4px; }
-.note-guide { display: grid; gap: 18px; }
-.note-guide section { display: flex; align-items: flex-start; gap: 10px; }
-.note-guide svg { width: 16px; height: 16px; margin-top: 2px; color: hsl(var(--color-amber)); flex-shrink: 0; }
-.note-guide h3 { font-size: 13px; font-weight: 650; margin-bottom: 5px; }
-.note-guide p { font-size: 12px; color: hsl(var(--muted-foreground)); line-height: 1.8; }
-.note-details { margin: 0 30px; padding: 15px 0; border-top: 1px dashed hsl(var(--border)); display: grid; gap: 8px; }
-.note-details p { font-size: 11px; line-height: 1.75; color: hsl(var(--muted-foreground)); }
-.note-details b { color: hsl(var(--foreground)); margin-right: 8px; font-weight: 550; }
-.note-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 30px 24px; }
-.note-footer a { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: hsl(var(--muted-foreground)); }
-.note-footer a:hover { color: hsl(var(--foreground)); }
-@media (max-width: 520px) {
-  .note-header { padding: 22px 20px 18px; }
-  .note-intro { gap: 12px; }
-  .note-avatar { width: 46px; height: 46px; }
-  .note-title { font-size: 21px; }
-  .note-body { grid-template-columns: 90px 1fr; padding: 22px 20px 20px; gap: 18px; }
-  .note-postcard { padding: 10px 5px; }
-  .note-postcard img { height: 105px; }
-  .note-tape { left: 20px; width: 40px; }
-  .note-guide { gap: 14px; }
-  .note-guide svg { display: none; }
-  .note-details { margin: 0 20px; }
-  .note-footer { padding: 12px 20px 22px; gap: 8px; }
-}
-</style>
+<style scoped src="./welcome/scene.css"></style>

@@ -18,8 +18,8 @@ import { usePetReactions } from '@/composables/usePetReactions'
 import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
+import { petSwitchItems } from './pet/switchItems'
 import {
-  RefreshRight,
   Switch,
   InfoFilled,
   Notebook,
@@ -551,18 +551,7 @@ function grab(e: PointerEvent) {
 }
 
 const ctxMenuItems = computed<ContextMenuItem[]>(() => {
-  const items: ContextMenuItem[] = []
-  // 唱歌时隐藏切换项，堵死切换路径
-  if (!state.singingState.value) {
-    items.push({
-      label: '唤出U酱！',
-      icon: RefreshRight,
-      action: () => {
-        if (petEnv.canSwitch()) petEnv.activePetType = 'live2d'
-      },
-      disabled: !petEnv.canSwitch(),
-    })
-  }
+  const items = petSwitchItems(petEnv, !!state.singingState.value)
   items.push({
     label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
     icon: Switch,

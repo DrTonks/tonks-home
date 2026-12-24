@@ -1,4 +1,5 @@
-import axios, { type AxiosInstance, type AxiosError } from 'axios'
+import type { AxiosInstance, AxiosError } from 'axios'
+import { createHttpClient } from './httpClient'
 
 /**
  * 后端基础 URL
@@ -8,7 +9,7 @@ import axios, { type AxiosInstance, type AxiosError } from 'axios'
  */
 const BASE_URL = '/api'
 
-export const api: AxiosInstance = axios.create({
+export const api: AxiosInstance = createHttpClient({
   baseURL: BASE_URL,
   timeout: 10000,
   headers: {
@@ -37,7 +38,7 @@ api.interceptors.response.use(
     return response
   },
   (error: AxiosError) => {
-    if (error.code === 'ECONNABORTED') {
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
       console.error('[API] 请求超时')
     } else if (!error.response) {
       console.error('[API] 网络错误:', error.message)

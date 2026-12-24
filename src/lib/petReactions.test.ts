@@ -12,6 +12,12 @@ describe('pet reaction policy', () => {
     expect(legacyReaction('live2d', '/assets/emoji/happy-1.jpg')).toBeUndefined()
     expect(findReaction('static', 'https://example.com/a.png')).toBeUndefined()
   })
+  it('leaves Nichika replies as text until she has a reaction profile', () => {
+    const picker = createReactionPicker(() => 0, () => 0)
+    expect(picker.local('nichika', 'happy')).toBeUndefined()
+    expect(picker.reply('nichika', 'quiet_happy')).toBeUndefined()
+    expect(picker.reply('nichika', 'u_cheer')).toBeUndefined()
+  })
   it('shares cooldown across characters and avoids recent repeats', () => {
     let time = 0
     const picker = createReactionPicker(() => time, () => 0)

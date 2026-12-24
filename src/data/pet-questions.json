@@ -9,7 +9,8 @@
     "allowPermanentReject": true,
     "personas": {
       "static": "初次见面，请问怎么称呼？",
-      "live2d": "老板怎么称呼？"
+      "live2d": "老板怎么称呼？",
+      "nichika": "那个……我该怎么称呼你？"
     },
     "inputType": "text",
     "choices": null,
@@ -28,7 +29,8 @@
     "allowPermanentReject": true,
     "personas": {
       "static": "我不会忘记你的生日，你也不准忘记我。",
-      "live2d": "你的生日是什么时候呀？我会给老板庆祝的！"
+      "live2d": "你的生日是什么时候呀？我会给老板庆祝的！",
+      "nichika": "生日是哪一天呀？我想提前记下来。"
     },
     "inputType": "text",
     "choices": null,
@@ -47,7 +49,8 @@
     "allowPermanentReject": true,
     "personas": {
       "static": "你偏好什么颜色？",
-      "live2d": "你喜欢什么颜色呀~"
+      "live2d": "你喜欢什么颜色呀~",
+      "nichika": "要是只能选一种颜色，你会选什么？"
     },
     "inputType": "choice",
     "choices": ["蓝色", "红色", "绿色", "紫色", "黑色", "白色", "黄色"],
@@ -66,7 +69,8 @@
     "allowPermanentReject": true,
     "personas": {
       "static": "你喜欢吃什么？",
-      "live2d": "你最喜欢吃什么呀？"
+      "live2d": "你最喜欢吃什么呀？",
+      "nichika": "最喜欢吃的东西？嗯，我在问你呀。"
     },
     "inputType": "text",
     "choices": null,
@@ -85,7 +89,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "心情如何？",
-      "live2d": "嘿~今天心情怎么样呀？"
+      "live2d": "嘿~今天心情怎么样呀？",
+      "nichika": "今天过得怎么样？不想逞强也没关系哦。"
     },
     "inputType": "choice",
     "choices": ["开心", "一般", "不太好", "不想说"],
@@ -103,7 +108,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "最近在听什么歌？",
-      "live2d": "交出你的歌单！最近在听什么呀？"
+      "live2d": "交出你的歌单！最近在听什么呀？",
+      "nichika": "最近有哪首歌，让你忍不住一直听？"
     },
     "inputType": "text",
     "choices": null,
@@ -122,7 +128,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "最近有在玩什么游戏吗？",
-      "live2d": "最近又沉迷什么游戏啦？"
+      "live2d": "最近又沉迷什么游戏啦？",
+      "nichika": "你最近在玩什么游戏呀？"
     },
     "inputType": "text",
     "choices": null,
@@ -141,7 +148,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "有没有什么美食推荐？",
-      "live2d": "最近吃到什么好吃的啦？"
+      "live2d": "最近吃到什么好吃的啦？",
+      "nichika": "最近吃到什么好吃的了吗？我也想试试。"
     },
     "inputType": "text",
     "choices": null,
@@ -160,7 +168,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "最近有在读什么新书吗？",
-      "live2d": "最近在看什么书呀？"
+      "live2d": "最近在看什么书呀？",
+      "nichika": "最近在读什么书？让我也听听吧。"
     },
     "inputType": "text",
     "choices": null,
@@ -179,7 +188,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "最近有什么番剧推荐吗？我还没怎么看过。",
-      "live2d": "老板最近在追什么番吗？"
+      "live2d": "老板最近在追什么番吗？",
+      "nichika": "最近在追哪部动画呀？"
     },
     "inputType": "text",
     "choices": null,
@@ -199,7 +209,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "最近在{{city}}的生活怎么样？",
-      "live2d": "老板最近在{{city}}过得怎么样呀？"
+      "live2d": "老板最近在{{city}}过得怎么样呀？",
+      "nichika": "最近在{{city}}过得还好吗？"
     },
     "inputType": "text",
     "choices": null,
@@ -219,7 +230,8 @@
     "allowPermanentReject": true,
     "personas": {
       "static": "现在会不会有点{{theme_brightness}}，需要我替你调整吗？",
-      "live2d": "老板，现在会不会有点{{theme_brightness}}呀？需要我帮忙换一下吗？"
+      "live2d": "老板，现在会不会有点{{theme_brightness}}呀？需要我帮忙换一下吗？",
+      "nichika": "画面是不是有点{{theme_brightness}}？要我帮你换个主题吗？"
     },
     "inputType": "confirm",
     "choices": null,
@@ -238,7 +250,8 @@
     "allowPermanentReject": false,
     "personas": {
       "static": "想听首歌吗？",
-      "live2d": "老板，想不想听首歌？我也准备好开唱啦！"
+      "live2d": "老板，想不想听首歌？我也准备好开唱啦！",
+      "nichika": "要不要一起听首歌？"
     },
     "inputType": "confirm",
     "choices": null,

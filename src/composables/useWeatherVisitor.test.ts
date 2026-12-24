@@ -91,7 +91,10 @@ describe('useWeatherVisitor secure backend weather flow', () => {
     await visitor.ensureLoaded()
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/weather')
+    expect(fetchMock).toHaveBeenCalledWith('/api/weather', expect.objectContaining({
+      credentials: 'omit',
+      signal: expect.any(AbortSignal),
+    }))
     expect(visitor.getLocationData()).toMatchObject({
       city: '福州',
       region: '福建',
@@ -149,7 +152,56 @@ describe('useWeatherVisitor secure backend weather flow', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(visitor.getLocationData()).toMatchObject({ city: '福州' })
     expect(visitor.getWeatherData()).toMatchObject({ city: '福州', desc: '晴' })
+    expect(visitor.getFreshWeatherData()).toBeNull()
     expect(localStorage.getItem('pet_weather_cache')).not.toBeNull()
+  })
+
+  it('shares the welcome request with the pet and keeps a skipped-ahead page stable', async () => {
+    let release!: (value: Response) => void
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { release = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { prepareWelcomeWeather, getWelcomeWeather } = await import('@/components/layout/welcome/weather')
+    const visitor = await loadWeatherVisitor()
+    prepareWelcomeWeather()
+    const first = getWelcomeWeather()
+    const pending = visitor.ensureLoaded()
+    expect(first.kind).toBe('unavailable')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    release(jsonResponse(weatherApiResponse()))
+    await pending
+    expect(first.kind).toBe('unavailable')
+    expect(getWelcomeWeather()).toMatchObject({ kind: 'sun', text: expect.stringContaining('26℃') })
+    expect(visitor.isDailyWeatherShown()).toBe(false)
+    await visitor.ensureLoaded()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains server fallback weather without presenting it as current', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ ...weatherApiResponse(), stale: true })))
+    const visitor = await loadWeatherVisitor()
+    await visitor.ensureLoaded()
+    expect(visitor.getWeatherData()?.temp).toBe(26)
+    expect(visitor.getFreshWeatherData()).toBeNull()
+  })
+
+  it('falls back on timeout without immediately retrying when the pet appears', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException('Timed out', 'TimeoutError'))
+    vi.stubGlobal('fetch', fetchMock)
+    const visitor = await loadWeatherVisitor()
+    await visitor.ensureLoaded()
+    await visitor.ensureLoaded()
+    expect(visitor.getFreshWeatherData()).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('still has current weather when browser storage is disabled', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(weatherApiResponse())))
+    const visitor = await loadWeatherVisitor()
+    await visitor.ensureLoaded()
+    expect(visitor.getFreshWeatherData()?.temp).toBe(26)
   })
 
   it('rejects malformed backend data without poisoning caches', async () => {

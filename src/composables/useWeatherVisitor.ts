@@ -80,9 +80,14 @@ const LS_WEATHER = 'pet_weather_cache'
 const LS_WEATHER_DAILY = 'weather_daily_shown'
 
 // ===== 模块级单例 =====
+interface CachedWeather extends WeatherData {
+  _cachedAt: number
+  _stale?: boolean
+}
+
 let _locationData: Ref<LocationData | null> | null = null
-let _weatherData: Ref<WeatherData | null> | null = null
-let _initialized = false
+let _weatherData: Ref<CachedWeather | null> | null = null
+let _retryAfter = 0
 let _initPromise: Promise<void> | null = null
 
 class WeatherHttpError extends Error {
@@ -143,35 +148,26 @@ export function useWeatherVisitor() {
     try { localStorage.setItem(LS_LOCATION, JSON.stringify(data)) } catch { /* ignore */ }
   }
 
-  function loadCachedWeather(): WeatherData | null {
+  function loadCachedWeather(): CachedWeather | null {
     try {
       const raw = localStorage.getItem(LS_WEATHER)
       if (!raw) return null
       const data = JSON.parse(raw)
       // 最多保留 6 小时旧数据；超过 1 小时时仍会请求刷新，失败才继续显示旧值。
-      if (Date.now() - data._cachedAt > 6 * 60 * 60 * 1000) return null
-      return data as WeatherData
+      if (!Number.isFinite(data?._cachedAt) || Date.now() - data._cachedAt > 6 * 60 * 60 * 1000) return null
+      return data as CachedWeather
     } catch { return null }
   }
 
-  function hasFreshWeatherCache(): boolean {
-    try {
-      const raw = localStorage.getItem(LS_WEATHER)
-      if (!raw) return false
-      const data = JSON.parse(raw)
-      return Number.isFinite(data._cachedAt)
-        && Date.now() - data._cachedAt <= 60 * 60 * 1000
-    } catch { return false }
+  // 公告只播报当前天气。桌宠原有的 getWeatherData 仍可读取故障时保留的旧值。
+  function getFreshWeatherData(): WeatherData | null {
+    const data = weatherData.value
+    if (!data || data._stale || !locationData.value || data.city !== locationData.value.city) return null
+    return Date.now() - data._cachedAt <= 60 * 60 * 1000 ? data : null
   }
 
-  function saveCachedWeather(data: WeatherData, cachedAt: string) {
-    try {
-      const timestamp = new Date(cachedAt).getTime()
-      localStorage.setItem(LS_WEATHER, JSON.stringify({
-        ...data,
-        _cachedAt: Number.isFinite(timestamp) ? timestamp : Date.now(),
-      }))
-    } catch { /* ignore */ }
+  function saveCachedWeather(data: CachedWeather) {
+    try { localStorage.setItem(LS_WEATHER, JSON.stringify(data)) } catch { /* ignore */ }
   }
 
   // ===== API 调用 =====
@@ -181,7 +177,8 @@ export function useWeatherVisitor() {
     if (
       !data?.success
       || !data.location?.city
-      || !data.now?.text
+      || typeof data.now?.text !== 'string'
+      || !data.now.text.trim()
       || !Number.isFinite(data.now?.code)
       || !Number.isFinite(data.now?.temperature)
       || !data.tomorrow?.date
@@ -190,6 +187,7 @@ export function useWeatherVisitor() {
       || !Number.isFinite(data.tomorrow?.low)
       || !Number.isFinite(data.tomorrow?.high)
       || !data.cached_at
+      || !Number.isFinite(Date.parse(data.cached_at))
     ) {
       throw new Error('天气接口返回了无效数据')
     }
@@ -197,10 +195,10 @@ export function useWeatherVisitor() {
 
   async function fetchWeatherBundle(): Promise<{
     location: LocationData
-    weather: WeatherData
-    cachedAt: string
+    weather: CachedWeather
   }> {
     const resp = await fetch('/api/weather', {
+      credentials: 'omit',
       signal: AbortSignal.timeout(10_000),
     })
     if (!resp.ok) throw new WeatherHttpError(resp.status)
@@ -218,6 +216,8 @@ export function useWeatherVisitor() {
         source: 'seniverse-ip',
       },
       weather: {
+        _cachedAt: Date.parse(data.cached_at),
+        _stale: data.stale === true,
         icon: seniverseCodeToIcon(code),
         temp: data.now.temperature,
         desc: data.now.text,
@@ -231,36 +231,27 @@ export function useWeatherVisitor() {
           weatherCode: tomorrowCode,
         },
       },
-      cachedAt: data.cached_at,
     }
   }
 
   // ===== 初始化 =====
   async function ensureLoaded(): Promise<void> {
-    // 本次页面会话已经拿到可用天气（包括故障时保留的陈旧值）后不重复打接口。
-    if (_initialized && weatherData.value) return
     if (_initPromise) return _initPromise
+    if (getFreshWeatherData() || Date.now() < _retryAfter) return
 
+    // 与后端同一访客的重试窗口一致，预读失败后立即展开主页不会重复请求。
+    _retryAfter = Date.now() + 10_000
     _initPromise = (async () => {
       try {
-        if (locationData.value && weatherData.value && hasFreshWeatherCache()) {
-          console.log('[useWeatherVisitor] 使用缓存天气:', weatherData.value.desc, weatherData.value.temp + '°C')
-          return
-        }
-
-        console.log('[useWeatherVisitor] 请求安全天气聚合接口…')
         const bundle = await fetchWeatherBundle()
         locationData.value = bundle.location
         weatherData.value = bundle.weather
         saveCachedLocation(bundle.location)
-        saveCachedWeather(bundle.weather, bundle.cachedAt)
-        console.log('[useWeatherVisitor] 位置结果:', bundle.location.city)
-        console.log('[useWeatherVisitor] 天气结果:', bundle.weather)
+        saveCachedWeather(bundle.weather)
       } catch (e) {
         // 保留最多 6 小时的旧天气。后端也会在心知短暂故障时返回陈旧缓存。
         console.warn('[useWeatherVisitor] 获取失败:', e)
       } finally {
-        _initialized = true
         _initPromise = null
       }
     })()
@@ -341,6 +332,7 @@ export function useWeatherVisitor() {
     ensureLoaded,
     hasLocationChanged,
     getWeatherData,
+    getFreshWeatherData,
     getLocationData,
     pickWeatherLine,
     pickLocationChangeLine,

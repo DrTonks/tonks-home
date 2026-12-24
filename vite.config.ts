@@ -1,17 +1,43 @@
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import searchPlugin from './scripts/search-artifacts.mjs'
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   // 从环境变量读取后端地址，避免 IP 硬编码进公开仓库
   const apiTarget = process.env.VITE_API_TARGET || env.VITE_API_TARGET || 'http://localhost:9010'
   const articleIndexTarget = process.env.VITE_ARTICLE_INDEX_TARGET || env.VITE_ARTICLE_INDEX_TARGET || 'https://blog.tonks.top'
 
+  // Keep the voice manifest out of the initial page. Only the lazy player imports it.
+  const clips: Record<string, string> = {}
+  const audio = new Map<string, Buffer>()
+  if (command === 'build' && env.VITE_WELCOME_VOICE !== 'false') {
+    const dir = new URL('./src/assets/welcome-voice/', import.meta.url)
+    const cues: string[] = JSON.parse(readFileSync(new URL('cues.json', dir), 'utf8'))
+    for (const cue of cues) {
+      const mp3 = readFileSync(new URL(cue + '.mp3', dir))
+      const track = readFileSync(new URL(cue + '.bin', dir))
+      if (!mp3.length || !track.length) throw new Error('Incomplete welcome audio: ' + cue)
+      const hash = createHash('sha256').update(mp3).digest('hex').slice(0, 12)
+      const file = 'assets/welcome-voice/' + cue + '-' + hash + '.mp3'
+      clips[cue + '.mp3'] = '/' + file
+      clips[cue + '.bin'] = 'data:application/octet-stream;base64,' + track.toString('base64')
+      audio.set(file, mp3)
+    }
+  }
   return {
-    plugins: [vue(), searchPlugin()],
+    define: { 'import.meta.env.WELCOME_CLIPS': JSON.stringify(clips) },
+    plugins: [vue(), searchPlugin(), {
+      name: 'welcome-recordings',
+      apply: 'build',
+      generateBundle() {
+        for (const [fileName, source] of audio) this.emitFile({ type: 'asset', fileName, source })
+      },
+    }],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

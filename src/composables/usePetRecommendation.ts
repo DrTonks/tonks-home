@@ -1,5 +1,5 @@
-import { computed, ref, watch } from 'vue'
-import { recommendationCategoryForQuestion, submitRecommendation } from '@/api/recommendations'
+import { getCurrentScope, ref, watchSyncEffect } from 'vue'
+import { recommendationCategoryForQuestion, submitRecommendation, type RecommendationCategory } from '@/api/recommendations'
 
 export function usePetRecommendation(
   getQuestionId: () => string | undefined,
@@ -8,10 +8,22 @@ export function usePetRecommendation(
   continueWithAnswer: (answer: string, recommended: boolean) => void,
 ) {
   const state = ref<'idle' | 'sending' | 'error'>('idle')
-  const category = computed(() => recommendationCategoryForQuestion(getQuestionId()))
+  const category = ref<RecommendationCategory | null>(null)
+  const scope = getCurrentScope()
+  let session = 0
+
+  // Run synchronously on every question replacement, even when the same ID
+  // is reopened before Vue's next render. The save can finish independently.
+  watchSyncEffect(() => {
+    category.value = recommendationCategoryForQuestion(getQuestionId())
+    session++
+    state.value = 'idle'
+  })
 
   async function recommend(answer: string): Promise<void> {
-    if (!category.value || state.value === 'sending') return
+    if (scope?.active === false || !category.value || state.value === 'sending') return
+    const started = session
+    const current = () => scope?.active !== false && session === started
     state.value = 'sending'
     try {
       const userName = getUserName()?.trim()
@@ -22,17 +34,16 @@ export function usePetRecommendation(
         ...(userName ? { user_name: userName } : {}),
         ...(city ? { city } : {}),
       })
-      state.value = 'idle'
-      continueWithAnswer(answer, true)
     } catch (error) {
+      if (!current()) return
       console.warn('[recommendations] submit failed', error)
       state.value = 'error'
+      return
     }
-  }
-
-  watch(getQuestionId, () => {
+    if (!current()) return
     state.value = 'idle'
-  })
+    continueWithAnswer(answer, true)
+  }
 
   return { category, state, recommend }
 }
