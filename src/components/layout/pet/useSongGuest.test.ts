@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { effectScope, nextTick } from 'vue'
+import { useMusicStore } from '@/stores/music'
+import { usePetEnvStore } from '@/stores/petEnv'
+import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
+import { useSongGuest } from './useSongGuest'
+
+const filename = 'ECLIPSE_4a41e344.mp3'
+const hello = '......这首歌我也会唱哦！'
+let scope: ReturnType<typeof effectScope>
+beforeEach(() => {
+  vi.useFakeTimers()
+  setActivePinia(createPinia())
+  scope = effectScope()
+})
+afterEach(() => {
+  scope.stop()
+  useAudioAnalyzer().audioEl.value = null
+  vi.useRealTimers()
+})
+
+function mount() {
+  const store = useMusicStore()
+  const env = usePetEnvStore()
+  store.songs = [
+    { filename, title: 'Eclipse', artist: 'Aimer' },
+    { filename: 'another.mp3', title: 'Eclipse', artist: 'Aimer' },
+  ]
+  store.currentIndex = 0
+  const { guest, greeting } = scope.run(useSongGuest)!
+  return { store, env, guest, greeting }
+}
+
+it('only offers a registered original once and keeps the original audio & resident selection', async () => {
+  const { store, env, guest, greeting } = mount()
+  expect(guest.value).toBe(false)
+  store.play(1)
+  await nextTick()
+  expect(guest.value).toBe(false)
+  store.play(0)
+  await nextTick()
+  expect(guest.value).toBe(true)
+  expect(greeting.value).toBe(hello)
+  expect(env.listeningToNichika).toBe(true)
+  expect(env.activePetType).toBe('static')
+  expect(store.currentPerformance).toBeUndefined()
+  vi.advanceTimersByTime(7600)
+  expect(guest.value).toBe(false)
+  expect(env.listeningToNichika).toBe(false)
+  store.togglePlay()
+  await nextTick()
+  store.togglePlay()
+  await nextTick()
+  expect(guest.value).toBe(false)
+})
+
+it('invites on a cross-track original pick, but respects dismissing the same offer', async () => {
+  const { store, guest } = mount()
+  store.play(1)
+  await nextTick()
+  store.selectPerformance(filename, undefined)
+  await nextTick()
+  expect(guest.value).toBe(true)
+  store.selectPerformance(filename, undefined)
+  await nextTick()
+  expect(guest.value).toBe(false)
+})
+
+it('waits for play while paused, accepts a repeat pick, returns on resume and leaves at the end', async () => {
+  const { store, guest, greeting } = mount()
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  expect(store.isPlaying).toBe(false)
+  expect(guest.value).toBe(true)
+  vi.advanceTimersByTime(11999)
+  expect(greeting.value).toBe('')
+  expect(guest.value).toBe(true)
+  vi.advanceTimersByTime(1)
+  expect(guest.value).toBe(false)
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  vi.advanceTimersByTime(12001)
+  expect(guest.value).toBe(false)
+  store.togglePlay()
+  await nextTick()
+  vi.advanceTimersByTime(180000)
+  expect(guest.value).toBe(true)
+  store.togglePlay()
+  await nextTick()
+  vi.advanceTimersByTime(12000)
+  expect(guest.value).toBe(false)
+  store.togglePlay()
+  await nextTick()
+  expect(guest.value).toBe(true)
+  useAudioAnalyzer().audioEl.value = { ended: true } as HTMLAudioElement
+  store.isPlaying = false
+  await nextTick()
+  expect(guest.value).toBe(false)
+})
+
+it('cancels the offer deadline on selection, yields to the original on rollback and leaves on next', async () => {
+  const { store, env, guest } = mount()
+  store.play(0)
+  await nextTick()
+  vi.advanceTimersByTime(6000)
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  vi.advanceTimersByTime(15000)
+  expect(guest.value).toBe(true)
+  store.selectPerformance(filename, undefined)
+  await nextTick()
+  expect(env.listeningToNichika).toBe(false)
+  expect(guest.value).toBe(false)
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  store.next()
+  await nextTick()
+  expect(guest.value).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('shares the greeting with resident Nichika and releases pending timers on collapse', async () => {
+  const { store, env, guest, greeting } = mount()
+  env.activePetType = 'nichika'
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  expect(guest.value).toBe(false)
+  expect(greeting.value).toBe(hello)
+  env.activePetType = 'live2d'
+  expect(guest.value).toBe(true)
+  scope.stop()
+  expect(guest.value).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})

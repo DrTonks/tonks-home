@@ -45,6 +45,12 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   const musicStore = useMusicStore()
   const isMusicPlaying = computed(() => musicStore.isPlaying)
 
+  // An invitation on the original is temporary. A selected Nichika recording
+  // always owns the vocal, even while her guest renderer is loading.
+  const nichikaOnStage = ref(false)
+  const listeningToNichika = computed(() => musicStore.currentPerformance?.id === 'nichika' ||
+    (activePetType.value !== 'nichika' && nichikaOnStage.value))
+
   /** 检查是否允许切换（暴怒中拒绝） */
   function canSwitch(): boolean {
     return !isRageActive.value
@@ -62,6 +68,8 @@ export const usePetEnvStore = defineStore('petEnv', () => {
     isLive2DError,
     isQuestionActive,
     isMusicPlaying,
+    nichikaOnStage,
+    listeningToNichika,
     canSwitch,
   }
 })

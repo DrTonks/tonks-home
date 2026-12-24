@@ -144,6 +144,7 @@ function pick(arr: string[]): string {
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
 function canDailyTalk(inPanel = false): boolean {
   return (
+    !petEnv.nichikaOnStage &&
     !phoneVisible.value &&
     !state.singingState.value &&
     !state.walking.value &&
@@ -168,7 +169,7 @@ function canEmotionTalk(): boolean {
 
 // 进页面按时段问候
 function greet() {
-  if (phoneVisible.value) return
+  if (phoneVisible.value || petEnv.nichikaOnStage) return
   const h = new Date().getHours()
   const slot =
     h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -858,7 +859,7 @@ onMounted(async () => {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (phoneVisible.value) return
+        if (phoneVisible.value || petEnv.nichikaOnStage) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(
             (dialogue as Record<string, unknown>).location_change as string[],

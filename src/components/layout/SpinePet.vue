@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { MessageBox, Microphone, Sunny, Notebook, Setting } from '@element-plus/icons-vue'
 import { useMusicStore } from '@/stores/music'
+import { performancesFor } from '@/lib/performances'
 import { checkOccasion, markOffered, type Occasion } from './pet/phone/occasions'
 import type { Mode } from './pet/phone/usePhone'
 import { Shirt, ArrowLeftRight, MessagesSquare, Video } from 'lucide-vue-next'
@@ -31,6 +32,7 @@ import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
 import { nichikaLayout } from './pet/nichikaSize'
 
+const props = defineProps<{ songGreeting?: string }>()
 const petEnv = usePetEnvStore()
 const emit = defineEmits<{ balances: [] }>()
 const admin = useAdminStore()
@@ -98,6 +100,7 @@ const root = ref<HTMLElement>()
 const crossing = ref(false)
 const greeting = ref(false)
 const horizontal = ref(1)
+let positionedByVisitor = false
 const viewport = ref({ w: innerWidth, h: innerHeight })
 const panelWidth = ref(0)
 const pos = computed(() => nichikaLayout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value))
@@ -133,12 +136,16 @@ const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
 const { singing, mouth } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value || (bubble.visible.value && !bubble.isMusicMode()))
+// Overlay only the caption. The live mouth track and LRC keep advancing.
+const songHello = computed(() => props.songGreeting && active.value && !phone.value &&
+  !asking.value && !wardrobe.value && !forecast.value && !muted.value &&
+  (!bubble.visible.value || bubble.isMusicMode()) ? props.songGreeting : '')
 const memory = usePetMemory()
 const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const busy = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value || !active.value || hidden.value || singing.value || dragging.value || asking.value || menu.value
+const busy = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value || !active.value || hidden.value || !!songHello.value || singing.value || dragging.value || asking.value || menu.value
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
 usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value })
@@ -146,6 +153,7 @@ const inviting = useRecordInvitation({
   music, bubble, panel: () => petEnv.dialogPanel,
   busy: () => busy() || notebook.value || debug.value || inbox.value || (!actor.value && !(still.value && previewReady.value)),
 })
+const aboveHead = computed(() => inviting.value || (!!songHello.value && petEnv.dialogActive))
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
 let chatter = 0
 let speechEnd = 0
@@ -318,8 +326,21 @@ async function changeSide() {
   crossing.value = false
 }
 
-watch(() => !!actor.value || (still.value && previewReady.value), shown => {
-  if (shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value) enter(1)
+// Keep the singer selector reachable. Once the visitor drags or uses the
+// side command, their placement wins for the rest of this mount.
+const portraitReady = computed(() => !!actor.value || (still.value && previewReady.value))
+watch(() => {
+  const song = music.originalSong
+  return !!song && performancesFor(song.filename).some(take => take.id === 'nichika') &&
+    !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value && !menu.value
+}, avoidPlayer => {
+  if (!avoidPlayer || positionedByVisitor || horizontal.value < .5) return
+  if (portraitReady.value) void changeSide()
+  else horizontal.value = 0
+}, { immediate: true })
+watch(portraitReady, shown => {
+  if (shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value)
+    enter(horizontal.value < .5 ? -1 : 1)
 }, { once: true, flush: 'post' })
 watch([hidden, active, reduced, () => petEnv.dialogActive, phone, wardrobe], () => {
   if (hidden.value || !active.value || reduced.value || petEnv.dialogActive || phone.value || wardrobe.value) cancelMovement()
@@ -328,7 +349,10 @@ watch([hidden, active, reduced, () => petEnv.dialogActive, phone, wardrobe], () 
 const items = computed(() => [
   { label: '打开衣橱', icon: Shirt, action: openWardrobe, disabled: asking.value || loading.value || (!actor.value && !reduced.value && !still.value) },
   { label: horizontal.value >= .5 ? '移到左侧' : '移到右侧', icon: ArrowLeftRight,
-    action: changeSide },
+    action: () => {
+      positionedByVisitor = true
+      void changeSide()
+    } },
   ...(connectEnabled && admin.isLoggedIn ? [
     { label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled: asking.value },
     { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled: asking.value },
@@ -361,6 +385,7 @@ function move(e: PointerEvent) {
   if (!pointer || e.pointerId !== pointer.id) return
   const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y
   if (!dragging.value && Math.hypot(dx, dy) < 5) return
+  positionedByVisitor = true
   dragging.value = true
   horizontal.value = Math.max(0, Math.min(1, (pointer.left + dx) / Math.max(1, innerWidth - W.value)))
 }
@@ -419,22 +444,27 @@ async function prepare(explicit = false) {
   }
 }
 
-watch([actor, singing, asking, bubble.mode, bubble.visible, bubble.text, phone, greeting], () => {
-  clearTimeout(speechEnd)
-  const model = actor.value
-  if (!model || phone.value) return
-  model.setVocalTrack(singing.value ? mouth : undefined, singing.value ? 'song' : 'speech')
-  const speaking = bubble.visible.value && bubble.mode.value === 'typing'
-  if (singing.value) model.pose('smile3', 'smile')
-  else if (asking.value || (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value))) model.pose('think1', 'wait')
-  else if (speaking) {
-    if (surprised) model.pose('surp1', 'surp')
-    else model.pose('smile1', 'smile')
-    surprised = false
-    model.speaking(true)
-    speechEnd = window.setTimeout(() => model.speaking(false), Math.min(6200, 200 + bubble.text.value.length * 90))
-  } else if (greeting.value) model.pose('smile1', 'smile')
-  else model.pose('wait', 'wait')
+watch([actor, singing, phone, asking, bubble.mode, bubble.visible, bubble.text, greeting, songHello],
+  ([model, vocal, call], [previous, wasVocal, wasCalling]) => {
+    if (vocal && wasVocal && previous === model && !call && !wasCalling) return
+    clearTimeout(speechEnd)
+    if (!model || call) return
+    model.setVocalTrack(singing.value ? mouth : undefined, singing.value ? 'song' : 'speech')
+    const speaking = bubble.visible.value && bubble.mode.value === 'typing'
+    if (singing.value) model.pose('smile3', 'smile')
+    else if (asking.value || (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value))) model.pose('think1', 'wait')
+    else if (songHello.value) {
+      model.pose('smile1', 'smile')
+      model.speaking(true)
+      speechEnd = window.setTimeout(() => model.speaking(false), 1650)
+    } else if (speaking) {
+      if (surprised) model.pose('surp1', 'surp')
+      else model.pose('smile1', 'smile')
+      surprised = false
+      model.speaking(true)
+      speechEnd = window.setTimeout(() => model.speaking(false), Math.min(6200, 200 + bubble.text.value.length * 90))
+    } else if (greeting.value) model.pose('smile1', 'smile')
+    else model.pose('wait', 'wait')
 })
 watch([actor, hidden, reduced, active], () => {
   actor.value?.play(active.value && !hidden.value && !reduced.value)
@@ -507,7 +537,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="fixed nichika-pet select-none" :class="{ 'pet-collapsing': petEnv.isCollapsing, dragging, crossing, inviting }"
+  <div ref="root" class="fixed nichika-pet select-none" :class="{ 'pet-collapsing': petEnv.isCollapsing, dragging, crossing, inviting: aboveHead }"
     :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px' }">
     <button v-if="unavailable" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
       @click="petEnv.activePetType = 'static'">日花加载失败，切回普瑞赛斯</button>
@@ -526,10 +556,11 @@ onBeforeUnmount(() => {
         </Teleport>
       </div>
     </button>
-    <SpeechBubble :visible="bubble.visible.value" :mode="bubble.mode.value" :text="bubble.text.value"
+    <SpeechBubble :visible="!!songHello || bubble.visible.value" :mode="songHello ? 'typing' : bubble.mode.value"
+      :text="songHello || bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
       :emoji-label="bubble.emojiLabel.value" :placement="placement"
-      :vertical-offset="H * (1 - .88 * scale)" :horizontal-offset="inviting ? W - 6 : W * (1 - .9 * scale)" />
+      :vertical-offset="H * (1 - .88 * scale)" :horizontal-offset="aboveHead ? W - 6 : W * (1 - .9 * scale)" />
     <QuestionBubble :visible="asking && !!question" :question-text="question?.personas.nichika ?? ''"
       :input-type="question?.inputType" :choices="question?.choices ?? []" :placeholder="question?.placeholder"
       :icon-name="question?.icon" :max-length="question?.maxLength" :permanent-reject="question?.allowPermanentReject"

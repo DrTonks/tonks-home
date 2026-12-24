@@ -76,12 +76,13 @@ function frame(ms: number) {
 async function mountPet() {
   const store = useMusicStore()
   let state!: ReturnType<typeof createPetState>
+  let singing!: ReturnType<typeof usePetSinging>
   let walk!: ReturnType<typeof usePetWalk>
   let auto!: ReturnType<typeof usePetAutonomy>
   const app = host.createApp({
     setup() {
       state = createPetState()
-      const singing = usePetSinging(state, vi.fn())
+      singing = usePetSinging(state, vi.fn())
       onBeforeUnmount(singing.stopAllSinging)
       const bubble = useSpeechBubble()
       const lyrics = usePetLyrics(state, bubble)
@@ -112,8 +113,59 @@ async function mountPet() {
     Object.assign(audioEl.value!, { paused: true })
     await nextTick()
   }
-  return { state, auto, stroll, pause, store }
+  return { state, auto, stroll, pause, store, singing }
 }
+
+describe('listening to Nichika', () => {
+  it('puts the microphone away during a walk and resumes on the same signal', async () => {
+    const env = usePetEnvStore()
+    const { state, stroll, singing } = await mountPet()
+    await stroll()
+    env.nichikaOnStage = true
+    await nextTick()
+    frame(1600)
+    singing.tryResumeSinging()
+    frame(400)
+    expect(state.singingState.value).toBeNull()
+    expect(state.showFrame.value).toBe(FRAMES.idle)
+    expect(state.singingNotes.value.length).toBeGreaterThan(0)
+    expect(frames.size).toBe(0)
+    env.nichikaOnStage = false
+    await nextTick()
+    frame(310)
+    expect(state.showFrame.value).toBe(FRAMES['singing-1'])
+    expect(getLyrics).toHaveBeenCalledOnce()
+  })
+
+  it('never requests lyrics while listening and stops emitting on hide, pause and unmount', async () => {
+    const filename = 'ECLIPSE_4a41e344.mp3'
+    const music = useMusicStore()
+    music.songs[0]!.filename = filename
+    music.selectPerformance(filename, 'nichika')
+    const { state, pause, store } = await mountPet()
+    expect(state.singingNotes.value.length).toBeGreaterThan(0)
+    expect(state.singingState.value).toBeNull()
+    expect(getLyrics).not.toHaveBeenCalled()
+    Object.assign(document, { hidden: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    frame(5000)
+    expect(state.singingNotes.value).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    Object.assign(document, { hidden: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(state.singingNotes.value.length).toBeGreaterThan(0)
+    await pause()
+    frame(5000)
+    expect(state.singingNotes.value).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    store.isPlaying = hasSignal.value = true
+    await nextTick()
+    expect(state.singingNotes.value.length).toBeGreaterThan(0)
+    unmount?.()
+    unmount = undefined
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
 
 describe('singing across an interlude walk', () => {
   it('keeps the microphone and stays seated through an instrumental break', async () => {

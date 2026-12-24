@@ -222,12 +222,16 @@ function onLoadedMetadata() {
 }
 function onEnded() {
   if (pendingSeek !== undefined || !audio.value?.readyState) return
-  if (store.repeatMode === 'one') {
-    if (audio.value) {
-      audio.value.currentTime = 0
-      onTimeUpdate()
-      audio.value.play()
-    }
+  // With only one track, next() leaves the source unchanged. Replay it
+  // explicitly so the guest can't keep singing over a stopped player.
+  const single = store.songs.length === 1 && (store.repeatMode === 'all' || store.shuffleMode === 'on')
+  if (store.repeatMode === 'one' || single) {
+    const revision = playbackRevision
+    audio.value.currentTime = 0
+    onTimeUpdate()
+    audio.value.play().catch(() => {
+      if (revision === playbackRevision) store.isPlaying = false
+    })
   } else if (
     store.repeatMode === 'all' ||
     store.currentIndex < store.songs.length - 1 ||
@@ -282,7 +286,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
         {{ store.currentSong?.title || (store.isEmpty ? '暂无歌曲' : '未播放') }}
       </p>
       <span v-if="store.playbackNotice" role="status" class="text-xs">{{ store.playbackNotice }}</span>
-      <SingerSwitch v-else-if="hasSingers && store.originalSong" :song="store.originalSong" />
+      <SingerSwitch v-else-if="hasSingers && store.originalSong" :song="store.originalSong" player />
       <p v-else class="font-heavy text-[11px] text-brand-mint-deep tracking-wider line-clamp-1">
         {{ store.currentSong?.artist || '—' }}
       </p>

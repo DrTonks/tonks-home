@@ -14,6 +14,7 @@ import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { getLyrics, type MusicFile } from '@/api/music'
 import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
+import { useResidentSinging } from '../useResidentSinging'
 import type { SpeechBubbleApi } from '../useSpeechBubble'
 
 const HEAD_SWAY_SPEED = 0.002
@@ -46,6 +47,12 @@ export function useLive2DSinging(
   let singingRafId: number | null = null
   let noteSpawnTimer: ReturnType<typeof setTimeout> | null = null
   let lastTickTime = 0
+
+  const canSing = useResidentSinging(
+    hasSignal, startSinging,
+    () => { if (ticking) stopSinging() },
+    () => !!modelRef.value, onSpawnNotes,
+  )
 
   // LRC 歌词
   let lyrics: LyricLine[] = []
@@ -184,7 +191,7 @@ export function useLive2DSinging(
       () => store.currentSong?.lipSyncVersion ?? null,
     ],
     ([fname, withLyrics, version]) => {
-      if (!ticking) return
+      if (!ticking || !canSing.value) return
       if (fname !== loadedFor || withLyrics !== loadedWithLyrics) {
         clearIntro()
         bubble.hide()
@@ -200,7 +207,7 @@ export function useLive2DSinging(
   // ===== 唱歌启停 =====
   async function startSinging() {
     // 重入防护：已在唱歌状态则忽略
-    if (ticking) return
+    if (ticking || !canSing.value) return
 
     const model = modelRef.value
     if (!model) return
@@ -253,15 +260,6 @@ export function useLive2DSinging(
     onSingingExit()
   }
 
-  watch(() => store.isPlaying, (playing) => {
-    if (!playing && ticking) stopSinging()
-  }, { immediate: true })
-
-  watch(hasSignal, (active) => {
-    // C3：模型未加载完时忽略信号，checkSingingEnv 在 onMounted 中兜底
-    if (store.isPlaying && active && modelRef.value) startSinging()
-  })
-
   onScopeDispose(() => {
     ticking = false
     unbindMouth?.()
@@ -271,5 +269,5 @@ export function useLive2DSinging(
     if (eyeSwitchTimer) { clearInterval(eyeSwitchTimer); eyeSwitchTimer = null }
     if (noteSpawnTimer) { clearTimeout(noteSpawnTimer); noteSpawnTimer = null }
   })
-  return { startSinging, stopSinging, isSinging, tryResumeSinging: startSinging }
+  return { canSing, startSinging, stopSinging, isSinging, tryResumeSinging: startSinging }
 }

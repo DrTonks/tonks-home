@@ -1,9 +1,10 @@
 /**
  * 桌宠唱歌状态机 + 音符特效
  */
-import { watch, onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
+import { useResidentSinging } from './useResidentSinging'
 import { type PetState, type Singing, W, FRAMES, NOTE_SYMBOLS } from './state'
 
 const SINGING_TRANSITIONS: Record<Singing, { next: Singing; prob: number }[]> = {
@@ -72,7 +73,7 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
   }
 
   function startSinging() {
-    if (state.mood.value === 'threat') return
+    if (!canSing.value || state.mood.value === 'threat') return
     c.musicStopped = false
     if (state.singingState.value) return  // 已在唱歌，防并发
     // 清日常计时器 + 关 blink 锁
@@ -163,15 +164,11 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     }
   }
 
-  watch(() => store.isPlaying, (playing) => {
-    if (state.rageActive.value) return
-    if (!playing) handleMusicStop()
-  }, { immediate: true })
-
-  watch(hasSignal, (active) => {
-    if (!store.isPlaying || state.rageActive.value) return
-    if (active) startSinging()
-  })
+  const canSing = useResidentSinging(
+    hasSignal, tryResumeSinging,
+    () => { if (!state.rageActive.value) handleMusicStop() },
+    () => !state.rageActive.value, spawnSingingNotes,
+  )
   onMounted(() => {
     if (hasSignal.value) tryResumeSinging()
   })

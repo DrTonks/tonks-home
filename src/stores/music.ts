@@ -29,6 +29,8 @@ export const useMusicStore = defineStore('music', () => {
   // Keep the queue keyed by the uploaded original. Changing singers never
   // duplicates a track or changes the filename used for lyrics/admin actions.
   const choices = ref(new Map<string, string>())
+  // Re-selecting a paused singer should also invite them back after a timeout.
+  const singerSelection = ref(0)
   const playbackNotice = ref('')
   const originalSong = computed<MusicFile | null>(() =>
     currentIndex.value >= 0 && currentIndex.value < songs.value.length
@@ -57,7 +59,7 @@ export const useMusicStore = defineStore('music', () => {
     if (!song || !take) return song
     return {
       ...song,
-      artist: take.artist + ' · AI 翻唱',
+      artist: take.artist,
       hasCover: true,
       coverUrl: take.coverUrl,
       hasLipSync: true,
@@ -70,6 +72,7 @@ export const useMusicStore = defineStore('music', () => {
     if (idx < 0 || (id !== undefined && !performancesFor(filename).some(item => item.id === id))) return
     if (id === undefined) choices.value.delete(filename)
     else choices.value.set(filename, id)
+    singerSelection.value++
     if (idx !== currentIndex.value) play(idx)
   }
 
@@ -220,6 +223,7 @@ export const useMusicStore = defineStore('music', () => {
     currentStreamUrl,
     performanceFor,
     selectPerformance,
+    singerSelection,
     isPlaying,
     currentTime,
     duration,

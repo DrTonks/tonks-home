@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 桌宠切换编排器
- * - 只挂载当前角色，日花的组件和模型按需加载
+ * - 常驻角色只有一位，日花可以按歌曲临时出场
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
@@ -10,11 +10,19 @@ import { useAdminStore } from '@/stores/admin'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
+import { useSongGuest } from './pet/useSongGuest'
+import SongGuest from './pet/NichikaSongGuest.vue'
 
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
 const admin = useAdminStore()
+const { guest, greeting } = useSongGuest()
+// Keep the same canvas during the slide out, even if playback resumes halfway.
+const guestMounted = ref(guest.value)
+watch(guest, show => {
+  if (show || petEnv.activePetType === 'nichika') guestMounted.value = show
+})
 // Keep the dialog chunk out of the initial download, even for administrators.
 const BalanceDialog = defineAsyncComponent(() => import('./pet/BalanceDialog.vue'))
 const balancesOpen = ref<boolean>()
@@ -85,6 +93,8 @@ function onRage() { emit('rage') }
 
 <template>
   <div data-pet-layer :class="{ foreground: petEnv.dialogActive }">
+    <SongGuest v-if="guestMounted && petEnv.activePetType !== 'nichika'"
+      :visible="guest" :greeting="greeting" @departed="guestMounted = guest" />
     <Transition name="pet-fade">
       <DesktopPet
         v-if="petEnv.activePetType === 'static'"
@@ -99,7 +109,7 @@ function onRage() { emit('rage') }
       <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" @balances="showBalances" />
     </Transition>
     <Transition name="pet-fade">
-      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" @balances="showBalances" />
+      <SpinePet v-if="petEnv.activePetType === 'nichika'" ref="spinePetRef" :song-greeting="greeting" @balances="showBalances" />
     </Transition>
   </div>
   <BalanceDialog v-if="admin.isLoggedIn && balancesOpen !== undefined" v-model:open="balancesOpen" />

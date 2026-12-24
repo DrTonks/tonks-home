@@ -26,7 +26,7 @@ it('keeps recordings tied to the original including after reorder, never to a na
   expect(store.isPlaying).toBe(true)
   expect(store.songs[0]).toEqual(song)
   expect(store.currentSong?.filename).toBe(song.filename)
-  expect(store.currentSong?.artist).toContain('七草日花')
+  expect(store.currentSong?.artist).toBe('七草日花')
   expect(store.firstAlternateTitle).toBeUndefined()
   vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [other, song] })
   await store.fetchList()

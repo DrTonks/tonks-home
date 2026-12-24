@@ -520,14 +520,15 @@ onMounted(async () => {
   // 道具初始状态由 propsEnabled 控制，不在此强制开启
   emotion.initIdleTimers()
   interaction.startMouseTracking()
-  emotion.checkSingingEnv(petEnv.isMusicPlaying)
-  // B5: 挂载时若音乐已在播放且音频有信号，显式启动唱歌
-  if (petEnv.isMusicPlaying) singing.startSinging()
+  // 模型加载期间可能已交棒给日花，挂载时也要遵守当前演唱归属。
+  emotion.checkSingingEnv(singing.canSing.value)
+  if (singing.canSing.value) singing.startSinging()
 
   // 特殊日期检测（生日等）— U酱的活泼庆祝文案
   const isSpecialDay = specialDate.checkToday(bubble, '生日快乐！！！U酱给你准备了惊喜哦~🎂🎉')
 
   const l2dGreet = () => {
+    if (petEnv.nichikaOnStage) return
     const h = new Date().getHours()
     const slot =
       h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -564,6 +565,7 @@ onMounted(async () => {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
+        if (petEnv.nichikaOnStage) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(dl.location_change as string[])
           if (line) bubble.say(line, true)
@@ -575,7 +577,7 @@ onMounted(async () => {
   }
 
   idleTalkTimer = setInterval(async () => {
-    if (document.hidden) return
+    if (document.hidden || petEnv.nichikaOnStage) return
     // B12: 唱歌或其它气泡显示时跳过闲聊
     if (
       state.mood.value !== 'idle' ||
@@ -613,7 +615,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
-    if (document.hidden || petEnv.dialogActive) return
+    if (document.hidden || petEnv.dialogActive || petEnv.nichikaOnStage) return
     if (!questions.canAskNow()) return
     if (
       singing.isSinging.value ||

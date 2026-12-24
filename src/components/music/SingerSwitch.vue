@@ -1,30 +1,36 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { MusicFile } from '@/api/music'
+import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { performancesFor } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 
-const props = defineProps<{ song: MusicFile }>()
+const props = defineProps<{ song: MusicFile; player?: boolean }>()
 const music = useMusicStore()
 const selected = computed(() => music.performanceFor(props.song.filename))
 </script>
 
 <template>
-  <span class="singers" role="group" :aria-label="`《${song.title}》切换歌手`">
+  <span class="singers" :class="{ player }" role="group" :aria-label="`《${song.title}》切换歌手`">
     <button
       type="button"
       :aria-pressed="!selected"
       :aria-label="`切换到${song.artist}原唱`"
       @click.stop="music.selectPerformance(song.filename, undefined)"
     >{{ song.artist || '原唱' }}</button>
-    <button
-      v-for="take in performancesFor(song.filename)"
-      :key="take.id"
-      type="button"
-      :aria-pressed="selected?.id === take.id"
-      :aria-label="`切换到${take.artist} AI 翻唱`"
-      @click.stop="music.selectPerformance(song.filename, take.id)"
-    >{{ take.artist }}<small>AI</small></button>
+    <TooltipProvider>
+      <Tooltip v-for="take in performancesFor(song.filename)" :key="take.id" :disabled="!player">
+        <TooltipTrigger as-child>
+          <button
+            type="button"
+            :aria-pressed="selected?.id === take.id"
+            :aria-label="`切换到${take.artist} AI 翻唱`"
+            @click.stop="music.selectPerformance(song.filename, take.id)"
+          >{{ take.artist }}<small v-if="!player">AI</small></button>
+        </TooltipTrigger>
+        <TooltipContent v-if="player" side="top" :side-offset="30">AI 翻唱，非本人演唱</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   </span>
 </template>
 
@@ -62,6 +68,27 @@ button[aria-pressed="true"] {
   color: var(--singer-accent, hsl(var(--color-sky-deep)));
   background: var(--paper, hsl(var(--background) / 85%));
   box-shadow: 0 1px 3px #130d0721;
+}
+/* The compact player uses the secondary artist tone, not the title accent. */
+.player {
+  --singer-accent: color-mix(in srgb, hsl(var(--color-mint-deep)) 70%, hsl(var(--foreground)));
+  color: hsl(var(--muted-foreground));
+  background: color-mix(in srgb, var(--singer-accent) 9%, hsl(var(--background) / 45%));
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .04em;
+}
+:is(.dark) .player {
+  --singer-accent: color-mix(in srgb, hsl(var(--color-mint-deep)) 18%, hsl(var(--foreground)));
+}
+.player button {
+  border-radius: inherit;
+  padding-inline: 10px;
+}
+.player button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: 0 1px 3px hsl(var(--foreground) / 10%);
 }
 small {
   font: 600 9px/1.2 system-ui;

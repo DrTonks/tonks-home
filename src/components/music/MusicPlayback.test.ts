@@ -3,6 +3,7 @@ import { createRenderer, effectScope, nextTick, ref, shallowRef, ssrContextKey }
 import { createPinia, setActivePinia } from 'pinia'
 import { getLyrics } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
+import { usePetEnvStore } from '@/stores/petEnv'
 import { useLive2DSinging } from '../layout/pet/live2d/useLive2DSinging'
 import { useSpeechBubble } from '../layout/pet/useSpeechBubble'
 import MusicControls from './MusicControls.vue'
@@ -73,6 +74,7 @@ it('keeps the record slide direction across wraps and playlist selections', () =
 async function sing() {
   let render!: () => void
   let mouth = -1
+  const spawnNotes = vi.fn()
   const internalModel = {
     on(_: string, fn: () => void) { render = fn }, off() {},
     coreModel: { setParameterValueById(id: string, value: number) {
@@ -81,12 +83,48 @@ async function sing() {
   }
   const bubble = useSpeechBubble()
   const singing = scope.run(() => useLive2DSinging(
-    shallowRef({ internalModel }), bubble, ref(false), vi.fn(), vi.fn(),
+    shallowRef({ internalModel }), bubble, ref(false), vi.fn(), vi.fn(), spawnNotes,
   ))!
   await singing.startSinging()
   await vi.advanceTimersByTimeAsync(0)
-  return { store: useMusicStore(), bubble, mouth: () => { render(); return mouth } }
+  return { store: useMusicStore(), bubble, singing, spawnNotes, mouth: () => { render(); return mouth } }
 }
+
+describe('Live2D as a listener', () => {
+  it('withdraws the microphone and lyrics, then resumes even when the signal stays high', async () => {
+    const filename = 'ECLIPSE_4a41e344.mp3'
+    useMusicStore().songs[0]!.filename = filename
+    const { singing, bubble, spawnNotes, store } = await sing()
+    expect(singing.isSinging.value).toBe(true)
+    store.selectPerformance(filename, 'nichika')
+    await nextTick()
+    expect(singing.isSinging.value).toBe(false)
+    expect(bubble.visible.value).toBe(false)
+    expect(spawnNotes).toHaveBeenCalled()
+    const beforePause = spawnNotes.mock.calls.length
+    store.isPlaying = false
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(spawnNotes).toHaveBeenCalledTimes(beforePause)
+    store.isPlaying = true
+    await nextTick()
+    expect(singing.isSinging.value).toBe(false)
+    expect(fetchTrack).toHaveBeenCalledOnce()
+    store.selectPerformance(filename, undefined)
+    await nextTick()
+    expect(singing.isSinging.value).toBe(true)
+  })
+
+  it('keeps a newly loaded model silent and drops the note timer on disposal', async () => {
+    usePetEnvStore().nichikaOnStage = true
+    const { singing, spawnNotes } = await sing()
+    expect(singing.isSinging.value).toBe(false)
+    expect(getLyrics).not.toHaveBeenCalled()
+    expect(fetchTrack).not.toHaveBeenCalled()
+    expect(spawnNotes).toHaveBeenCalled()
+    scope.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
 
 // Vitest runs Vue SFCs in SSR mode. Mount the setup hooks with a dummy
 // renderer and drive the controls directly, without a decoder or a DOM.
@@ -213,6 +251,22 @@ describe('switching performances on the current audio element', () => {
     expect(store.isPlaying).toBe(false)
     expect(store.currentPerformance?.id).toBe('nichika')
     expect(store.playbackNotice).toBe('')
+  })
+
+  it('actually restarts a one-track list and stops if a replay fails', async () => {
+    const { store, audio, player, select, metadata } = setup()
+    await select('nichika')
+    metadata()
+    audio.currentTime = 240
+    audio.play.mockClear()
+    player.onEnded()
+    expect(audio.currentTime).toBe(0)
+    expect(audio.play).toHaveBeenCalledOnce()
+    expect(store.isPlaying).toBe(true)
+    audio.play.mockRejectedValueOnce(new Error('playback blocked'))
+    player.onEnded()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.isPlaying).toBe(false)
   })
 
   it('drops pending progress on another song and leaves it alone on a reorder', async () => {
