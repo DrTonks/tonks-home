@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { MessageBox, Microphone } from '@element-plus/icons-vue'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { MessageBox, Microphone, Sunny, Notebook, Setting } from '@element-plus/icons-vue'
+import { Shirt, ArrowLeftRight } from 'lucide-vue-next'
+import { useAdminStore } from '@/stores/admin'
+import WeatherBubble from './pet/WeatherBubble.vue'
+import MemoryNotebook from './pet/MemoryNotebook.vue'
+import DevQuestionPanel from './pet/DevQuestionPanel.vue'
+import RecommendationManager from './pet/RecommendationManager.vue'
+import questionsData from '@/data/pet-questions.json'
 import ContextMenu from './ContextMenu.vue'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
@@ -10,16 +17,32 @@ import { usePanelSpeaker } from './pet/usePanelSpeaker'
 import { useIdleNews } from './pet/useIdleNews'
 import { petSwitchItems } from './pet/switchItems'
 import { usePetEnvStore } from '@/stores/petEnv'
-import { usePetQuestions } from '@/composables/usePetQuestions'
+import { usePetQuestions, type PetQuestion } from '@/composables/usePetQuestions'
 import { usePetMemory } from '@/composables/usePetMemory'
 import { usePetRecommendation } from '@/composables/usePetRecommendation'
 import { usePetQuestionResponder } from '@/composables/usePetQuestionResponder'
-import { useWeatherVisitor } from '@/composables/useWeatherVisitor'
+import { useWeatherVisitor, type WeatherData, type WeatherIcon } from '@/composables/useWeatherVisitor'
 import dialogue from '@/data/pet-dialogue-nichika.json'
-import type { WelcomeActor } from './welcome/actor'
+import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { nichikaLayout } from './pet/nichikaSize'
 
 const petEnv = usePetEnvStore()
+const admin = useAdminStore()
+const notebook = ref(false)
+const debug = ref(false)
+const inbox = ref(false)
+const forecast = ref<WeatherData | null>(null)
+const wardrobe = ref(false)
+const mirror = shallowRef<HTMLElement>()
+const outfitId = ref('')
+const Wardrobe = defineAsyncComponent({
+  loader: () => import('./pet/NichikaWardrobe.vue'),
+  onError(_error, _retry, fail) {
+    closeWardrobe()
+    say('衣橱暂时打不开，等会儿再试试吧。')
+    fail()
+  },
+})
 // The portrait ends mid-leg. Drag along the bottom and preserve the relative
 // position through resizes, including ones that occur during a dialog.
 const horizontal = ref(1)
@@ -59,7 +82,7 @@ const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const busy = () => unavailable.value || !active.value || hidden.value || singing.value || dragging.value || asking.value || menu.value
+const busy = () => wardrobe.value || !!forecast.value || unavailable.value || !active.value || hidden.value || singing.value || dragging.value || asking.value || menu.value
 usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value })
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
 let chatter = 0
@@ -67,7 +90,7 @@ let speechEnd = 0
 let surprised = false
 let pointer: { id: number; x: number; y: number; left: number } | undefined
 let lastPoke = -1
-let loading = false
+const loading = ref(false)
 
 watch(() => petEnv.dialogPanel, (panel, _, cleanup) => {
   panelWidth.value = panel?.offsetWidth ?? 0
@@ -85,7 +108,8 @@ function getCenter() {
   return { x, y: viewport.value.h - H.value * scale.value / 2 }
 }
 function ask(showEmpty = true) {
-  if (asking.value || singing.value || petEnv.dialogActive) return
+  if (asking.value || singing.value || petEnv.dialogActive || wardrobe.value) return
+  forecast.value = null
   if (!questions.pickQuestion()) {
     if (showEmpty) bubble.say('唔，想问的今天都问完了。下次再聊吧！', true, true)
     return
@@ -125,9 +149,74 @@ function signal(_x: number, _y: number, double: boolean) {
 }
 defineExpose({ getCenter, signal, provoke: () => say('喂……这个手势我可是看得懂的。', true) })
 
+async function showWeather() {
+  forecast.value = null
+  await weather.ensureLoaded()
+  if (busy() || petEnv.dialogActive || controller.signal.aborted) return
+  const data = weather.getWeatherData()
+  if (!data) return say('唔，现在看不到天气，等会儿再试吧。')
+  bubble.hide()
+  forecast.value = data
+}
+watch([bubble.visible, () => petEnv.dialogActive], ([visible, panel]) => {
+  if (visible || panel) forecast.value = null
+})
+
+function debugQuestion(id: string) {
+  const q = (questionsData as PetQuestion[]).find(item => item.id === id)
+  if (!q || asking.value || singing.value || (q.kind === 'memory' && q.key && memory.hasMemory(q.key))) return
+  if (memory.isRejected(id)) memory.unrejectQuestion(id)
+  forecast.value = null
+  bubble.hide()
+  questions.currentQuestion.value = questions.hydrateQuestion(q)
+  asking.value = petEnv.isQuestionActive = true
+}
+function debugMemory() {
+  const text = memory.pickMemoryLine(['我记得，你喜欢{{favorite_color}}，对吧？', '{{user_name}}，今天也来啦。'])
+  say(text ?? '上次的事情，我都记在笔记里了哦。')
+}
+function debugWeather(name: string, desc: string, temp: number, tempMin: number, tempMax: number) {
+  const icon = name as WeatherIcon
+  const code = { sunny: 0, 'partly-cloudy': 4, cloudy: 3, rain: 14, shower: 10, snow: 21, thunder: 11, fog: 30 }[icon]
+  bubble.hide()
+  forecast.value = { city: '模拟城市', temp, desc, icon, weatherCode: code,
+    tomorrow: { icon, tempMin, tempMax, desc, weatherCode: code } }
+}
+
+async function openWardrobe() {
+  if (loading.value || wardrobe.value || petEnv.dialogActive) return
+  if (!actor.value) await prepare(true)
+  if (!actor.value || !active.value || controller.signal.aborted) return
+  forecast.value = null
+  wardrobe.value = true
+}
+
+function closeWardrobe() {
+  mirror.value = undefined
+  wardrobe.value = false
+}
+function applyOutfit(look: ActorLook, id: string) {
+  if (!actor.value || !wardrobe.value) throw Error('Wardrobe closed')
+  actor.value.change(look)
+  outfitId.value = id
+  try {
+    if (id) localStorage.setItem('nichika_outfit', id)
+    else localStorage.removeItem('nichika_outfit')
+  } catch { /* Browsing without persistent preferences. */ }
+}
+
 const items = computed(() => [
+  { label: '打开衣橱', icon: Shirt, action: openWardrobe, disabled: asking.value || loading.value || (!actor.value && !reduced.value && !still.value) },
+  { label: horizontal.value >= .5 ? '移到左侧' : '移到右侧', icon: ArrowLeftRight,
+    action: () => { horizontal.value = horizontal.value >= .5 ? 0 : 1 } },
   { label: '聊一聊', icon: MessageBox, action: ask, disabled: singing.value || asking.value },
   { label: muted.value ? '跟唱音乐' : '暂停跟唱', icon: Microphone, action: () => { muted.value = !muted.value } },
+  { label: '今日天气', icon: Sunny, action: showWeather, disabled: singing.value || asking.value },
+  { label: '查看记忆', icon: Notebook, action: () => { notebook.value = true }, disabled: asking.value },
+  ...(admin.isLoggedIn ? [
+    { label: '推荐收件箱', icon: MessageBox, action: () => { inbox.value = true } },
+    { label: '调试提问', icon: Setting, action: () => { debug.value = true } },
+  ] : []),
   ...petSwitchItems(petEnv, singing.value),
 ])
 function context(e: MouseEvent) {
@@ -157,30 +246,41 @@ function up(e: PointerEvent) {
 }
 
 function useStill() {
+  closeWardrobe()
   still.value = true
   actor.value?.dispose()
   actor.value = undefined
 }
-async function prepare() {
-  if (reduced.value || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) {
+async function prepare(explicit = false) {
+  if (!explicit && (reduced.value || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData)) {
     still.value = true
     return
   }
-  if (loading || actor.value || controller.signal.aborted) return
-  loading = true
+  if (loading.value || actor.value || controller.signal.aborted) return
+  loading.value = true
   const timeout = window.setTimeout(() => { still.value = true }, 800)
   try {
     const { loadWelcomeActor } = await import('./welcome/actor.js')
     if (!canvas.value || controller.signal.aborted) return
-    const loaded = await loadWelcomeActor(canvas.value, controller.signal)
-    if (controller.signal.aborted) return loaded.dispose()
+    const signal = controller.signal
+    let saved = ''
+    try { saved = localStorage.getItem('nichika_outfit') || '' } catch { /* Optional. */ }
+    const previous = saved && await import('./pet/outfits')
+      .then(module => module.restoreOutfit(saved, signal)).catch(() => undefined)
+    signal.throwIfAborted()
+    const loaded = await loadWelcomeActor(canvas.value, signal, undefined, previous || undefined)
+    if (signal.aborted) return loaded.dispose()
     actor.value = loaded
-    still.value = reduced.value
+    outfitId.value = previous ? saved : ''
+    still.value = false
   } catch {
-    if (!controller.signal.aborted) useStill()
+    if (!controller.signal.aborted) {
+      useStill()
+      if (explicit) say('没有加载到动态立绘，暂时没法换装。')
+    }
   } finally {
     clearTimeout(timeout)
-    loading = false
+    loading.value = false
   }
 }
 
@@ -209,9 +309,7 @@ watch([singing, active, () => petEnv.dialogActive], () => {
 })
 function preference() {
   reduced.value = motion.matches
-  if (reduced.value) still.value = true
-  else if (actor.value) still.value = false
-  else void prepare()
+  if (!actor.value && !reduced.value) void prepare()
 }
 function visibility() { hidden.value = document.hidden }
 
@@ -268,11 +366,15 @@ onBeforeUnmount(() => {
     <button v-show="!unavailable" type="button" class="figure" aria-label="七草日花" aria-haspopup="menu"
       :class="{ 'cursor-grab': !dragging, 'cursor-grabbing': dragging }"
       :style="{ transform: 'scale(' + scale + ')', transformOrigin: pos.origin + ' bottom',
-        pointerEvents: pos.interactive && active ? 'auto' : 'none' }"
+        '--hit': pos.interactive && active ? 'auto' : 'none' }"
       @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up"
       @click.stop="!$event.detail && poke()" @contextmenu.prevent="context" @dragstart.prevent>
-      <img v-if="still" src="/assets/welcome/preview.png" alt="" @error="previewFailed = true" />
-      <canvas ref="canvas" :class="{ drawn: !!actor && !still }" @webglcontextlost="useStill"></canvas>
+      <Teleport :to="mirror ?? 'body'" :disabled="!mirror">
+        <div class="portrait">
+          <img v-if="still" src="/assets/welcome/preview.png" alt="" @error="previewFailed = true" />
+          <canvas ref="canvas" :class="{ drawn: !!actor && !still }" @webglcontextlost="useStill"></canvas>
+        </div>
+      </Teleport>
     </button>
     <SpeechBubble :visible="bubble.visible.value" :mode="bubble.mode.value" :text="bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
@@ -285,6 +387,22 @@ onBeforeUnmount(() => {
       placement="top"
       @activity="writing = true" @submit="respond" @recommend="recommendation.recommend"
       @reject="closeQuestion('reject')" @close="closeQuestion('ignore')" />
+    <WeatherBubble :visible="!!forecast" :weather-data="forecast" :placement="placement"
+      :vertical-offset="-H * .38" @close="forecast = null" />
+    <MemoryNotebook :visible="notebook" @close="notebook = false" />
+    <template v-if="admin.isLoggedIn">
+      <RecommendationManager :visible="inbox" @close="inbox = false" />
+      <Teleport to="body">
+        <DevQuestionPanel :visible="debug" persona="nichika"
+          :has-memories="memory.getFilledKeys().length > 0" :question-is-active="asking"
+          @trigger-question="debugQuestion" @trigger-memory="debugMemory" @trigger-weather="debugWeather"
+          @close="debug = false" />
+      </Teleport>
+    </template>
+    <Teleport to="body">
+      <Wardrobe v-if="wardrobe" :current="outfitId" :apply="applyOutfit"
+        @mirror="mirror = $event" @close="closeWardrobe" />
+    </Teleport>
     <ContextMenu :show="menu" v-bind="point" :items="items" @close="menu = false" />
   </div>
 </template>
@@ -322,15 +440,30 @@ onBeforeUnmount(() => {
   border: none;
   touch-action: none;
   transition: transform .28s ease-out;
-  clip-path: polygon(12% 0, 88% 0, 88% 23%, 115% 45%, 115% 100%, -15% 100%, -15% 45%, 12% 23%);
+  pointer-events: none;
 }
-.figure canvas, .figure img {
-  position: absolute; top: 0; left: 50%; translate: -50% 0; width: 184%; max-width: none; height: 100%; object-fit: contain;
+/* Limit pointer capture without cutting off long hair, sleeves or skirts. */
+.figure::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: var(--hit);
+  /* Leave room for the hand toggle in the lower-right corner, even at 310px high. */
+  --knee: min(90%, 100% - 66px);
+  --inner: min(72%, 100% - 66px);
+  clip-path: polygon(12% 0, 88% 0, 88% 23%, 100% 45%, 100% min(78%, 100% - 75px),
+    var(--inner) var(--knee), var(--inner) 100%, 28% 100%, 28% var(--knee), 0 78%, 0 45%, 12% 23%);
+}
+.portrait {
+  position: absolute; top: 0; left: 50%; translate: -50% 0; aspect-ratio: .68; height: 100%; pointer-events: none;
+}
+.portrait canvas, .portrait img {
+  position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; object-fit: contain;
   pointer-events: none; opacity: 0; transition: opacity .25s;
   mask-image: linear-gradient(black 93%, transparent 100%);
 }
-.figure .drawn, .figure img { opacity: 1; }
+.portrait .drawn, .portrait img { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .nichika-pet:not(.dragging), .figure, .figure canvas { transition: none; }
+  .nichika-pet:not(.dragging), .figure, .portrait canvas { transition: none; }
 }
 </style>

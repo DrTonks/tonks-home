@@ -1,0 +1,482 @@
+[
+  {
+    "id": "stand-1930240010",
+    "name": "夏日校服",
+    "category": "daily",
+    "thumb": "/assets/nichika/8629076cc3e61e662f42.webp",
+    "url": "",
+    "bytes": 0
+  },
+  {
+    "id": "stand-3000240230",
+    "name": "唱片店店员",
+    "category": "daily",
+    "thumb": "/assets/nichika/1dedd70f74d4dd431864.webp",
+    "url": "/assets/nichika/594d8492953966337d82.bin",
+    "bytes": 148935
+  },
+  {
+    "id": "stand_costume-1040240100",
+    "name": "月光圆舞曲",
+    "category": "stage",
+    "thumb": "/assets/nichika/905560876b89ec3ca498.webp",
+    "url": "/assets/nichika/b43ba492e483becaa697.bin",
+    "bytes": 229966
+  },
+  {
+    "id": "stand-1040240060",
+    "name": "小小恐龙",
+    "category": "daily",
+    "thumb": "/assets/nichika/056b2adab487ff5bde25.webp",
+    "url": "/assets/nichika/650e32b033761542fab3.bin",
+    "bytes": 145913
+  },
+  {
+    "id": "stand_costume-3000240040",
+    "name": "圣夜斗篷",
+    "category": "stage",
+    "thumb": "/assets/nichika/c667421a8211392b00e9.webp",
+    "url": "/assets/nichika/8e3ac3245c1af0f719ba.bin",
+    "bytes": 200863
+  },
+  {
+    "id": "stand-1040240010",
+    "name": "紫藤贝雷帽",
+    "category": "daily",
+    "thumb": "/assets/nichika/001e9c7b10fd89fb716e.webp",
+    "url": "/assets/nichika/ead5b277605cfdd719a7.bin",
+    "bytes": 157467
+  },
+  {
+    "id": "stand_costume-3000240310",
+    "name": "星空色彩",
+    "category": "stage",
+    "thumb": "/assets/nichika/6f25cfade3900b566040.webp",
+    "url": "/assets/nichika/452978fcfb14d3472e09.bin",
+    "bytes": 196941
+  },
+  {
+    "id": "stand-3000240620",
+    "name": "猫耳少女",
+    "category": "daily",
+    "thumb": "/assets/nichika/0fe58569bde52e839687.webp",
+    "url": "/assets/nichika/86ff7c168073d3929fe7.bin",
+    "bytes": 129122
+  },
+  {
+    "id": "stand_costume-1040240050",
+    "name": "花园草帽",
+    "category": "stage",
+    "thumb": "/assets/nichika/414aa2fb395067fbcf69.webp",
+    "url": "/assets/nichika/0e1302614a90222bbfd3.bin",
+    "bytes": 223174
+  },
+  {
+    "id": "stand-3000240280",
+    "name": "格纹侦探",
+    "category": "daily",
+    "thumb": "/assets/nichika/dd03e483367ff2c069d5.webp",
+    "url": "/assets/nichika/0a274990217210ee8976.bin",
+    "bytes": 163906
+  },
+  {
+    "id": "stand_costume-1040240030",
+    "name": "暗夜蔷薇",
+    "category": "stage",
+    "thumb": "/assets/nichika/6ba292671c3a36178975.webp",
+    "url": "/assets/nichika/4fcf102eb478f3319496.bin",
+    "bytes": 211156
+  },
+  {
+    "id": "stand-3000240340",
+    "name": "玉兔祭典",
+    "category": "daily",
+    "thumb": "/assets/nichika/4c26688cb0dd2a384f4c.webp",
+    "url": "/assets/nichika/f1e12f22d45f514c37ea.bin",
+    "bytes": 166167
+  },
+  {
+    "id": "stand-1030240010",
+    "name": "橘子汽水",
+    "category": "daily",
+    "thumb": "/assets/nichika/464834539f094c15e4cd.webp",
+    "url": "/assets/nichika/e4e853a52907ce962aa5.bin",
+    "bytes": 181850
+  },
+  {
+    "id": "stand-1030240020",
+    "name": "薄荷条纹",
+    "category": "daily",
+    "thumb": "/assets/nichika/1cd968809bbb984389a7.webp",
+    "url": "/assets/nichika/ed808950e603533993cd.bin",
+    "bytes": 137274
+  },
+  {
+    "id": "stand-1040240020",
+    "name": "轻风假日",
+    "category": "daily",
+    "thumb": "/assets/nichika/2f43c30dedfb9c3ea2e7.webp",
+    "url": "/assets/nichika/8cfb3932f0f61bd15b6b.bin",
+    "bytes": 191594
+  },
+  {
+    "id": "stand-1040240030",
+    "name": "晴空夹克",
+    "category": "daily",
+    "thumb": "/assets/nichika/fa7674a51ccb4bda363b.webp",
+    "url": "/assets/nichika/d5ce6928739d525080b3.bin",
+    "bytes": 146180
+  },
+  {
+    "id": "stand-1040240040",
+    "name": "午后茶会",
+    "category": "daily",
+    "thumb": "/assets/nichika/89b3e9e53206510fb9e0.webp",
+    "url": "/assets/nichika/7d55f7834a6f3cabc7de.bin",
+    "bytes": 185651
+  },
+  {
+    "id": "stand-1040240050",
+    "name": "焦糖开衫",
+    "category": "daily",
+    "thumb": "/assets/nichika/0a4914461ee83c0a3b27.webp",
+    "url": "/assets/nichika/9cf1cdb37020e3f68557.bin",
+    "bytes": 134359
+  },
+  {
+    "id": "stand-1040240070",
+    "name": "雪白蕾丝",
+    "category": "daily",
+    "thumb": "/assets/nichika/2f8248260ebe452cebb8.webp",
+    "url": "/assets/nichika/58c610a8d1b525ff79e9.bin",
+    "bytes": 222052
+  },
+  {
+    "id": "stand-1040240080",
+    "name": "咖啡时光",
+    "category": "daily",
+    "thumb": "/assets/nichika/d8187796273114b4b8fb.webp",
+    "url": "/assets/nichika/5b19ad5986054387ae23.bin",
+    "bytes": 131075
+  },
+  {
+    "id": "stand-1040240090",
+    "name": "白色发带",
+    "category": "daily",
+    "thumb": "/assets/nichika/4d22525437f2c4446d90.webp",
+    "url": "/assets/nichika/cc9493cd4645e5898607.bin",
+    "bytes": 192604
+  },
+  {
+    "id": "stand-1040240100",
+    "name": "草莓格纹",
+    "category": "daily",
+    "thumb": "/assets/nichika/b27d7e4b5f54ad929ca7.webp",
+    "url": "/assets/nichika/738d6ed4550499970748.bin",
+    "bytes": 146558
+  },
+  {
+    "id": "stand-1040240110",
+    "name": "抹茶针织",
+    "category": "daily",
+    "thumb": "/assets/nichika/535dc8ac80cdb1abdd88.webp",
+    "url": "/assets/nichika/f3c030ffdac832c1415d.bin",
+    "bytes": 164607
+  },
+  {
+    "id": "stand-3000240020",
+    "name": "午夜魔女",
+    "category": "daily",
+    "thumb": "/assets/nichika/8059d5ef2ab22ef31817.webp",
+    "url": "/assets/nichika/eb7317a531b09aef9266.bin",
+    "bytes": 206188
+  },
+  {
+    "id": "stand-3000240030",
+    "name": "水蓝运动服",
+    "category": "daily",
+    "thumb": "/assets/nichika/0b55e4dba141b94e5040.webp",
+    "url": "/assets/nichika/b4cdd9242f1e3af64d3e.bin",
+    "bytes": 116582
+  },
+  {
+    "id": "stand-3000240060",
+    "name": "深蓝训练服",
+    "category": "daily",
+    "thumb": "/assets/nichika/15342faffc66955f1a6e.webp",
+    "url": "/assets/nichika/9768271694868874c113.bin",
+    "bytes": 114508
+  },
+  {
+    "id": "stand-3000240180",
+    "name": "薄荷花语",
+    "category": "daily",
+    "thumb": "/assets/nichika/392b4f2a51217166510d.webp",
+    "url": "/assets/nichika/e6710588035f805ba6e3.bin",
+    "bytes": 154427
+  },
+  {
+    "id": "stand-3000240250",
+    "name": "夏日喷泉",
+    "category": "daily",
+    "thumb": "/assets/nichika/7c79cf555c0570908f05.webp",
+    "url": "/assets/nichika/82df286c4a4d391ce45b.bin",
+    "bytes": 151779
+  },
+  {
+    "id": "stand-3000240260",
+    "name": "居家时光",
+    "category": "daily",
+    "thumb": "/assets/nichika/61c6d06fdea6c922a45f.webp",
+    "url": "/assets/nichika/fb3e434f1fe42940aa09.bin",
+    "bytes": 110827
+  },
+  {
+    "id": "stand-3000240320",
+    "name": "海岛假日",
+    "category": "daily",
+    "thumb": "/assets/nichika/3459394a5c44228827fb.webp",
+    "url": "/assets/nichika/460ba124ea2c32941f05.bin",
+    "bytes": 138780
+  },
+  {
+    "id": "stand-3000240330",
+    "name": "蓝色制服",
+    "category": "daily",
+    "thumb": "/assets/nichika/e325e7134b799bcb4eb1.webp",
+    "url": "/assets/nichika/df23798090786cb30695.bin",
+    "bytes": 122539
+  },
+  {
+    "id": "stand-3000240360",
+    "name": "黑猫礼裙",
+    "category": "daily",
+    "thumb": "/assets/nichika/9a33a63f52dc74f65c1e.webp",
+    "url": "/assets/nichika/78b0cf7b49d516e65355.bin",
+    "bytes": 211765
+  },
+  {
+    "id": "stand-3000240370",
+    "name": "红色学院",
+    "category": "daily",
+    "thumb": "/assets/nichika/358d6be114c654a0e51f.webp",
+    "url": "/assets/nichika/42a111d8b5733a4d44dd.bin",
+    "bytes": 196348
+  },
+  {
+    "id": "stand-3000240420",
+    "name": "橘色夏天",
+    "category": "daily",
+    "thumb": "/assets/nichika/273c8e8fe677dd7ee66b.webp",
+    "url": "/assets/nichika/5f5b6abced4615fffee5.bin",
+    "bytes": 116059
+  },
+  {
+    "id": "stand-3000240430",
+    "name": "机械白兔",
+    "category": "daily",
+    "thumb": "/assets/nichika/0f94e31e6fa09eb0ad7f.webp",
+    "url": "/assets/nichika/6e6a0c41af0db24222c0.bin",
+    "bytes": 149793
+  },
+  {
+    "id": "stand-3000240460",
+    "name": "灰色条纹",
+    "category": "daily",
+    "thumb": "/assets/nichika/eb33b2ac5fdf1147688a.webp",
+    "url": "/assets/nichika/80f6572c32cb00b1a171.bin",
+    "bytes": 193681
+  },
+  {
+    "id": "stand-3000240470",
+    "name": "夏日重逢",
+    "category": "daily",
+    "thumb": "/assets/nichika/cea940ad73b77a1e7ff7.webp",
+    "url": "/assets/nichika/5ebc1fae985dcf898c72.bin",
+    "bytes": 166958
+  },
+  {
+    "id": "stand-3000240550",
+    "name": "纯白夏日",
+    "category": "daily",
+    "thumb": "/assets/nichika/7a6f97dea6fb2804de48.webp",
+    "url": "/assets/nichika/162bb2ddce5dad6a0865.bin",
+    "bytes": 218401
+  },
+  {
+    "id": "stand-3000240560",
+    "name": "夏日微醺",
+    "category": "daily",
+    "thumb": "/assets/nichika/f7956a2fd4c0be35066c.webp",
+    "url": "/assets/nichika/81fe635501158465a6b6.bin",
+    "bytes": 208251
+  },
+  {
+    "id": "stand-3000240610",
+    "name": "夏日暖阳",
+    "category": "daily",
+    "thumb": "/assets/nichika/9cdf1a6ea22c2b00fa65.webp",
+    "url": "/assets/nichika/8d832af3dcdb9f56e3f6.bin",
+    "bytes": 147847
+  },
+  {
+    "id": "stand_costume-1030240010",
+    "name": "蓝金协奏",
+    "category": "stage",
+    "thumb": "/assets/nichika/669f0b8ead8e34312264.webp",
+    "url": "/assets/nichika/173943d4e9be030aab4d.bin",
+    "bytes": 193803
+  },
+  {
+    "id": "stand_costume-1030240020",
+    "name": "橙色节拍",
+    "category": "stage",
+    "thumb": "/assets/nichika/6b1cfdac1f1541acd862.webp",
+    "url": "/assets/nichika/745cdf0de33fcfce0021.bin",
+    "bytes": 130420
+  },
+  {
+    "id": "stand_costume-1040240010",
+    "name": "薄荷黑兔",
+    "category": "stage",
+    "thumb": "/assets/nichika/64a8ab3fd58b9e603ebc.webp",
+    "url": "/assets/nichika/6d0032764182f8906371.bin",
+    "bytes": 191545
+  },
+  {
+    "id": "stand_costume-1040240020",
+    "name": "霓虹夜色",
+    "category": "stage",
+    "thumb": "/assets/nichika/33a7224fa29f345cddea.webp",
+    "url": "/assets/nichika/0c3dfb434b0dfb1cd99f.bin",
+    "bytes": 213876
+  },
+  {
+    "id": "stand_costume-1040240040",
+    "name": "银灰月影",
+    "category": "stage",
+    "thumb": "/assets/nichika/6e47fa916f35061f831a.webp",
+    "url": "/assets/nichika/fbf8a5b6aa064da87053.bin",
+    "bytes": 212185
+  },
+  {
+    "id": "stand_costume-1040240060",
+    "name": "复古军乐",
+    "category": "stage",
+    "thumb": "/assets/nichika/139fbf8a0389bd65d060.webp",
+    "url": "/assets/nichika/2eba03e260f67396c192.bin",
+    "bytes": 216155
+  },
+  {
+    "id": "stand_costume-1040240070",
+    "name": "海风来信",
+    "category": "stage",
+    "thumb": "/assets/nichika/4bd3e488735f3dc60a44.webp",
+    "url": "/assets/nichika/83c7905b9d389d064cf3.bin",
+    "bytes": 232662
+  },
+  {
+    "id": "stand_costume-1040240080",
+    "name": "玩具剧场",
+    "category": "stage",
+    "thumb": "/assets/nichika/8ffb9e7f60e688a9b480.webp",
+    "url": "/assets/nichika/9616953faec31aace722.bin",
+    "bytes": 244302
+  },
+  {
+    "id": "stand_costume-1040240090",
+    "name": "黑白条纹",
+    "category": "stage",
+    "thumb": "/assets/nichika/54963f75dcc1604c697b.webp",
+    "url": "/assets/nichika/ad4f02571f63bbcf1859.bin",
+    "bytes": 199189
+  },
+  {
+    "id": "stand_costume-1040240110",
+    "name": "夜幕骑士",
+    "category": "stage",
+    "thumb": "/assets/nichika/3ea0daefca4d5c9df962.webp",
+    "url": "/assets/nichika/b2f2441a3ac151cd4462.bin",
+    "bytes": 199191
+  },
+  {
+    "id": "stand_costume-1930240010",
+    "name": "白色羽翼",
+    "category": "stage",
+    "thumb": "/assets/nichika/e5979fc14bfdebecfac7.webp",
+    "url": "/assets/nichika/8131cbdb078611cb37d3.bin",
+    "bytes": 173302
+  },
+  {
+    "id": "stand_costume-3000240070",
+    "name": "黑白序曲",
+    "category": "stage",
+    "thumb": "/assets/nichika/4851cb535d7f98e048f7.webp",
+    "url": "/assets/nichika/1d9d39a58fa3d2d25469.bin",
+    "bytes": 182775
+  },
+  {
+    "id": "stand_costume-3000240140",
+    "name": "落日航线",
+    "category": "stage",
+    "thumb": "/assets/nichika/1d898df2408572629988.webp",
+    "url": "/assets/nichika/d8f94294246a7d2fe34d.bin",
+    "bytes": 203571
+  },
+  {
+    "id": "stand_costume-3000240220",
+    "name": "星球连线",
+    "category": "stage",
+    "thumb": "/assets/nichika/c3328e54d4754e0fc4da.webp",
+    "url": "/assets/nichika/0f12e44f5e64b98606af.bin",
+    "bytes": 190438
+  },
+  {
+    "id": "stand_costume-3000240410",
+    "name": "白羽铃音",
+    "category": "stage",
+    "thumb": "/assets/nichika/eba9052278640dc571de.webp",
+    "url": "/assets/nichika/332aef7e431d6897ad7e.bin",
+    "bytes": 213407
+  },
+  {
+    "id": "stand_costume-3000240440",
+    "name": "彩羽华章",
+    "category": "stage",
+    "thumb": "/assets/nichika/9b20fee61bc28fee630e.webp",
+    "url": "/assets/nichika/72880ee63889965481b4.bin",
+    "bytes": 235397
+  },
+  {
+    "id": "stand_costume-3000240480",
+    "name": "黑糖蕾丝",
+    "category": "stage",
+    "thumb": "/assets/nichika/513a6643667c606d4440.webp",
+    "url": "/assets/nichika/935f06fd0a36c9a29b68.bin",
+    "bytes": 265849
+  },
+  {
+    "id": "stand_costume-3000240530",
+    "name": "深海回响",
+    "category": "stage",
+    "thumb": "/assets/nichika/bcc2355354e84527773e.webp",
+    "url": "/assets/nichika/ac52772f22490fe1f892.bin",
+    "bytes": 178059
+  },
+  {
+    "id": "stand_costume-3000240540",
+    "name": "深海连帽",
+    "category": "stage",
+    "thumb": "/assets/nichika/79a2afb533475fb05ddb.webp",
+    "url": "/assets/nichika/6ff7d0e38137557e5b5e.bin",
+    "bytes": 187951
+  },
+  {
+    "id": "stand_costume-3000240570",
+    "name": "海岛乐园",
+    "category": "stage",
+    "thumb": "/assets/nichika/506a36b6f490b82cb122.webp",
+    "url": "/assets/nichika/be618fc5a24735bbb806.bin",
+    "bytes": 143392
+  }
+]
