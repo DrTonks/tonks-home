@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './jetbrains-mono.css';
 
 /* Caveat 本地化 */
 @font-face {

@@ -121,7 +121,6 @@
 
 - **代码分割**：ECharts（535KB）延迟加载，首屏 JS 从 ~700KB 降至 ~163KB（gzip ~64KB）
 - **JS 预加载**：LoadingScreen 动画期间 `import()` 拉取 HomeView + echarts-vendor
-- **CDN 字体异步**：Geist / 得意黑 / JetBrains Mono 不阻塞渲染；
+- **本地字体** 使用 `@fontsource/jetbrains-mono@5.1.0` 的 400 正体，按字符范围加载。更新时同步替换 `public/fonts/jetbrains-mono-5.1.0/` 内的字体和许可证，检查 `src/styles/jetbrains-mono.css` 中的路径与 `unicode-range`。Caveat 和 404 数字子集保持独立。
 - **MediaPipe 按需加载**：136KB dynamic import，仅在手势激活时下载
 - **音频分析**：AnalyserNode 在音频线程处理，主线程每帧仅 `getByteFrequencyData()` 一次，~0.1ms
-
