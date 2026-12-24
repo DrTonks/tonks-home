@@ -5,6 +5,8 @@ import { getLyrics } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { useLive2DSinging } from '../layout/pet/live2d/useLive2DSinging'
+import { useSongGuest } from '../layout/pet/useSongGuest'
+import { useSpineSinging } from '../layout/pet/useSpineSinging'
 import { useSpeechBubble } from '../layout/pet/useSpeechBubble'
 import MusicControls from './MusicControls.vue'
 
@@ -179,6 +181,28 @@ describe('switching performances on the current audio element', () => {
     }
     return { player, audio, store, original, select, metadata }
   }
+
+  it('does not interrupt resident lyrics when switching to or reselecting the singing voice', async () => {
+    const { audio, store, select, metadata } = setup()
+    usePetEnvStore().activePetType = 'nichika'
+    const { greeting } = scope.run(useSongGuest)!
+    const bubble = useSpeechBubble()
+    scope.run(() => useSpineSinging(bubble, () => false))
+    await vi.advanceTimersByTimeAsync(7600)
+    expect(bubble.original.value).toBe('First')
+    const line = bubble.revision.value
+    await select('nichika')
+    metadata()
+    expect(greeting.value).toBe('')
+    const picked = store.singerSelection
+    await select('nichika')
+    expect(store.singerSelection).toBe(picked)
+    expect(audio.load).toHaveBeenCalledOnce()
+    expect(audio.currentTime).toBe(3)
+    expect(greeting.value).toBe('')
+    expect(bubble.revision.value).toBe(line)
+    expect(getLyrics).toHaveBeenCalledOnce()
+  })
 
   it('keeps exact native time and a paused player, including a newer scrub before metadata', async () => {
     const { store, audio, player, original, select, metadata } = setup()

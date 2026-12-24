@@ -1,4 +1,4 @@
-import { computed, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { getLyrics } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
@@ -13,7 +13,8 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
   let frames: Uint8Array | undefined
   const singing = computed(() => !!music.currentSong && music.isPlaying && !suspended())
   // Keep the last song in memory across pauses; discard its requests on change.
-  const track = shallowRef<string>()
+  // A shallowRef would force the LRC watcher to reload on every take change.
+  const track = ref<string>()
   watch([singing, () => music.currentSong], ([active, song]) => {
     if (active || song?.filename !== track.value) track.value = active ? song?.filename : undefined
   }, { immediate: true })

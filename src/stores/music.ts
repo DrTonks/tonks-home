@@ -70,6 +70,9 @@ export const useMusicStore = defineStore('music', () => {
   function selectPerformance(filename: string, id: string | undefined) {
     const idx = songs.value.findIndex(song => song.filename === filename)
     if (idx < 0 || (id !== undefined && !performancesFor(filename).some(item => item.id === id))) return
+    // Re-picking the playing take is a no-op. A paused pick can still
+    // invite the guest back, and choosing the original dismisses the offer.
+    if (idx === currentIndex.value && isPlaying.value && id && choices.value.get(filename) === id) return
     if (id === undefined) choices.value.delete(filename)
     else choices.value.set(filename, id)
     singerSelection.value++

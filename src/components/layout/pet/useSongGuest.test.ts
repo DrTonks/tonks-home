@@ -85,6 +85,7 @@ it('waits for play while paused, accepts a repeat pick, returns on resume and le
   expect(guest.value).toBe(false)
   store.togglePlay()
   await nextTick()
+  expect(greeting.value).toBe('')
   vi.advanceTimersByTime(180000)
   expect(guest.value).toBe(true)
   store.togglePlay()
@@ -94,6 +95,7 @@ it('waits for play while paused, accepts a repeat pick, returns on resume and le
   store.togglePlay()
   await nextTick()
   expect(guest.value).toBe(true)
+  expect(greeting.value).toBe('')
   useAudioAnalyzer().audioEl.value = { ended: true } as HTMLAudioElement
   store.isPlaying = false
   await nextTick()
@@ -133,4 +135,56 @@ it('shares the greeting with resident Nichika and releases pending timers on col
   scope.stop()
   expect(guest.value).toBe(false)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('yields the initial invitation immediately when Nichika begins singing', async () => {
+  const { store, guest, greeting } = mount()
+  store.play(0)
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  expect(guest.value).toBe(true)
+  expect(greeting.value).toBe('')
+  expect(vi.getTimerCount()).toBe(0)
+  store.togglePlay()
+  await nextTick()
+  expect(greeting.value).toBe('')
+})
+
+it('never reintroduces an active guest after the offer expires or the visitor changes singers again', async () => {
+  const { store, guest, greeting } = mount()
+  store.play(0)
+  await nextTick()
+  vi.advanceTimersByTime(7600)
+  for (let pass = 0; pass < 2; pass++) {
+    expect(guest.value).toBe(false)
+    store.selectPerformance(filename, 'nichika')
+    await nextTick()
+    expect(guest.value).toBe(true)
+    expect(greeting.value).toBe('')
+    store.selectPerformance(filename, undefined)
+    await nextTick()
+  }
+})
+
+it('hands off the paused greeting on play', async () => {
+  const { store, greeting } = mount()
+  store.selectPerformance(filename, 'nichika')
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  store.togglePlay()
+  await nextTick()
+  expect(greeting.value).toBe('')
+})
+
+it('clears the pending invitation when the guest becomes the resident singing along', async () => {
+  const { store, env, guest, greeting } = mount()
+  store.play(0)
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  env.activePetType = 'nichika'
+  await nextTick()
+  expect(guest.value).toBe(false)
+  expect(greeting.value).toBe('')
 })

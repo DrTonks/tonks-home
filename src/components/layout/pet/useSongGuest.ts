@@ -19,10 +19,20 @@ export function useSongGuest() {
   let helloTimer: ReturnType<typeof setTimeout>
   let leaveTimer: ReturnType<typeof setTimeout>
 
-  function leave() {
+  // A resident sings along even with the original. A guest sings only her
+  // own recording. Give the lyric line priority, including mid-invitation
+  // switches, resume after a pause, and a guest becoming the resident.
+  const singing = computed(() => music.isPlaying &&
+    (music.currentPerformance?.id === 'nichika' || env.activePetType === 'nichika'))
+  function clearGreeting() {
     clearTimeout(helloTimer)
-    clearTimeout(leaveTimer)
     greeting.value = ''
+  }
+  watch(singing, active => { if (active) clearGreeting() })
+
+  function leave() {
+    clearGreeting()
+    clearTimeout(leaveTimer)
     env.nichikaOnStage = false
   }
 
@@ -50,8 +60,10 @@ export function useSongGuest() {
     if (!env.nichikaOnStage) {
       introduced = name
       env.nichikaOnStage = true
-      greeting.value = '......这首歌我也会唱哦！'
-      helloTimer = setTimeout(() => { greeting.value = '' }, GREETING_MS)
+      if (!singing.value) {
+        greeting.value = '......这首歌我也会唱哦！'
+        helloTimer = setTimeout(clearGreeting, GREETING_MS)
+      }
     }
     if (singer !== 'nichika' || !playing) {
       leaveTimer = setTimeout(leave, singer === 'nichika' ? WAIT_MS : INVITE_MS)
