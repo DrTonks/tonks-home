@@ -1,5 +1,6 @@
 // Run against a local pnpm dev server. The throwaway context only uses local assets.
 import assert from 'node:assert/strict'
+import { observeDeparture, checkDeparture } from './phone-transition-check.mjs'
 import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 const runtime = process.env.PLAYWRIGHT_MODULE_PATH
@@ -112,7 +113,9 @@ try {
     window.dispatchEvent(new StorageEvent('storage', { key: 'admin_secret' }))
   })
   await menu()
+  await observeDeparture(page, '.desktop-figure')
   await button('自由聊天').click()
+  await checkDeparture(page)
   await phone.locator('textarea').fill('听得到吗？')
   await button('发送').click()
   await phone.getByText('我听到了。').waitFor()

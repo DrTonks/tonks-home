@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { guestHeight, guestLayout, nichikaLayout, recordLayout } from './nichikaSize'
+import { guestHeight, nichikaLayout } from './nichikaSize'
 
 it('anchors the cropped portrait to the bottom and preserves a horizontal drag across resizes', () => {
   for (const [width, height] of [[1440, 900], [769, 870], [810, 370], [1920, 1080]] as const) {
@@ -7,16 +7,12 @@ it('anchors the cropped portrait to the bottom and preserves a horizontal drag a
       const rest = nichikaLayout(width, height, at, 0)
       expect(rest.y + rest.h).toBe(height)
       expect(rest.x).toBeCloseTo((width - rest.w) * at)
-      expect(rest.scale).toBe(1)
       const panel = Math.min(width - 30, 960)
       const moved = nichikaLayout(width, height, at, panel)
-      expect(moved.origin).toBe(at >= .5 ? 'right' : 'left')
       expect(moved.y + moved.h).toBe(height)
-      if (moved.interactive) {
-        const visible = moved.w * moved.scale
-        const x = moved.x + (at >= .5 ? moved.w - visible : 0)
-        expect(x + visible <= (width - panel) / 2 || x >= (width + panel) / 2).toBe(true)
-      }
+      const room = (width - panel) / 2
+      if (room >= moved.w) expect(moved.x + moved.w <= room || moved.x >= width - room).toBe(true)
+      else expect(moved.x === 0 || moved.x === width - moved.w).toBe(true)
       expect(nichikaLayout(width, height, at, 0)).toEqual(rest)
     }
   }
@@ -41,29 +37,25 @@ it('matches the resident portrait on a clear desktop and only shrinks to fit cap
 
 it('keeps dragged guests beside panels without stealing their controls', () => {
   for (const x of [0, .3, .51, .94, 1]) {
-    const rest = guestLayout(1440, 900, x, 0)
-    expect(rest.interactive).toBe(true)
+    const rest = nichikaLayout(1440, 900, x, 0, true)
     expect(rest.x).toBeCloseTo(x * (1440 - rest.w))
-    const parked = guestLayout(1440, 900, x, 950)
-    expect(parked.interactive).toBe(false)
+    const parked = nichikaLayout(1440, 900, x, 950, true)
     expect(parked.x + parked.w <= 245 || parked.x >= 1195).toBe(true)
-    const narrow = guestLayout(900, 600, x, 870)
+    const narrow = nichikaLayout(900, 600, x, 870, true)
     expect(narrow.x).toBeGreaterThanOrEqual(0)
     expect(narrow.x + narrow.w).toBeLessThanOrEqual(900)
   }
 })
 
-it.each([false, true])('lets the singer cross the library without a jump, guest=%s', guest => {
-  for (const width of [920, 1366, 1440, 1920]) {
-    const panel = Math.min(950, width * .94)
+it.each([false, true])('lets the singer cross dialogs without a jump, guest=%s', guest => {
+  for (const [width, panel] of [[920, 865], [1366, 950], [1440, 480], [1440, 384], [1920, 950]] as const) {
     const room = (width - panel) / 2
     for (const at of [0, .2, .49, .5, .51, .8, 1]) {
-      const held = recordLayout(width, 900, at, panel, guest, true)
-      const released = recordLayout(width, 900, at, panel, guest, false)
+      const held = nichikaLayout(width, 900, at, panel, guest, true)
+      const released = nichikaLayout(width, 900, at, panel, guest, false)
       expect(held.x).toBeCloseTo(at * (width - held.w))
       expect(held.w).toBe(released.w)
       expect(held.h).toBe(released.h)
-      expect(released.interactive).toBe(true)
       expect(released.y + released.h).toBe(900)
       const edge = at < .5 ? released.x : width - released.x - released.w
       expect(edge).toBeGreaterThanOrEqual(0)

@@ -15,7 +15,7 @@
 }
 .phone-layer.closing::backdrop { animation: veil .25s ease reverse both }
 .closing .handset { animation: fall .24s cubic-bezier(.48,.02,.92,.58) both; pointer-events: none }
-@keyframes fall { to { transform: translateY(86vh) rotate(2deg); opacity: .2 } }
+@keyframes fall { to { transform: translateY(100vh) rotate(2deg); opacity: 0 } }
 .handset::before, .handset::after {
   content: ''; position: absolute; top: 22%; width: 3px; height: 8%; left: -2px;
   border-radius: 3px; background: linear-gradient(#8a8288,#3a3239,#b9abad); box-shadow: 0 11cqh #716a70;
@@ -123,7 +123,12 @@ textarea:focus { outline: none; border-color: #c57898 }
 .quota { display: flex; align-items: baseline; justify-content: space-between; padding: 0 1cqw; font-variant-numeric: tabular-nums }
 .quota b { color: var(--ink); font-weight: 600 }
 .chat-sheet .notice { overflow-wrap: anywhere }
-@keyframes rise { from { transform: translateY(80vh) rotate(-5deg); opacity: .3 } 80% { transform: translateY(-1.3vh) rotate(.5deg) } to { transform: none } }
+@media (prefers-reduced-motion: no-preference) {
+  /* The shared portrait finishes leaving the desktop as the handset rises. */
+  .phone-layer:not(.priestess, .closing) .handset { animation-delay: .12s }
+  .stage:not(:empty) { animation: veil .18s ease-out both }
+}
+@keyframes rise { from { transform: translateY(100vh) rotate(-5deg); opacity: 0 } 80% { transform: translateY(-1.3vh) rotate(.5deg) } to { transform: none } }
 @keyframes veil { from { opacity: 0 } }
 @keyframes beacon { from { box-shadow: 0 0 0 0 #41efaa77 } to { box-shadow: 0 0 0 4cqw #41efaa00 } }
 @keyframes ring { 5%,15% { transform: rotate(12deg) } 10%,20% { transform: rotate(-12deg) } 25% { transform: none } }

@@ -31,7 +31,7 @@ import { useWeatherVisitor, type WeatherData, type WeatherIcon } from '@/composa
 import dialogue from '@/data/pet-dialogue-nichika.json'
 import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
-import { guestLayout, nichikaLayout, recordLayout } from './pet/nichikaSize'
+import { nichikaLayout } from './pet/nichikaSize'
 
 const props = defineProps<{ songGreeting?: string; guest: boolean; present: boolean }>()
 const petEnv = usePetEnvStore()
@@ -68,7 +68,21 @@ function openPhone(mode: Mode, occasion: Occasion = 'outgoing') {
   bubble.hide()
   phone.value = { mode, occasion }
 }
+// Only a presented phone requests the canvas. Leave the portrait in its
+// dock through the fade, including while an incoming call awaits permission.
+const phoneStage = shallowRef<HTMLElement>()
+watch(phoneStage, async target => {
+  if (!target) return
+  const fade = dock.value?.getAnimations().find(a =>
+    'transitionProperty' in a && a.transitionProperty === 'opacity')
+  // A change to reduced motion can cancel the transition mid-flight.
+  if (fade) await fade.finished.catch(() => {})
+  if (phoneStage.value === target && target.isConnected &&
+      target.closest('dialog[open]:not(.closing)')) mirror.value = target
+}, { flush: 'post' })
+
 function closePhone() {
+  phoneStage.value = undefined
   mirror.value = undefined
   phone.value = undefined
 }
@@ -113,18 +127,12 @@ const greeting = ref(false)
 const horizontal = ref(props.guest ? 0 : 1)
 const viewport = ref({ w: innerWidth, h: innerHeight })
 const panelWidth = ref(0)
-const inRecords = computed(() => petEnv.dialogPanel?.dataset.petPanel === 'records')
+const panelHeight = ref(0)
 const dragging = ref(false)
-const pos = computed(() => {
-  if (inRecords.value && panelWidth.value) {
-    return recordLayout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value, props.guest, dragging.value)
-  }
-  const layout = props.guest ? guestLayout : nichikaLayout
-  return layout(viewport.value.w, viewport.value.h, horizontal.value, panelWidth.value)
-})
+const pos = computed(() => nichikaLayout(viewport.value.w, viewport.value.h,
+  horizontal.value, panelWidth.value, props.guest, dragging.value))
 const W = computed(() => pos.value.w)
 const H = computed(() => pos.value.h)
-const scale = computed(() => pos.value.scale)
 const placement = computed(() => horizontal.value >= .5 ? 'left' : 'right')
 function resize() {
   viewport.value = { w: innerWidth, h: innerHeight }
@@ -206,19 +214,32 @@ watch(() => props.guest && (pressed.value || menu.value || crossing.value || pen
 }, { flush: 'sync' })
 
 watch(() => petEnv.dialogPanel, (panel, _, cleanup) => {
-  panelWidth.value = panel?.offsetWidth ?? 0
+  function measure() {
+    panelWidth.value = panel?.offsetWidth ?? 0
+    panelHeight.value = panel?.offsetHeight ?? 0
+  }
+  measure()
   pointer = undefined
   pressed.value = dragging.value = false
   if (!panel) return
-  const observer = new ResizeObserver(() => { panelWidth.value = panel.offsetWidth })
+  const observer = new ResizeObserver(measure)
   observer.observe(panel)
   cleanup(() => observer.disconnect())
 }, { immediate: true, flush: 'post' })
 
+// Match the horizontal slide without resizing the WebGL canvas every frame.
+watch([panelWidth, H], ([width, height], [previous, oldHeight], cleanup) => {
+  const figure = dock.value?.parentElement
+  if (!figure || reduced.value || dragging.value || width === previous || height === oldHeight) return
+  const resize = figure.animate(
+    [{ transform: 'scale(' + oldHeight / height + ')' }, { transform: 'scale(1)' }],
+    { duration: 280, easing: 'ease-out' },
+  )
+  cleanup(() => resize.cancel())
+}, { flush: 'post' })
+
 function getCenter() {
-  const inset = W.value * scale.value / 2
-  const x = pos.value.x + (pos.value.origin === 'right' ? W.value - inset : inset)
-  return { x, y: viewport.value.h - H.value * scale.value / 2 }
+  return { x: pos.value.x + W.value / 2, y: viewport.value.h - H.value / 2 }
 }
 function ask() {
   if (props.guest || petEnv.isQuestionActive || singing.value || petEnv.dialogActive || wardrobe.value) return
@@ -420,13 +441,12 @@ function context(e: MouseEvent) {
   menu.value = true
 }
 function down(e: PointerEvent) {
-  if (!active.value || e.button !== 0 || !e.isPrimary || (petEnv.dialogActive && !inRecords.value)) return
-  if (inRecords.value) e.preventDefault() // keep keyboard focus in the player
-  if (crossing.value) return
+  if (!active.value || crossing.value || e.button !== 0 || !e.isPrimary) return
+  if (petEnv.dialogActive) e.preventDefault() // leave keyboard focus inside the dialog
   if (trip?.playState === 'running') trip.finish()
   pressed.value = true
-  pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, left: pos.value.x }
   const element = e.currentTarget as HTMLElement
+  pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, left: element.getBoundingClientRect().left }
   element.setPointerCapture(e.pointerId)
 }
 function move(e: PointerEvent) {
@@ -685,18 +705,17 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" class="fixed nichika-pet select-none" :inert="!present" :data-singing="singing"
     :class="{ 'pet-collapsing': petEnv.isCollapsing, 'song-guest': guest, dragging, crossing, inviting: aboveHead,
-      'record-edge': inRecords && !dragging && W > (viewport.w - panelWidth) / 2, 'record-right': inRecords && horizontal >= .5 }"
-    :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H*scale+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px',
-      '--panel': panelWidth+'px', '--guest-exit': (horizontal < .5 ? -pos.x - W * 1.5 : viewport.w - pos.x + W * .5) + 'px' }">
+      'panel-edge': panelWidth > 0 && !dragging && W > (viewport.w - panelWidth) / 2, 'panel-right': panelWidth > 0 && horizontal >= .5 }"
+    :style="{ left: pos.x+'px', bottom: '0px', width: W+'px', height: H+'px', '--figure-h': H+'px', '--pet-y': pos.y+'px', '--pet-x': pos.x+'px',
+      '--panel': panelWidth+'px', '--panel-height': panelHeight+'px', '--guest-exit': (horizontal < .5 ? -pos.x - W * 1.5 : viewport.w - pos.x + W * .5) + 'px' }">
     <button v-if="unavailable && !guest" type="button" class="recover rounded-lg border bg-popover px-3 py-2 text-sm"
       @click="petEnv.activePetType = 'static'">日花加载失败，切回普瑞赛斯</button>
     <button v-show="!unavailable" type="button" class="figure" aria-label="七草日花" aria-haspopup="menu"
       :class="{ 'cursor-grab': !dragging, 'cursor-grabbing': dragging }"
-      :style="{ transform: 'scale(' + scale + ')', transformOrigin: pos.origin + ' bottom',
-        '--hit': pos.interactive && active && !crossing ? 'auto' : 'none' }"
+      :style="{ '--hit': active && !crossing ? 'auto' : 'none' }"
       @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up"
       @click.stop="!$event.detail && poke()" @contextmenu.prevent="context" @dragstart.prevent>
-      <div ref="dock" class="dock" :class="{ 'phone-away': phone && mirror }">
+      <div ref="dock" class="dock" :class="{ 'phone-away': !!phoneStage }">
         <Teleport :to="mirror ?? 'body'" :disabled="!mirror">
           <div class="portrait">
             <img v-if="still" src="/assets/welcome/preview.png" alt="" @load="previewReady = true" @error="previewFailed = true" />
@@ -709,7 +728,7 @@ onBeforeUnmount(() => {
       :text="songHello || bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
       :emoji-label="bubble.emojiLabel.value" :placement="placement"
-      :vertical-offset="H * (1 - .88 * scale)" :horizontal-offset="aboveHead ? W - 6 : W * (1 - .9 * scale)" />
+      :vertical-offset="H * .12" :horizontal-offset="aboveHead ? W - 6 : W * .1" />
     <QuestionBubble :visible="asking && !!question" :question-text="question?.personas.nichika ?? ''"
       :input-type="question?.inputType" :choices="question?.choices ?? []" :placeholder="question?.placeholder"
       :icon-name="question?.icon" :max-length="question?.maxLength" :permanent-reject="question?.allowPermanentReject"
@@ -730,7 +749,7 @@ onBeforeUnmount(() => {
       </Teleport>
     </template>
     <Teleport to="body">
-      <PhoneScreen v-if="phone" :actor="actor" v-bind="phone" @mirror="mirror = $event"
+      <PhoneScreen v-if="phone" :actor="actor" v-bind="phone" @mirror="phoneStage = $event"
         @close="closePhone" @offered="markOffered(phone.occasion)" />
       <Wardrobe v-if="wardrobe" :dock="dock" :current="outfitId" :apply="applyOutfit" :automatic="automatic" @pin="pin"
         @mirror="mirror = $event" @close="closeWardrobe" />
@@ -802,7 +821,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   touch-action: none;
-  transition: transform .28s ease-out;
+  transform-origin: left bottom;
   pointer-events: none;
 }
 /* Limit pointer capture without cutting off long hair, sleeves or skirts. */
@@ -817,12 +836,15 @@ onBeforeUnmount(() => {
   clip-path: polygon(12% 0, 88% 0, 88% 23%, 100% 45%, 100% min(78%, 100% - 75px),
     var(--inner) var(--knee), var(--inner) 100%, 28% 100%, 28% var(--knee), 0 78%, 0 45%, 12% 23%);
 }
-/* On a narrow desktop, keep the overhanging part click-through. */
-.record-edge .figure::before {
-  --overlap: max(0px, 100% - (100vw - var(--panel)) / 2);
-  clip-path: inset(0 var(--overlap) 0 0);
+/* On nearly full-width dialogs leave the visible head and shoulders draggable
+   even with no side gutter. Keep the lower form controls click-through. */
+.panel-edge .figure::before {
+  --edge: clamp(0px, (100vw - var(--panel)) / 2, 100%);
+  --bottom: max(52%, 100% - (100dvh - var(--panel-height)) / 2);
+  clip-path: polygon(0 0, 86% 0, 86% 52%, var(--edge) 52%, var(--edge) var(--bottom),
+    100% var(--bottom), 100% 100%, 0 100%);
 }
-.record-edge.record-right .figure::before { clip-path: inset(0 0 0 var(--overlap)); }
+.panel-edge.panel-right .figure::before { transform: scaleX(-1); }
 .dock, .portrait {
   position: absolute; top: 0; left: 50%; translate: -50% 0; aspect-ratio: .68; height: 100%; pointer-events: none;
 }
@@ -832,18 +854,17 @@ onBeforeUnmount(() => {
 }
 .figure .dock { height: 104%; }
 @media (prefers-reduced-motion: no-preference) {
-  /* Only the empty dock is hidden while the phone owns the canvas. The
-     portrait returns inside it before the first frame of the reveal. */
+  /* The same dock fades out before handoff and back in after the return. */
   .dock { transition: opacity .32s ease, transform .4s cubic-bezier(.2,.75,.25,1); }
   .dock.phone-away {
     opacity: 0;
     transform: translateY(4%);
-    transition: none;
+    transition: opacity .2s ease-in, transform .2s ease-in;
   }
 }
 .portrait { transform-origin: 50% 0; }
 .portrait .drawn, .portrait img { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .nichika-pet:not(.dragging), .figure, .portrait canvas { transition: none; }
+  .nichika-pet:not(.dragging), .portrait canvas { transition: none; }
 }
 </style>

@@ -1111,9 +1111,12 @@ onBeforeUnmount(() => {
    and the current seat while the phone shows its own portrait. */
 .desktop-figure.phone-away { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .desktop-figure.phone-away { translate: 0 4%; }
-  .desktop-figure:not(.phone-away) {
+  .desktop-figure {
     transition: opacity .32s ease, translate .4s cubic-bezier(.2,.75,.25,1);
+  }
+  .desktop-figure.phone-away {
+    translate: 0 4%;
+    transition: opacity .2s ease-in, translate .2s ease-in;
   }
 }
 .perch-body {display:block}

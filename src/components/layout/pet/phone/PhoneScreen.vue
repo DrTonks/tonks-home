@@ -37,6 +37,14 @@ function toggleInfo() {
 let finish = 0
 function dismiss() {
   if (!dialog.value?.open || matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) return emit('close')
+  // Esc can arrive before the phone has risen. Start the descent from
+  // the current frame instead of flashing a fully open phone first.
+  const handset = dialog.value.querySelector<HTMLElement>('.handset')
+  if (handset) {
+    const style = getComputedStyle(handset)
+    handset.style.transform = style.transform
+    handset.style.opacity = style.opacity
+  }
   closing.value = true
   finish = window.setTimeout(() => emit('close'), 240)
 }

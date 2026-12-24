@@ -1,5 +1,6 @@
 // Run against a local pnpm dev server. The throwaway context only uses local assets.
 import assert from 'node:assert/strict'
+import { observeDeparture, checkDeparture } from './phone-transition-check.mjs'
 import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 const runtime = process.env.PLAYWRIGHT_MODULE_PATH
@@ -136,8 +137,27 @@ try {
     assert.ok(frames.every(([alpha], i) => !i || alpha >= frames[i - 1][0]))
     await page.waitForFunction(top => Math.abs(window.portrait.getBoundingClientRect().top - top) < .1, dock.y)
   }
+  // Cancel during the first frame, before the shared canvas can move.
+  await menu('视频电话')
+  const cancelled = await phone.elementHandle()
+  await cancelled.evaluate(dialog => {
+    if (!dialog.open || dialog.contains(window.portrait)) throw Error('missed the opening frame')
+    window.earlyHandoff = false
+    const observer = new MutationObserver(() => {
+      if (dialog.contains(window.portrait)) window.earlyHandoff = true
+      if (!dialog.isConnected) observer.disconnect()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await phone.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.nichika-pet .dock')).opacity === '1')
+  assert.equal(await page.evaluate(() => window.earlyHandoff), false)
   for (const how of ['native', 'keyboard']) {
+    await observeDeparture(page, '.nichika-pet .dock')
     await menu('视频电话')
+    await checkDeparture(page)
+    await phone.locator('.stage .drawn').waitFor()
     await phone.getByRole('button', { name: '拨打', exact: true }).click()
     await phone.getByRole('button', { name: '静音', exact: true, disabled: false }).waitFor({ timeout: 6000 })
     assert.equal(await page.evaluate(() => window.testMic.readyState), 'live')
