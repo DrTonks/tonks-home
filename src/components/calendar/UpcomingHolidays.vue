@@ -51,10 +51,11 @@ const upcoming = computed<Upcoming[]>(() => {
     }
   }
   const birthday = visitor.birthdayAfter(todayStr)
-  const nearest = all.sort((a, b) => a.date.localeCompare(b.date)).slice(0, birthday ? 2 : 3)
-  if (birthday) nearest.unshift({ name: birthday.name, date: birthday.date, color: 'hsl(var(--primary))', diffLabel: '' })
-  return nearest
+  // Keep the birthday first only when multiple items share the same date.
+  if (birthday) all.unshift({ name: birthday.name, date: birthday.date, color: 'hsl(var(--primary))', diffLabel: '' })
+  return all
     .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 3)
     .map((item) => {
       const diff = daysUntil(item.date, todayStr)
       return { ...item, diffLabel: diff === 0 ? '今天' : diff === 1 ? '明天' : `${diff}天后` }
