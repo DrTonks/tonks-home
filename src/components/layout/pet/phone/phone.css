@@ -53,10 +53,13 @@
 .speaker::after { content: ''; position: absolute; right: 3cqw; top: 50%; translate: 0 -50%; width: 2.2cqw; height: 2.2cqw; border-radius: 50%; background: radial-gradient(#596295,#121325 65%); box-shadow: 0 0 0 1px #252332 }
 header { z-index: 1; top: 0; padding: 8.5cqh 0 9cqh; background: linear-gradient(#211b34ad, #312036a6 64%, transparent); pointer-events: none }
 header h2 { color: white; font-size: 7.7cqw; line-height: 1.4; letter-spacing: .06em; font-weight: 600; margin: 0 }
-.status { position: relative; display: flex; align-items: center; justify-content: center; gap: 1.6cqw; font-size: max(12px, 3.7cqw); font-variant-numeric: tabular-nums }
+.status { position: relative; display: flex; align-items: center; justify-content: center; font-size: max(12px, 3.7cqw); font-variant-numeric: tabular-nums }
 .about { display: inline-flex; align-items: center; pointer-events: auto }
-.ai { margin-inline: -3px; padding: 2px 3px; text-decoration: underline dotted; text-underline-offset: .22em; border-radius: 5px }
-.ai:hover, .ai[aria-expanded=true] { background: #ffffff24 }
+.about button {
+  display: inline-flex; align-items: center; gap: 1.6cqw; min-height: 24px;
+  padding: 2px 6px; border-radius: 5px; font: inherit; font-variant-numeric: tabular-nums;
+}
+.about button:hover, .about button[aria-expanded=true] { background: #ffffff24 }
 .about [role=tooltip] {
   position: absolute; left: 50%; translate: -50% 0; top: 100%; width: 82%;
   background: var(--paper); color: var(--ink); border-radius: 3.8cqw;

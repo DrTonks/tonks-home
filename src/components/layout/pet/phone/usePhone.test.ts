@@ -102,6 +102,19 @@ it('renews an expiring ticket after slow mic permission, stops once and resumes 
   expect(music.isPlaying).toBe(true)
 })
 
+it('keeps the chat disclosure labelled with the current connection state', async () => {
+  const phone = await mount('chat')
+  const ws = Socket.latest!
+  expect(phone.status.value).toBe('连接中')
+  ws.event({ type: 'ready' })
+  expect(phone.status.value).toBe('在线')
+  phone.draft.value = '你好'
+  phone.submit()
+  expect(phone.status.value).toBe('正在输入…')
+  ws.event({ type: 'end', message: '连接已断开' })
+  expect(phone.status.value).toBe('已断开')
+})
+
 it('retains a draft if a previous turn fails', async () => {
   const phone = await mount('chat')
   const ws = Socket.latest!

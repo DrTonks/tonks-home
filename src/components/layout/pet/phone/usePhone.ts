@@ -59,6 +59,11 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   let closed = false
   const session = new AbortController()
   const status = computed(() => {
+    if (chat.value) {
+      if (state.value === 'ended') return '已断开'
+      if (pending.value) return '正在输入…'
+      return ready.value ? '在线' : '连接中'
+    }
     switch (state.value) {
       case 'live': return duration.value
       case 'opening': return priestess ? '正在同步信号…' : '正在接通…'

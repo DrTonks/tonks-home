@@ -85,17 +85,15 @@ onMounted(() => {
           <div class="status">
             <span class="about" @pointerenter="e => { if (e.pointerType === 'mouse') info = true }"
               @pointerleave="e => { if (e.pointerType === 'mouse' && !pinned) info = false }">
-              <button type="button" class="ai" aria-label="AI 说明" aria-describedby="phone-info"
-                :aria-expanded="info" @focus="focusInfo"
-                @click="toggleInfo" @blur="hideInfo">AI</button>
+              <button type="button" :aria-label="`${status}，AI 说明`" aria-describedby="phone-info"
+                :aria-expanded="info" @focus="focusInfo" @click="toggleInfo" @blur="hideInfo">
+                <Video v-if="!chat" :size="14" aria-hidden="true" />{{ status }}
+              </button>
               <span v-show="info" id="phone-info" role="tooltip">
                 <template v-if="chat">本次对话由 AI 生成，消息交由 DeepSeek 处理，关闭后本站不保存聊天记录。</template>
                 <template v-else>AI 合成语音，接通后按时计费。仅使用麦克风，不开启摄像头。语音由 Fish Audio 处理，识别后的文字交由 DeepSeek 处理。本站不保存录音和聊天记录。</template>
               </span>
             </span>
-            <span aria-hidden="true">·</span>
-            <template v-if="chat">{{ state === 'ended' ? '已断开' : pending ? '正在输入…' : ready ? '在线' : '连接中' }}</template>
-            <template v-else><Video :size="14"/> {{ status }}</template>
           </div>
           <button v-if="state === 'live'" type="button" class="corner cc" aria-label="字幕" :aria-pressed="captions" @click="captions = !captions"><Captions /></button>
         </header>
