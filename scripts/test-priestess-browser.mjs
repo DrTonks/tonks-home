@@ -69,7 +69,35 @@ try {
     await page.locator('.ctx-menu').waitFor({ timeout: 5000 })
   }
   const phone = page.locator('dialog.phone-layer[open]')
-  const closed = () => phone.waitFor({ state: 'detached', timeout: 3000 })
+  async function observeReturn() {
+    await pet.evaluate(image => {
+      const dock = image.closest('.desktop-figure')
+      const root = dock.closest('[inert]')
+      if (!root) throw Error('phone must suspend the desktop pet')
+      window.returnFrames = []
+      function sample() {
+        const style = getComputedStyle(dock)
+        const opacity = Number(style.opacity) * Number(getComputedStyle(root).opacity)
+        if (!root.inert) {
+          window.returnFrames.push(opacity)
+          if (opacity === 1 || window.returnFrames.length > 150) return
+        }
+        requestAnimationFrame(sample)
+      }
+      sample()
+    })
+  }
+  async function closed(reduced = false) {
+    await phone.waitFor({ state: 'detached', timeout: 3000 })
+    await page.waitForFunction(() => window.returnFrames.at(-1) === 1, null, { timeout: 2500 })
+    const frames = await page.evaluate(() => window.returnFrames)
+    if (reduced) assert.deepEqual(frames, [1])
+    else {
+      assert.ok(frames[0] < .2, 'portrait popped back at full opacity')
+      assert.ok(frames.some(a => a > 0 && a < 1), 'missing portrait fade')
+      assert.ok(frames.every((a, i) => !i || a >= frames[i - 1]))
+    }
+  }
   const micCount = () => page.evaluate(() => window.micCount)
   await pet.waitFor()
   await page.waitForTimeout(1800)
@@ -90,8 +118,26 @@ try {
   const feet = await phone.locator('.signal .figure').boundingBox()
   const sheet = await phone.locator('.chat-sheet').boundingBox()
   assert.ok(feet.y + feet.height < sheet.y, 'chat sheet covers the portrait')
+  await observeReturn()
   await page.keyboard.press('Escape')
   await closed()
+  // Take the call from a real seat. The phone must not replay the initial
+  // drop or discard the perch, even if the desktop portrait is invisible.
+  const seat = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('[data-pet-stop] .region-inner.visible .card-3d'))
+    const edge = cards.map(c => c.getBoundingClientRect()).find(r => r.top > 300 && r.width > 140)
+    if (!edge) throw Error('missing seat')
+    return { x: edge.x + edge.width / 2, y: edge.top }
+  })
+  const body = page.locator('[data-pet-layer] > .fixed:has(.desktop-figure)')
+  const pos = await body.boundingBox()
+  await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(seat.x, seat.y - pos.height / 2 + 12, { steps: 10 })
+  await page.mouse.up()
+  const sitting = page.locator('.desktop-figure .pet-breathe.sitting:not(.rising)')
+  await sitting.waitFor({ timeout: 3000 })
+  const seated = await body.boundingBox()
   for (const action of ['拒接', '接听']) {
     await menu()
     await button('视频电话').click()
@@ -99,6 +145,7 @@ try {
     await phone.getByText('接收到未知信号').waitFor()
     assert.equal(await phone.locator('.signal img').count(), 0)
     assert.equal(await micCount(), 0)
+    if (action === '拒接') await observeReturn()
     await button(action).click()
     if (action === '接听') {
       await phone.getByText('听得见吗？').waitFor()
@@ -106,14 +153,24 @@ try {
       assert.equal(await micCount(), 1)
       await button('静音').click()
       await button('恢复').waitFor()
+      await observeReturn()
       await button('挂断').click()
     }
     await closed()
+    assert.equal(await sitting.count(), 1)
+    assert.deepEqual(await body.boundingBox(), seated)
   }
   assert.equal(await page.evaluate(() => window.track.readyState), 'ended')
   await page.evaluate(() => window.audio.close())
   assert.deepEqual(grants, ['chat', 'phone', 'phone'].map(mode => ['priestess', mode]))
   assert.deepEqual(exchanges, [{ ticket: 'local-chat' }, { text: '听得到吗？' }, { ticket: 'local-phone', occasion: 'signal' }])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await menu()
+  await button('视频电话').click()
+  await phone.waitFor()
+  await observeReturn()
+  await phone.evaluate(dialog => dialog.close())
+  await closed(true)
   assert.deepEqual(errors, [])
   console.log('Priestess: guest gating, chat, unknown signal, decline, acceptance, captions and microphone release passed')
 } finally { await browser.close() }

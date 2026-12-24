@@ -939,7 +939,6 @@ onBeforeUnmount(() => {
     class="fixed z-50 select-none cursor-grab active:cursor-grabbing"
     :class="{ 'pet-collapsing': petEnv.isCollapsing }"
     :style="{
-      opacity: phoneVisible ? 0 : undefined,
       left: `${state.pos.value.x}px`,
       top: `${state.pos.value.y}px`,
       width: `${W}px`,
@@ -959,7 +958,7 @@ onBeforeUnmount(() => {
         @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
     </Teleport>
     <div class="drop-enter drop-layer">
-      <div ref="petRef" class="relative !overflow-visible">
+      <div ref="petRef" class="desktop-figure relative !overflow-visible" :class="{ 'phone-away': phoneVisible }">
         <!-- 对话气泡 -->
         <div class="seat-voice absolute inset-0 pointer-events-none z-[60]" :class="{ sitting: seated, rising }">
           <SpeechBubble
@@ -1110,6 +1109,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* The outer layer handles walking and the initial drop. Keep their transforms
+   and the current seat while the phone shows its own portrait. */
+.desktop-figure.phone-away { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-figure.phone-away { translate: 0 4%; }
+  .desktop-figure:not(.phone-away) {
+    transition: opacity .32s ease, translate .4s cubic-bezier(.2,.75,.25,1);
+  }
+}
 .perch-body {display:block}
 .pet-breathe {position:relative}
 .sitting .perch-body {
