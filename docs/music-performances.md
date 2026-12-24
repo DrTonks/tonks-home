@@ -16,19 +16,25 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 
 ## 当前文件
 
-《Eclipse》原曲的文件名是 `ECLIPSE_4a41e344.mp3`。日花版使用本地公告音色做离线人声转换，界面标记 AI 翻唱，原唱为 Aimer。没有实时推理或额外云端语音请求。
+《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱，以六段公告语音为参考，沿用原曲时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
 
-`public/assets/performances/` 下的 `nichika-stage.jpg` 是已有的舞台服头像，`eclipse-nichika-eb6d85d6500e.bin` 是 24 Hz 口型数据。完整 MP3 作为网站媒体单独存放，由 Git 忽略。线上发布后访客可直接访问这段音频。
+两个版本共用舞台封面 `nichika-stage.jpg`。同名的 24 Hz 口型文件与版本表一起进入 Git。MP3 在 Git 外维护，访客可以访问线上发布版。旧版《Eclipse》媒体保留供旧页面使用。
 
-换电脑后，先把存档的修复版 MP3 恢复到下方路径。也可在旧站仍有该版本时从线上恢复。用 PowerShell 在仓库根目录运行以下命令。
+如果本地缺少 MP3，可在对应版本已经上线后从服务器恢复。以下命令只补齐缺失文件，部署前校验完整 SHA-256。
 
 ```powershell
-$file = 'assets/performances/eclipse-nichika-eb6d85d6500e.mp3'
-if (!(Test-Path -LiteralPath "public/$file")) {
-  Invoke-WebRequest -Uri "https://tonks.top/$file" -OutFile "public/$file"
+$mixes = @{
+'eclipse-nichika-a943e2d6c63f.mp3' = 'a943e2d6c63fdf3e02594984ee0fddcdd0285f1870569f5d3eba4ed689216e17'
+'xiaoban-nichika-69d9d3f9d762.mp3' = '69d9d3f9d7624ee066f773c1295acc800cffa9fd80b3a7b7a0ae5f86dcef2bae'
 }
-if ((Get-FileHash -LiteralPath "public/$file" -Algorithm SHA256).Hash -ne 'eb6d85d6500e242edecf56b4fa1586c22385d2e7b4b2413950a99549be5a087b') {
-  throw '录音版本不匹配'
+foreach ($name in $mixes.Keys) {
+  $file = "assets/performances/$name"
+  if (-not (Test-Path -LiteralPath "public/$file")) {
+    Invoke-WebRequest "https://tonks.top/$file" -OutFile "public/$file"
+  }
+  if ((Get-FileHash -LiteralPath "public/$file" -Algorithm SHA256).Hash -ne $mixes[$name]) {
+    throw "录音版本不匹配 $name"
+  }
 }
 ```
 

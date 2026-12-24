@@ -86,3 +86,25 @@ it('groups uploaded recordings and retains their own stream and timeline after r
   await store.fetchList()
   expect(store.currentSong).toEqual(other)
 })
+
+it('switches between the two Nichika mixes without sharing their audio or lip tracks', () => {
+  const xiaoban = { ...song, filename: 'xiaoban_de7cfddb.mp3', artist: '陈粒', title: '小半' }
+  const store = useMusicStore()
+  store.songs = [song, xiaoban]
+  const urls = new Set<string>()
+  for (const original of store.songs) {
+    const takes = store.performancesFor(original.filename)
+    expect(takes).toHaveLength(1)
+    const take = takes[0]!
+    expect(take).toMatchObject({ id: 'nichika', artist: '七草日花', isAiCover: true })
+    expect(take.mouthUrl).toBe(take.audioUrl.replace(/\.mp3$/, '.bin'))
+    urls.add(take.audioUrl)
+    store.selectPerformance(original.filename, take.id)
+    expect(store.currentStreamUrl).toBe(take.audioUrl)
+    expect(store.currentSong?.lipSyncVersion).toBe(take.mouthUrl)
+    expect(store.currentSong?.filename).toBe(original.filename)
+    store.selectPerformance(original.filename, undefined)
+    expect(store.currentSong).toEqual(original)
+  }
+  expect(urls.size).toBe(2)
+})
