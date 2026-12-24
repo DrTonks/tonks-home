@@ -116,9 +116,9 @@ function onRage() { emit('rage') }
 </template>
 
 <style scoped>
-/* Keep a stable parent so opening a dialog never replays the drop animation
-   or recreates the Live2D canvas. Normally drift lines (45) stay above us. */
-[data-pet-layer] { position: relative; z-index: 40; }
+/* Mounted on expansion. Keep the entire pet and its bubbles above lingering
+   drift lines (45), below dialog backdrops (50) until a panel takes focus. */
+[data-pet-layer] { position: relative; z-index: 46; }
 .foreground { z-index: 220; }
 .foreground > :deep(.fixed) { pointer-events: auto; }
 .foreground :deep(.question-cloud-wrapper),

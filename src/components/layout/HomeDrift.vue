@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
   -webkit-user-select: none;
   user-select: none;
   pointer-events: none;
-  /* Above the regular pet layer (40), below dialog backdrops (50). */
+  /* Above home cards, below the expanded pet layer (46) and dialogs. */
   z-index: 45;
 }
 .whisper {
