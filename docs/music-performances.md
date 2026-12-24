@@ -16,16 +16,16 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 
 ## 当前文件
 
-《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱，以六段公告语音为参考，沿用原曲时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
+《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱（B 版），以《单车》AI 翻唱中的人声为音色参考，沿用各自原曲的时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
 
-两个版本共用舞台封面 `nichika-stage.jpg`。同名的 24 Hz 口型文件与版本表一起进入 Git。MP3 在 Git 外维护，访客可以访问线上发布版。旧版《Eclipse》媒体保留供旧页面使用。
+两个版本共用舞台封面 `nichika-stage.jpg`。同名的 24 Hz 口型文件与版本表一起进入 Git。MP3 在 Git 外维护，访客可以访问线上发布版。旧版音轨和口型保留供已打开的页面使用。
 
 如果本地缺少 MP3，可在对应版本已经上线后从服务器恢复。以下命令只补齐缺失文件，部署前校验完整 SHA-256。
 
 ```powershell
 $mixes = @{
-'eclipse-nichika-a943e2d6c63f.mp3' = 'a943e2d6c63fdf3e02594984ee0fddcdd0285f1870569f5d3eba4ed689216e17'
-'xiaoban-nichika-69d9d3f9d762.mp3' = '69d9d3f9d7624ee066f773c1295acc800cffa9fd80b3a7b7a0ae5f86dcef2bae'
+'eclipse-nichika-181deb48627e.mp3' = '181deb48627ef5dc34f6661adab12dbaa6156382c0f9e81d252b1f5220c84070'
+'xiaoban-nichika-d512c04ccb00.mp3' = 'd512c04ccb00d23296dd83211f3b6cb57fde3b7f963ae83c2a52d73602888619'
 }
 foreach ($name in $mixes.Keys) {
   $file = "assets/performances/$name"
