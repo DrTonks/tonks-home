@@ -4,7 +4,7 @@
 
 ## 日花客串
 
-在版本目录用 `id: 'nichika'` 登记日花的录音。桌面端播放有该版本的原唱时，日花从左侧出来邀请一次，约 7.5 秒后离开，音轨选择仍归听众。选择日花版后由她演唱，暂停或选中未播放时等候 12 秒。换回原唱、翻唱播放失败回退或切到普通曲目时结束客串。已经选择日花作为桌宠时沿用常驻立绘。主页在歌手选项的提示中说明 AI 翻唱，唱片曲库仍显示 AI 标记。
+在版本目录用 `id: 'nichika'` 登记日花的录音。桌面端播放有该版本的原唱时，日花从左侧出来邀请一次，约 7.5 秒后离开，邀请期间仍由常驻桌宠跟唱并显示歌词。选择日花版后由她演唱，暂停或选中未播放时等候 12 秒。换回原唱、翻唱播放失败回退或切到普通曲目时结束客串。已经选择日花作为桌宠时沿用常驻立绘。主页在歌手选项的提示中说明 AI 翻唱，唱片曲库仍显示 AI 标记。
 
 出场文案和等待时长在 `src/components/layout/pet/useSongGuest.ts`。临时日花复用 Spine、口型和歌词，不启动聊天、通话或独立播放器。其他桌宠通过 `useResidentSinging.ts` 判断是否只播放音符。曲库打开时常驻日花的空闲邀请由 `useRecordInvitation.ts` 单独控制。
 
@@ -16,7 +16,7 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 
 ## 当前文件
 
-《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱（B 版），以《单车》AI 翻唱中的人声为音色参考，沿用各自原曲的时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
+《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱（新版 B），以《单车》AI 翻唱中的人声为音色参考。音高提取与音色转换分开处理，沿用各自原曲的时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
 
 两个版本共用舞台封面 `nichika-stage.jpg`。同名的 24 Hz 口型文件与版本表一起进入 Git。MP3 在 Git 外维护，访客可以访问线上发布版。旧版音轨和口型保留供已打开的页面使用。
 
@@ -24,8 +24,8 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 
 ```powershell
 $mixes = @{
-'eclipse-nichika-181deb48627e.mp3' = '181deb48627ef5dc34f6661adab12dbaa6156382c0f9e81d252b1f5220c84070'
-'xiaoban-nichika-d512c04ccb00.mp3' = 'd512c04ccb00d23296dd83211f3b6cb57fde3b7f963ae83c2a52d73602888619'
+'eclipse-nichika-8465867fa4fe.mp3' = '8465867fa4fe1ba5bdee3f6ace82e395545854267f622a964ab56cd17c4e90e2'
+'xiaoban-nichika-156b5c25913f.mp3' = '156b5c25913f29a370a5916957662f0b7fc7a1e3a428a681336be2dffa8883de'
 }
 foreach ($name in $mixes.Keys) {
   $file = "assets/performances/$name"

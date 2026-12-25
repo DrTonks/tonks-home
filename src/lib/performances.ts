@@ -17,17 +17,17 @@ const catalogue = new Map<string, readonly Performance[]>([
     id: 'nichika',
     isAiCover: true,
     artist: '七草日花',
-    audioUrl: '/assets/performances/eclipse-nichika-181deb48627e.mp3',
+    audioUrl: '/assets/performances/eclipse-nichika-8465867fa4fe.mp3',
     coverUrl: '/assets/performances/nichika-stage.jpg',
-    mouthUrl: '/assets/performances/eclipse-nichika-181deb48627e.bin',
+    mouthUrl: '/assets/performances/eclipse-nichika-8465867fa4fe.bin',
   }]],
   ['xiaoban_de7cfddb.mp3', [{
     id: 'nichika',
     isAiCover: true,
     artist: '七草日花',
-    audioUrl: '/assets/performances/xiaoban-nichika-d512c04ccb00.mp3',
+    audioUrl: '/assets/performances/xiaoban-nichika-156b5c25913f.mp3',
     coverUrl: '/assets/performances/nichika-stage.jpg',
-    mouthUrl: '/assets/performances/xiaoban-nichika-d512c04ccb00.bin',
+    mouthUrl: '/assets/performances/xiaoban-nichika-156b5c25913f.bin',
   }]],
 ])
 
