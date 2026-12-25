@@ -9,6 +9,7 @@
  * placement 由父组件按桌宠在视口的位置动态计算，控制气泡朝向与尾巴方向。
  */
 import { ref, watch, onBeforeUnmount, computed } from 'vue'
+import { bubbleImageTranslate } from '@/lib/petReactions'
 import { NOTE_SYMBOLS } from './state'
 
 type BubbleMode = 'thinking' | 'status' | 'typing' | 'lyric' | 'notes' | 'emoji'
@@ -134,6 +135,7 @@ const noteSymbols = computed(() => NOTE_SYMBOLS)
       <!-- 表情包：图片，气泡贴合尺寸 -->
       <span v-else-if="mode === 'emoji'">
         <img v-if="failedEmoji !== emoji" :src="emoji" class="bubble-emoji" :alt="emojiLabel"
+          :style="{ translate: bubbleImageTranslate(emoji) }"
           draggable="false" @error="failedEmoji = emoji" />
         <span v-else class="emoji-fallback">{{ emojiLabel }}</span>
       </span>

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { createReactionPicker, findReaction, legacyReaction, petReactions } from './petReactions'
+import { bubbleImageTranslate, createReactionPicker, findReaction, legacyReaction, petReactions } from './petReactions'
 
 describe('pet reaction policy', () => {
+  it('centers bottom-aligned artwork without shifting opaque or unknown images', () => {
+    const art = findReaction('live2d', 'u_cute')!
+    // This 162px sticker has 24 transparent rows above its artwork and none below.
+    expect(bubbleImageTranslate(art.src)).toBe('0 -7.41%')
+    expect(bubbleImageTranslate(findReaction('static', 'quiet_happy')!.src)).toBeUndefined()
+    expect(bubbleImageTranslate('/assets/emoji/other.png')).toBeUndefined()
+  })
   it('keeps persona-exclusive images separate and recognizes the old image pool', () => {
     expect(findReaction('live2d', 'quiet_happy')).toBeUndefined()
     expect(findReaction('static', 'u_cheer')).toBeUndefined()

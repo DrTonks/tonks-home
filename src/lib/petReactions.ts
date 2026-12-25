@@ -11,11 +11,19 @@ export interface PetReaction {
   label: string
   fallback?: string
   legacySrc?: string
+  bubbleOffsetYPercent?: number
   scenes: string[]
   pets: string[]
 }
 const assetMap: Record<string, { src: string; label: string }> = assets
 export const petReactions: PetReaction[] = config.items.map(item => ({ ...item, ...assetMap[item.id]! }))
+
+// Center visible artwork, leaving shared comment stickers and bubble bounds intact.
+export function bubbleImageTranslate(src: string) {
+  const offset = petReactions.find(item => item.src === src)?.bubbleOffsetYPercent
+  return offset ? `0 ${offset}%` : undefined
+}
+
 export function findReaction(pet: PetPersona, id: unknown): PetReaction | undefined {
   return typeof id === 'string' ? petReactions.find(item => item.id === id && item.pets.includes(pet)) : undefined
 }

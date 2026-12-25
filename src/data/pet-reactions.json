@@ -135,6 +135,7 @@
     {
       "id": "u_cute",
       "token": ":2233:9879bbb846b78bbd:",
+      "bubbleOffsetYPercent": -7.41,
       "description": "俏皮地卖萌、打招呼",
       "pets": [
         "live2d"
@@ -148,6 +149,7 @@
     {
       "id": "u_surprise",
       "token": ":2233:987deaf4c942c347:",
+      "bubbleOffsetYPercent": -11.73,
       "description": "吃惊，意料之外的消息",
       "pets": [
         "static",
@@ -160,6 +162,7 @@
     {
       "id": "u_drink",
       "token": ":2233:a71dbf474a9fabb2:",
+      "bubbleOffsetYPercent": -9.57,
       "description": "喝水休息一下",
       "pets": [
         "static",
@@ -173,6 +176,7 @@
     {
       "id": "u_confused",
       "token": ":2233:76299860fa9bced2:",
+      "bubbleOffsetYPercent": -9.88,
       "description": "困惑，没太明白",
       "pets": [
         "static",
@@ -186,6 +190,7 @@
     {
       "id": "u_cry",
       "token": ":2233:c4476304aecd27ae:",
+      "bubbleOffsetYPercent": -13.89,
       "description": "夸张地哭哭、委屈",
       "pets": [
         "live2d"
@@ -198,6 +203,7 @@
     {
       "id": "u_laugh",
       "token": ":2233:fe766c59519dc255:",
+      "bubbleOffsetYPercent": -9.88,
       "description": "大笑，真的很开心",
       "pets": [
         "live2d"
@@ -211,6 +217,7 @@
     {
       "id": "u_grievance",
       "token": ":2233:1e8fa95fcf7c8b96:",
+      "bubbleOffsetYPercent": -9.57,
       "description": "委屈巴巴，轻轻抱怨",
       "pets": [
         "live2d"
@@ -223,6 +230,7 @@
     {
       "id": "u_angry",
       "token": ":2233:f74354d83bbcd2d6:",
+      "bubbleOffsetYPercent": -12.35,
       "description": "气呼呼，抗议被戳",
       "pets": [
         "live2d"
@@ -235,6 +243,7 @@
     {
       "id": "u_speechless",
       "token": ":2233:8b0d0b8becb28a00:",
+      "bubbleOffsetYPercent": -12.35,
       "description": "无言以对、短暂沉默",
       "pets": [
         "static",
@@ -249,6 +258,7 @@
     {
       "id": "u_embarrassed",
       "token": ":2233:1eda3a0677b96e7f:",
+      "bubbleOffsetYPercent": -6.79,
       "description": "流汗、尴尬、心虚",
       "pets": [
         "static",
@@ -261,6 +271,7 @@
     {
       "id": "u_best",
       "token": ":2233:cc25333ddd02746e:",
+      "bubbleOffsetYPercent": -14.51,
       "description": "举起第一名牌子，夸奖、祝贺",
       "pets": [
         "static",
@@ -274,6 +285,7 @@
     {
       "id": "u_cheer",
       "token": ":2233:7b31e98b9d156055:",
+      "bubbleOffsetYPercent": -11.73,
       "description": "比耶、庆祝、打招呼",
       "pets": [
         "live2d"
@@ -287,6 +299,7 @@
     {
       "id": "u_gloomy",
       "token": ":2233:889616080e5a94e9:",
+      "bubbleOffsetYPercent": -9.57,
       "description": "郁闷，心情有点低落",
       "pets": [
         "live2d"
@@ -312,6 +325,7 @@
     {
       "id": "cat_comfy",
       "token": ":blobcat:75b9f498d1d5a7b6:",
+      "bubbleOffsetYPercent": -6.64,
       "description": "裹着被子，困倦、晚安",
       "pets": [
         "static",
