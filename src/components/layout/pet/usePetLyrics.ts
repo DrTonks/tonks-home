@@ -2,7 +2,8 @@
  * 桌宠歌词与间奏共用一次 LRC 加载和同一条播放时钟。
  * 气泡显示仍由 currentLyric 决定。间奏只提供可用时间窗，不退出唱歌状态。
  */
-import { readonly, ref, watch, onScopeDispose } from 'vue'
+import { computed, readonly, ref, shallowRef, watch, onScopeDispose } from 'vue'
+import { inNoteCue, musicNoteCues } from './musicNoteCues'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { getLyrics } from '@/api/music'
@@ -18,31 +19,15 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   const store = useMusicStore()
   const { audioEl } = useAudioAnalyzer()
   const interlude = ref<string | null>(null)
-  let lyrics: LyricLine[] = []
+  const lyrics = shallowRef<LyricLine[]>([])
+  const cues = computed(() => musicNoteCues(lyrics.value, !!store.currentSong?.hasLyrics, store.duet, 'priestess'))
   let generation = 0
   let loading = false
   let lastKey = ''
-  let introTimer: ReturnType<typeof setTimeout> | null = null
-
-  function clearIntro() {
-    if (introTimer) clearTimeout(introTimer)
-    introTimer = null
-  }
 
   function hideLyrics() {
-    clearIntro()
     if (lastKey && bubble.isMusicMode()) bubble.hide()
     lastKey = ''
-  }
-
-  // 只在开始唱歌时显示音符，切换演唱立绘不会重置计时器。
-  function showIntro() {
-    bubble.showNotes()
-    lastKey = 'N'
-    clearIntro()
-    introTimer = setTimeout(() => {
-      if (lastKey === 'N') hideLyrics()
-    }, 3000)
   }
 
   function clearInterlude() {
@@ -53,19 +38,19 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   function blankKey(t: number, margin: number) {
     const media = audioEl.value
     const filename = store.currentSong?.filename
-    if (!media || !filename || !state.singingState.value || state.rageActive.value ||
+    if (store.duet || !media || !filename || !state.singingState.value || state.rageActive.value ||
         !store.isPlaying || media.paused || media.ended || media.seeking ||
         media.readyState < 3 || !Number.isFinite(t) || t < 20) return null
-    const i = lyrics.findIndex(line => line.time > t)
+    const i = lyrics.value.findIndex(line => line.time > t)
     if (i < 2) return null // 前奏、第一句后、尾奏和纯音乐
-    const next = lyrics[i].time
+    const next = lyrics.value[i].time
     if (next - t < margin * (media.playbackRate || 1) || next >= media.duration) return null
     return filename + ':' + next
   }
 
   function canStartInterlude() {
     const t = audioEl.value?.currentTime
-    return interlude.value !== null && t !== undefined && !currentLyric(lyrics, t) &&
+    return interlude.value !== null && t !== undefined && !currentLyric(lyrics.value, t) &&
       blankKey(t, START_MARGIN) === interlude.value
   }
 
@@ -75,30 +60,33 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
       return
     }
     const t = audioEl.value?.currentTime ?? store.currentTime
-    const line = currentLyric(lyrics, t)
+    const line = currentLyric(lyrics.value, t)
     if (line) {
       clearInterlude()
       const key = 'L' + line.time
       if (key !== lastKey) {
-        clearIntro()
         bubble.showLyric(line.texts[0] ?? '', line.texts[1] ?? '')
         lastKey = key
       }
       return
     }
+    if (inNoteCue(cues.value, t)) {
+      if (lastKey !== 'N') bubble.showNotes()
+      lastKey = 'N'
+    } else if (lastKey) hideLyrics()
     const gap = blankKey(t, RETURN_MARGIN)
-    if (lastKey && (lastKey !== 'N' || gap)) hideLyrics()
     // 临近下一句只允许已经开始的动作收尾，拖到空档末尾不新起步。
     interlude.value = gap && gap !== interlude.value ? blankKey(t, START_MARGIN) : gap
   }
 
   watch(
-    [() => !!state.singingState.value, () => store.currentSong?.filename, () => !!store.currentSong?.hasLyrics],
-    ([singing, filename, hasLyrics], [wasSinging, oldFilename, hadLyrics]) => {
-      if (filename !== oldFilename || hasLyrics !== hadLyrics) {
+    [() => !!state.singingState.value, () => store.currentSong?.filename, () => !!store.currentSong?.hasLyrics,
+      () => store.duet],
+    ([singing, filename, hasLyrics, duet], [, oldFilename, hadLyrics, oldDuet]) => {
+      if (filename !== oldFilename || hasLyrics !== hadLyrics || duet !== oldDuet) {
         ++generation
         loading = false
-        lyrics = []
+        lyrics.value = []
         clearInterlude()
         hideLyrics()
       }
@@ -107,16 +95,18 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
         hideLyrics()
         return
       }
-      if (!wasSinging) showIntro()
+      if (store.duetPending) return
+      if (duet) lyrics.value = duet.priestess.lines
+      else if (store.duetFallback) lyrics.value = store.duetFallback
       update()
       // 暂停、继续、间奏和切换立绘都复用同一曲目的请求与解析结果。
-      if (!filename || !hasLyrics || loading || lyrics.length) return
+      if (!filename || !hasLyrics || loading || lyrics.value.length || store.duetFallback) return
       loading = true
       const token = generation
       void getLyrics(filename).then(raw => {
         if (generation !== token || store.currentSong?.filename !== filename) return
         loading = false
-        lyrics = parseLRC(raw)
+        lyrics.value = parseLRC(raw)
         update()
       })
     },
@@ -140,7 +130,6 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
 
   onScopeDispose(() => {
     ++generation
-    clearIntro()
     clearInterlude()
   })
   return { interlude: readonly(interlude), canStartInterlude }

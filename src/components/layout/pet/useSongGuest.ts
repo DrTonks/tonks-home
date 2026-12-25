@@ -38,19 +38,26 @@ export function useSongGuest() {
   }
 
   watch([() => music.originalSong?.filename, () => music.nichikaSource,
-    () => music.isPlaying, () => music.singerSelection],
-  ([name, singer, playing, revision], [previous, previousSinger, wasPlaying, lastRevision]) => {
+    () => music.isPlaying, () => music.singerSelection, () => music.duet, () => music.duetPending],
+  ([name, singer, playing, revision], [previous, previousSinger, wasPlaying, lastRevision, previousDuet]) => {
     const switched = name !== previous
     const picked = lastRevision !== undefined && revision !== lastRevision
     if (switched) {
       leave()
       introduced = undefined
     }
+    // A duet already has two performers. Don't cover the opening lyrics
+    // with a solo invitation, or keep the temporary cast after pausing.
+    if (music.duetPending || music.duet) {
+      leave()
+      env.nichikaOnStage = !!music.duet && playing
+      return
+    }
     if (!name || (!singer && !music.performancesFor(name).some(take => take.artist.trim() === '七草日花'))) return leave()
 
     if (!singer) {
-      // A deliberate switch back (or audio error fallback) must clear the stage.
-      if (!playing || (!switched && (picked || previousSinger))) return leave()
+      // Deleting the playing duet also restores the original, without a manual pick.
+      if (!playing || (!switched && (picked || previousSinger || previousDuet))) return leave()
       // Offer the alternate once per track, never on every pause/resume.
       if (introduced === name || (!switched && wasPlaying)) return
     } else if (!playing && !picked && (!wasPlaying || audioEl.value?.ended)) {

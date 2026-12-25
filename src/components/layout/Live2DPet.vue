@@ -32,6 +32,7 @@ import {
   NOTE_SYMBOLS,
 } from './pet/live2d/state'
 import { usePetEnvStore } from '@/stores/petEnv'
+import { useMusicStore } from '@/stores/music'
 import dialogue from '@/data/pet-dialogue-live2d.json'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import CelebrationEffect from './pet/CelebrationEffect.vue'
@@ -68,11 +69,19 @@ type Live2DDialogue = {
 }
 const dl = dialogue as unknown as Live2DDialogue
 const emit = defineEmits<{ balances: [] }>()
+const props = defineProps<{ guestStart?: { x: number; y: number } }>()
 
 const petEnv = usePetEnvStore()
+const music = useMusicStore()
+const resident = computed(() => petEnv.activePetType === 'live2d')
+const listening = computed(() => music.isPlaying && (!!music.duet || petEnv.listeningToNichika))
 const adminStore = useAdminStore()
 const allQs2 = questionsData as PetQuestion[]
 const state = createLive2DState()
+// Only choose a free corner for a new arrival. The model owns its position
+// throughout the song, including when taking or releasing the microphone.
+if (props.guestStart) state.pos.value = { ...props.guestStart }
+const petRoot = ref<HTMLElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
 
 const modelCtrl = useLive2DModel(containerRef)
@@ -144,16 +153,23 @@ const singing = useLive2DSinging(
   },
   () => {
     if (disposed) return // B4/B2: 已卸载则跳过，防止 resumeTracking 在销毁路径重注册造成泄漏
-    interaction.resumeTracking()
     // 唱歌结束 → 收回 mic + 同步菜单状态
     propsEnabled.value.mic = false
+    interaction.resumeTracking()
     emotion.applyMood('idle')
     emotion.initIdleTimers()
   },
   (count: number) => spawnSingingNotes(count),
 )
 
-const emotion = useLive2DEmotion(state, model, singing.isSinging)
+const emotion = useLive2DEmotion(state, model, computed(() => singing.isSinging.value || listening.value))
+watch(listening, active => {
+  if (!model.value) return
+  if (active) {
+    emotion.clearIdleTimers()
+    if (state.mood.value === 'sleep' || state.mood.value === 'cry') emotion.applyMood('idle')
+  } else if (!singing.isSinging.value) emotion.initIdleTimers()
+})
 const isAsleep = computed(() => state.mood.value === 'sleep')
 const interaction = useLive2DInteraction(
   pixiAppRef,
@@ -161,7 +177,7 @@ const interaction = useLive2DInteraction(
   state.pos,
   state.moved,
   () => {
-    if (state.mood.value === 'idle' && !bubble.visible.value && Math.random() < 0.6) {
+    if (!listening.value && state.mood.value === 'idle' && !bubble.visible.value && Math.random() < 0.6) {
       reactions.sayLocal('turn', pick(dl.turn))
     }
   },
@@ -179,6 +195,10 @@ watch(
 
 // B1: defineExpose 必须在 <script setup> 顶层
 defineExpose({
+  // Keep an open editor or a pending gesture alive across a track change.
+  interacting: computed(() => interaction.isDragging() || ctxMenuShow.value || showNotebook.value ||
+    showDevPanel.value || showRecommendations.value || questions.isActive.value ||
+    introPlaying.value || weatherBubbleVisible.value),
   wakeFromWallpaper() {
     if (!isAsleep.value || document.hidden || petEnv.isCollapsing || petEnv.isMusicPlaying ||
         singing.isSinging.value || interaction.isDragging() || ctxMenuShow.value) return false
@@ -192,7 +212,8 @@ defineExpose({
   getCenter: () => ({ x: state.pos.value.x + LIVE2D_W / 2, y: state.pos.value.y + LIVE2D_H / 2 }),
 })
 
-const { placement, fit } = usePetPlacement(state.pos, LIVE2D_W, LIVE2D_H, () => petEnv.dialogPanel)
+const { placement, fit } = usePetPlacement(state.pos, LIVE2D_W, LIVE2D_H,
+  () => petEnv.dialogPanel, petRoot)
 
 function pick(arr: string[]): string {
   return arr.length ? arr[Math.floor(Math.random() * arr.length)] : ''
@@ -222,7 +243,7 @@ function toggleProp(key: 'desk' | 'mic') {
 watch(
   () => state.mood.value,
   (m) => {
-    if (!model.value || bubble.visible.value || questions.isActive.value) return
+    if (!model.value || bubble.visible.value || questions.isActive.value || (listening.value && m === 'idle')) return
     const key = m as keyof Live2DDialogue
     const lines = dl[key]
     if (lines && Array.isArray(lines) && ['happy', 'angry', 'cry', 'sleep', 'idle'].includes(m)) {
@@ -486,7 +507,7 @@ usePanelSpeaker({
   figure: () => containerRef.value?.querySelector('canvas'),
   busy: () => !model.value || petEnv.isMusicPlaying || singing.isSinging.value || state.mood.value !== 'idle' ||
     interaction.isDragging() || petEnv.isCollapsing || introPlaying.value || specialDate.isCelebrating.value,
-})
+}, () => resident.value)
 
 const offerNews = useIdleNews('live2d', bubble, () =>
   disposed || petEnv.isCollapsing || !model.value || introPlaying.value || interaction.isDragging() ||
@@ -517,31 +538,41 @@ onMounted(async () => {
   }
 
   petEnv.isLive2DReady = true
-  // 道具初始状态由 propsEnabled 控制，不在此强制开启
   emotion.initIdleTimers()
   interaction.startMouseTracking()
-  // 模型加载期间可能已交棒给日花，挂载时也要遵守当前演唱归属。
   emotion.checkSingingEnv(singing.canSing.value)
   if (singing.canSing.value) singing.startSinging()
+  if (resident.value) void initResident()
+})
 
+// Guest and resident have the same controls. Only the resident initiates
+// greetings, weather requests and questions, once per loaded model.
+let initialized = false
+watch(resident, selected => {
+  if (selected && model.value) void initResident()
+})
+
+async function initResident() {
+  if (initialized || disposed) return
+  initialized = true
   // 特殊日期检测（生日等）— U酱的活泼庆祝文案
-  const isSpecialDay = specialDate.checkToday(bubble, '生日快乐！！！U酱给你准备了惊喜哦~🎂🎉')
+  const isSpecialDay = !listening.value && specialDate.checkToday(bubble, '生日快乐！！！U酱给你准备了惊喜哦~🎂🎉')
 
   const l2dGreet = () => {
-    if (petEnv.nichikaOnStage) return
+    if (!resident.value || petEnv.nichikaOnStage) return
     const h = new Date().getHours()
     const slot =
       h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
     reactions.sayLocal('greeting', pick(dl.greeting[slot]))
   }
 
-  if (!isSpecialDay) {
+  if (!isSpecialDay && !listening.value) {
     // === 每日天气首屏 ===
     if (!weatherVisitor.isDailyWeatherShown()) {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData) {
+      if (wData && resident.value && !listening.value) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(dl.weather_talk)
         weatherBubbleVisible.value = true
@@ -565,7 +596,7 @@ onMounted(async () => {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (petEnv.nichikaOnStage) return
+        if (!resident.value || petEnv.nichikaOnStage) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(dl.location_change as string[])
           if (line) bubble.say(line, true)
@@ -577,7 +608,7 @@ onMounted(async () => {
   }
 
   idleTalkTimer = setInterval(async () => {
-    if (document.hidden || petEnv.nichikaOnStage) return
+    if (!resident.value || document.hidden || petEnv.nichikaOnStage) return
     // B12: 唱歌或其它气泡显示时跳过闲聊
     if (
       state.mood.value !== 'idle' ||
@@ -615,7 +646,7 @@ onMounted(async () => {
 
   // 提问定时器（每 120s 尝试一次）
   questionTimer = setInterval(() => {
-    if (document.hidden || petEnv.dialogActive || petEnv.nichikaOnStage) return
+    if (!resident.value || document.hidden || petEnv.dialogActive || petEnv.nichikaOnStage) return
     if (petEnv.isQuestionActive || petEnv.nichikaInteracting || !questions.canAskNow()) return
     if (
       singing.isSinging.value ||
@@ -631,7 +662,7 @@ onMounted(async () => {
       petEnv.isQuestionActive = true
     }
   }, 120_000)
-})
+}
 
 onBeforeUnmount(() => {
   disposed = true // B4: 标记已卸载
@@ -652,6 +683,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="petRoot"
     class="fixed z-50 select-none"
     :class="{ 'pet-collapsing': petEnv.isCollapsing }"
     :style="{
@@ -669,6 +701,7 @@ onBeforeUnmount(() => {
       @pointermove="interaction.onPointerMove"
       @pointerup="interaction.onPointerUp"
       @pointercancel="interaction.onPointerUp"
+      @lostpointercapture="interaction.onPointerUp"
       @click="handleClick"
       @contextmenu="onContextMenu"
       @dragstart.prevent

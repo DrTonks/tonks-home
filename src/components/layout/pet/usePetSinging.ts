@@ -1,7 +1,9 @@
 /**
  * 桌宠唱歌状态机 + 音符特效
  */
-import { onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { currentLyric } from '@/lib/lrc'
+import { sampleMouth } from '@/lib/lip-sync'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { useResidentSinging } from './useResidentSinging'
@@ -55,7 +57,10 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
       const next = pickNextSinging(state.singingState.value)
       state.singingState.value = next
       state.showFrame.value = FRAMES[next]
-      spawnSingingNotes(3)
+      // The pixel sprites have no separate jaw. Accent the notes using her
+      // own vocal envelope, without starting another animation loop.
+      const vocal = store.duet?.priestess.mouth
+      spawnSingingNotes(vocal ? 1 + Math.round(3 * sampleMouth(vocal, store.currentTime)) : 3)
       if (Math.random() < 0.5) {
         state.action.value = state.seated.value || Math.random() < 0.5 ? 'sway' : 'bounce'
         state.actionProgress.value = 0
@@ -131,7 +136,8 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
 
   function takeMic() {
     // A pause/resume before the walk's final RAF can already own a new mic timer.
-    if (t.singingTimer !== null || c.musicStopped || !store.isPlaying || !state.singingState.value || state.rageActive.value) return
+    if (waitingForTurn.value || state.walking.value || t.singingTimer !== null || c.musicStopped || !store.isPlaying ||
+        !state.singingState.value || state.rageActive.value) return
     t.singingTimer = setTimeout(() => {
       if (!state.singingState.value || !store.isPlaying || state.rageActive.value) return
       state.singingState.value = 'singing-1'
@@ -169,8 +175,16 @@ export function usePetSinging(state: PetState, onSingingExit: () => void) {
     () => { if (!state.rageActive.value) handleMusicStop() },
     () => !state.rageActive.value, spawnSingingNotes,
   )
+  // Keep a single singing session across alternating lines. An interlude
+  // walk would carry her offstage while the other singer is performing.
+  const waitingForTurn = computed(() => !!store.duet && !!state.singingState.value &&
+    store.isPlaying && !currentLyric(store.duet.priestess.lines, store.currentTime))
+  watch(waitingForTurn, waiting => {
+    if (waiting) putAwayMic()
+    else takeMic()
+  })
   onMounted(() => {
-    if (hasSignal.value) tryResumeSinging()
+    if (hasSignal.value || store.duet) tryResumeSinging()
   })
 
   // C3: 组件卸载时清理定时器/RAF，防止 pending timer 泄漏

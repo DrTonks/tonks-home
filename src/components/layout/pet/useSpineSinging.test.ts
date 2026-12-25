@@ -51,7 +51,8 @@ it('samples the playback clock only on a sung line, reuses a paused track and fa
     expect(mouth()).toBe(0)
     music.currentTime = 9
     await nextTick()
-    expect(bubble.mode.value).toBe('notes')
+    // Only 6.8 seconds of blank space before the next line.
+    expect(bubble.visible.value).toBe(false)
     music.isPlaying = false
     await nextTick()
     expect(bubble.visible.value).toBe(false)
@@ -78,9 +79,38 @@ it('ignores late lyrics after switching to an instrumental and releases the old 
     await nextTick()
     finish('[00:00.00]这句属于上一首')
     await nextTick()
+    expect(bubble.visible.value).toBe(false)
+    music.currentTime = 2
+    await nextTick()
     expect(bubble.mode.value).toBe('notes')
+    expect(bubble.visible.value).toBe(true)
+    music.currentTime = 4
+    await nextTick()
+    expect(bubble.visible.value).toBe(false)
     expect(mouth()).toBe(0)
     expect(request).toHaveBeenCalledTimes(1)
     expect(cancel).toHaveBeenCalledOnce()
+  } finally { scope.stop() }
+})
+
+it('briefly shows notes once in a long break and restores the lyric on seek', async () => {
+  lyrics.mockResolvedValue('[00:01]一\n[00:29]二')
+  music.isPlaying = true
+  const scope = effectScope()
+  try {
+    const bubble = useSpeechBubble()
+    scope.run(() => useSpineSinging(bubble, () => false))
+    await nextTick()
+    await nextTick()
+    for (const [time, visible] of [[8.2, false], [9.5, true], [11.7, false], [21, false]] as const) {
+      music.currentTime = time
+      await nextTick()
+      expect(bubble.visible.value).toBe(visible)
+      if (visible) expect(bubble.mode.value).toBe('notes')
+    }
+    music.currentTime = 2
+    await nextTick()
+    expect(bubble.mode.value).toBe('lyric')
+    expect(bubble.visible.value).toBe(true)
   } finally { scope.stop() }
 })

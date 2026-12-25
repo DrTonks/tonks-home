@@ -1,21 +1,27 @@
 <script setup lang="ts">
 /**
  * 桌宠切换编排器
- * - 常驻角色只有一位，日花可以按歌曲临时出场
+ * - 保留常驻角色，按歌曲的声部邀请其他桌宠
  * - Transition 动画控制入场/离场
  * - 暴怒期间禁止切换
  */
 import { computed, defineAsyncComponent, h, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
 import { usePetEnvStore } from '@/stores/petEnv'
 import DesktopPet from './DesktopPet.vue'
 import Live2DPet from './Live2DPet.vue'
 import { useSongGuest } from './pet/useSongGuest'
+import { duetEntrance } from './pet/usePetPlacement'
 
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
 const admin = useAdminStore()
+const music = useMusicStore()
+// Preserve the visitor's resident choice (and U's loaded Live2D model).
+const duet = computed(() => music.isPlaying && !!music.duet)
+const residentU = computed(() => petEnv.activePetType === 'live2d')
 const { guest, greeting } = useSongGuest()
 // Only one Nichika instance. Promoting a singer changes her role in place,
 // and a quick replay can cancel the slide-out without rebuilding WebGL.
@@ -51,6 +57,9 @@ onBeforeUnmount(() => {
 
 const desktopPetRef = ref<InstanceType<typeof DesktopPet> | null>(null)
 const live2DPetRef = ref<InstanceType<typeof Live2DPet> | null>(null)
+// A manual interaction may extend an existing visit, never start a new one.
+const visitingU = computed<boolean>(wasVisiting =>
+  !residentU.value && (music.harmonyGuest || (!!wasVisiting && !!live2DPetRef.value?.interacting)))
 
 const SpinePet = defineAsyncComponent({
   loader: () => import('./SpinePet.vue'),
@@ -63,6 +72,12 @@ const SpinePet = defineAsyncComponent({
   }, '日花加载失败，切回普瑞赛斯') : h('span', { hidden: true }),
 })
 const spinePetRef = ref<InstanceType<typeof SpinePet> | null>(null)
+// Decide only at entrance. Don't bind dragging or the resident's walk to
+// the guest's position or make the parent render on every animation frame.
+const entrance = ref<ReturnType<typeof duetEntrance>>()
+watch([duet, () => petEnv.activePetType], ([playing, type]) => {
+  entrance.value = playing ? duetEntrance(type, getPetCenter(), window.innerWidth, window.innerHeight) : undefined
+}, { immediate: true })
 watch([showNichika, resident], ([show, regular]) => {
   if (show) {
     visiting.value = !regular
@@ -108,7 +123,8 @@ function onRage() { emit('rage') }
   <div data-pet-layer :class="{ foreground: petEnv.dialogActive }">
     <Transition name="pet-fade">
       <DesktopPet
-        v-if="petEnv.activePetType === 'static'"
+        v-if="petEnv.activePetType === 'static' || duet"
+        :guest-start="entrance?.priestess"
         ref="desktopPetRef"
         @balances="showBalances"
         @rage="onRage"
@@ -117,11 +133,13 @@ function onRage() { emit('rage') }
     </Transition>
 
     <Transition name="pet-fade">
-      <Live2DPet v-if="petEnv.activePetType === 'live2d'" ref="live2DPetRef" @balances="showBalances" />
+      <Live2DPet v-if="visitingU || residentU"
+        :guest-start="entrance?.live2d"
+        ref="live2DPetRef" @balances="showBalances" />
     </Transition>
     <Transition v-if="mounted" appear :name="visiting ? 'guest' : 'pet-fade'" @after-leave="releaseSinger">
       <SpinePet v-show="showNichika" ref="spinePetRef" :guest="visiting" :present="showNichika"
-        :song-greeting="greeting" @balances="showBalances" />
+        :guest-right="entrance?.nichikaRight" :song-greeting="greeting" @balances="showBalances" />
     </Transition>
   </div>
   <BalanceDialog v-if="admin.isLoggedIn && balancesOpen !== undefined" v-model:open="balancesOpen" />

@@ -42,6 +42,7 @@ export function useLive2DSinging(
   let trackGeneration = 0
   let loadedVersion: string | null = null
   let loadedWithLyrics = false
+  let harmonizing = false
   let ticking = false
   let hasLyric = false
   let singingRafId: number | null = null
@@ -51,7 +52,7 @@ export function useLive2DSinging(
   const canSing = useResidentSinging(
     hasSignal, startSinging,
     () => { if (ticking) stopSinging() },
-    () => !!modelRef.value, onSpawnNotes,
+    () => !!modelRef.value, onSpawnNotes, 'live2d',
   )
 
   // LRC 歌词
@@ -79,6 +80,8 @@ export function useLive2DSinging(
     if (audio && !audio.paused && !audio.seeking && !audio.ended &&
         audio.readyState >= 3 && ticking && !document.hidden) {
       const t = audio.currentTime
+      // 短和声按声音时钟开合及切句，不等下次 timeupdate，尤其是拖动进度后。
+      if (harmonizing) updateLRC(t)
       if (frames) {
         if (hasLyric) open = sampleMouth(frames, t)
       } else if (hasLyric && hasSignal.value) {
@@ -137,6 +140,7 @@ export function useLive2DSinging(
       if (key !== lastKey) {
         clearIntro()
         bubble.showLyric(line.texts[0] ?? '', line.texts[1] ?? '')
+        if (harmonizing && !document.hidden) onSpawnNotes?.(2)
         lastKey = key
       }
       hasLyric = true
@@ -159,6 +163,7 @@ export function useLive2DSinging(
     loadedFor = ''
     loadedVersion = null
     loadedWithLyrics = false
+    harmonizing = false
   }
 
   function loadMouth(song: MusicFile) {
@@ -172,13 +177,22 @@ export function useLive2DSinging(
   async function loadTrack(song: MusicFile | null) {
     resetTrack()
     const generation = trackGeneration
-    if (song?.hasLyrics) loadMouth(song)
     loadedFor = song?.filename ?? ''
     loadedWithLyrics = !!song?.hasLyrics
+    const harmony = store.duet?.harmony
+    if (harmony) {
+      // 分谱已随两位主唱的歌词加载，混音口型与伴唱无关。
+      harmonizing = true
+      frames = harmony.mouth
+      lyrics = harmony.lines
+      updateLRC(store.currentTime)
+      return
+    }
     if (song?.hasLyrics) {
-      const text = await getLyrics(song.filename)
+      loadMouth(song)
+      const lines = store.duetFallback ?? parseLRC(await getLyrics(song.filename))
       if (generation === trackGeneration && ticking) {
-        lyrics = parseLRC(text)
+        lyrics = lines
         updateLRC(store.currentTime)
       }
     }
@@ -189,15 +203,16 @@ export function useLive2DSinging(
       () => store.currentSong?.filename ?? '',
       () => !!store.currentSong?.hasLyrics,
       () => store.currentSong?.lipSyncVersion ?? null,
+      () => store.duet?.harmony,
     ],
-    ([fname, withLyrics, version]) => {
+    ([fname, withLyrics, version, harmony]) => {
       if (!ticking || !canSing.value) return
-      if (fname !== loadedFor || withLyrics !== loadedWithLyrics) {
+      if (fname !== loadedFor || withLyrics !== loadedWithLyrics || harmonizing !== !!harmony) {
         clearIntro()
         bubble.hide()
         lastKey = ''
         void loadTrack(store.currentSong)
-      } else if (loadedVersion !== version && store.currentSong?.hasLyrics) {
+      } else if (!harmony && loadedVersion !== version && store.currentSong?.hasLyrics) {
         loadMouth(store.currentSong)
       }
     },
@@ -223,18 +238,22 @@ export function useLive2DSinging(
     unbindMouth = () => internal.off('beforeModelUpdate', updateMouth)
     startEyeSwitch()
     singingTick()
-    showIntro()
-    // 自动冒音符：setTimeout 链式，每次间隔独立随机 0.7~2.7s
+    if (store.harmonySinging) bubble.hide()
+    else showIntro()
+    if (store.currentSong) void loadTrack(store.currentSong)
+    // 和声起句已有音符。空拍时沿用旁听的节奏，不插入新的气泡。
     function scheduleNote() {
       if (!ticking) return
       noteSpawnTimer = setTimeout(() => {
         if (!ticking) return
-        if (!document.hidden) onSpawnNotes?.(3)
+        if (!document.hidden) {
+          if (!harmonizing) onSpawnNotes?.(3)
+          else if (!hasLyric && hasSignal.value) onSpawnNotes?.(2)
+        }
         scheduleNote()
-      }, 700 + Math.random() * 2000)
+      }, harmonizing ? 1600 + Math.random() * 900 : 700 + Math.random() * 2000)
     }
     scheduleNote()
-    if (store.currentSong) void loadTrack(store.currentSong)
   }
 
   function stopSinging() {

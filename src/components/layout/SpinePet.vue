@@ -18,6 +18,8 @@ import { useSpeechBubble } from './pet/useSpeechBubble'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
+import { useNichikaNotes } from './pet/useNichikaNotes'
+import ClickSparkles from './welcome/ClickSparkles.vue'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
 import { useRecordInvitation } from './pet/useRecordInvitation'
 import { useIdleNews } from './pet/useIdleNews'
@@ -33,7 +35,7 @@ import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
 import { nichikaLayout } from './pet/nichikaSize'
 
-const props = defineProps<{ songGreeting?: string; guest: boolean; present: boolean }>()
+const props = defineProps<{ songGreeting?: string; guest: boolean; guestRight?: boolean; present: boolean }>()
 const petEnv = usePetEnvStore()
 const emit = defineEmits<{ balances: [] }>()
 const admin = useAdminStore()
@@ -122,9 +124,9 @@ const Wardrobe = defineAsyncComponent({
 const root = ref<HTMLElement>()
 const crossing = ref(false)
 const greeting = ref(false)
-// Only a fresh song invitation enters from the left. Track selection never
-// repositions a resident or overrides a visitor's drag.
-const horizontal = ref(props.guest ? 0 : 1)
+// A fresh guest enters from the left unless the duet partner is there.
+// Switching tracks never overrides a visitor's drag.
+const horizontal = ref(props.guest && !props.guestRight ? 0 : 1)
 const viewport = ref({ w: innerWidth, h: innerHeight })
 const panelWidth = ref(0)
 const panelHeight = ref(0)
@@ -161,7 +163,7 @@ const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
 const { singing, mouth, line, emphasis, audioEl } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
-  (props.guest && !music.nichikaSource) ||
+  (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
 // Overlay only the caption. The live mouth track and LRC keep advancing.
 const songHello = computed(() => props.songGreeting && active.value && !phone.value &&
@@ -274,7 +276,10 @@ function react(text: string, id: string, pose?: Pose) {
   lastComment = performance.now()
   return true
 }
-function poke() {
+const sparkles = ref<InstanceType<typeof ClickSparkles>>()
+function poke(event?: PointerEvent) {
+  // A tap still gets visual feedback during a song or the dialogue cooldown.
+  sparkles.value?.burst(event?.offsetX ?? W.value / 2, event?.offsetY ?? H.value * .35)
   if (busy() || petEnv.dialogActive || music.isPlaying) return
   const hit = repertoire.poke(performance.now())
   if (!hit) return
@@ -401,6 +406,11 @@ async function changeSide() {
 }
 
 const portraitReady = computed(() => !!actor.value || (still.value && previewReady.value))
+const notes = useNichikaNotes(() => singing.value && portraitReady.value &&
+  !hidden.value && !reduced.value && !wardrobe.value, line, mouth)
+const showSparkles = computed(() => active.value && portraitReady.value &&
+  !hidden.value && !reduced.value && !petEnv.petModal && !petEnv.dialogActive &&
+  !crossing.value && !dragging.value && !menu.value && !pendingAction.value)
 watch(portraitReady, shown => {
   if (!props.guest && shown && !petEnv.dialogActive && !phone.value && !wardrobe.value && !dragging.value)
     enter(horizontal.value < .5 ? -1 : 1)
@@ -458,10 +468,10 @@ function move(e: PointerEvent) {
 }
 function up(e: PointerEvent) {
   if (pointer?.id !== e.pointerId) return
-  const click = e.type === 'pointerup' && !dragging.value && !petEnv.dialogActive
+  const click = e.type === 'pointerup' && e.button === 0 && !dragging.value && !petEnv.dialogActive
   pressed.value = dragging.value = false
   pointer = undefined
-  if (click) poke()
+  if (click) poke(e)
 }
 
 // Never try to rebuild a lost WebGL context on a permanently dead canvas.
@@ -723,6 +733,10 @@ onBeforeUnmount(() => {
           </div>
         </Teleport>
       </div>
+      <span v-for="n in notes" :key="n.id" class="singing-note" aria-hidden="true"
+        :style="{ left: n.x + '%', top: n.y + '%', '--hue': n.hue,
+          '--side': n.x < 50 ? -1 : 1, animationDelay: n.delay + 'ms' }">{{ n.symbol }}</span>
+      <ClickSparkles v-if="showSparkles" ref="sparkles" />
     </button>
     <SpeechBubble :visible="!!songHello || bubble.visible.value" :mode="songHello ? 'typing' : bubble.mode.value"
       :text="songHello || bubble.text.value"
@@ -853,6 +867,26 @@ onBeforeUnmount(() => {
   pointer-events: none; opacity: 0; transition: opacity .25s;
 }
 .figure .dock { height: 104%; }
+.singing-note {
+  position: absolute;
+  pointer-events: none;
+  translate: -50% -50%;
+  font: 600 clamp(16px, calc(var(--figure-h) * .036), 24px)/1 sans-serif;
+  color: hsl(var(--hue) 76% 41%);
+  text-shadow: 0 0 3px white, 0 0 10px hsl(var(--hue) 85% 60% / .55);
+  opacity: 0;
+  animation: note-float 2.5s ease-out forwards;
+}
+.dark .singing-note {
+  color: hsl(var(--hue) 90% 73%);
+  text-shadow: 0 0 3px #211d32, 0 0 12px hsl(var(--hue) 90% 62% / .8);
+}
+@keyframes note-float {
+  from { transform: scale(.5) rotate(-12deg); }
+  20% { opacity: 1; transform: translateY(calc(var(--figure-h) * -.025)) scale(1.15); }
+  60% { opacity: .8; transform: translate(calc(var(--side) * .45em), calc(var(--figure-h) * -.11)) rotate(12deg); }
+  to { opacity: 0; transform: translate(calc(var(--side) * .75em), calc(var(--figure-h) * -.2)) scale(.65) rotate(25deg); }
+}
 @media (prefers-reduced-motion: no-preference) {
   /* The same dock fades out before handoff and back in after the return. */
   .dock { transition: opacity .32s ease, transform .4s cubic-bezier(.2,.75,.25,1); }

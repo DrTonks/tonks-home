@@ -1,6 +1,40 @@
 import { computed, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue'
+import type { PetType } from '@/stores/petEnv'
+import { LIVE2D_W, LIVE2D_H } from './live2d/useLive2DModel'
+import { W, H } from './state'
 
 type Position = { x: number; y: number }
+
+// Reserve one side for Nichika. Keep the lower corners clear for the
+// calendar and player, and never pass entry coordinates to the resident.
+export function duetEntrance(resident: PetType, center: Position, vw: number, vh: number) {
+  const nichikaRight = center.x < vw / 2
+  const left = resident === 'nichika' ? !nichikaRight : nichikaRight
+  const low = center.y <= vh / 2
+  const lowerX = (width: number) => Math.round(vw * (left ? .44 : .56) - width / 2)
+  const priestess = resident === 'live2d' && low
+    ? { x: lowerX(W), y: Math.max(0, vh - H - 48) }
+    : { x: left ? 100 : vw - W - 100, y: Math.min(80, Math.max(0, vh - H)) }
+  const live2d = resident === 'nichika' || low
+    ? { x: lowerX(LIVE2D_W), y: Math.max(0, vh - LIVE2D_H - 8) }
+    : { x: left ? 30 : vw - LIVE2D_W - 30, y: Math.min(150, Math.max(0, vh - LIVE2D_H)) }
+
+  // On short screens the two smaller pets may not fit vertically.
+  // Shift only the arriving guest, accounting for U's 5vh lift.
+  const p = resident === 'static' ? center : { x: priestess.x + W / 2, y: priestess.y + H / 2 }
+  const u = resident === 'live2d' ? center : { x: live2d.x + LIVE2D_W / 2, y: live2d.y + LIVE2D_H / 2 }
+  const gap = (W + LIVE2D_W) / 2 + 12
+  if (Math.abs(p.x - u.x) < gap && Math.abs(p.y - u.y + vh * .05) < (H + LIVE2D_H) / 2) {
+    const beside = (x: number) => x + (x < vw / 2 ? gap : -gap)
+    if (resident === 'live2d') priestess.x = beside(u.x) - W / 2
+    else live2d.x = beside(p.x) - LIVE2D_W / 2
+  }
+  return {
+    nichikaRight,
+    priestess: resident === 'static' ? undefined : priestess,
+    live2d: resident === 'live2d' ? undefined : live2d,
+  }
+}
 
 export function clampPetPosition(x: number, y: number, width: number, height: number): Position {
   return {
@@ -33,7 +67,7 @@ export function fitCanvas(viewport: number, panel: number, width: number) {
 }
 
 export function usePetPlacement(pos: Ref<Position>, width: number, height: number,
-  inDialog?: () => HTMLElement | null) {
+  inDialog?: () => HTMLElement | null, root?: Ref<HTMLElement | null>) {
   const viewportWidth = ref(window.innerWidth)
 
   const fit = ref({ scale: 1, interactive: true, origin: 'center' })
@@ -46,7 +80,7 @@ export function usePetPlacement(pos: Ref<Position>, width: number, height: numbe
   let motion: Animation | undefined
 
   function moveTo(next: Position) {
-    const el = document.querySelector<HTMLElement>('[data-pet-layer] > .fixed')
+    const el = root?.value
     const from = el?.getBoundingClientRect()
     motion?.cancel()
     pos.value = next
@@ -58,10 +92,11 @@ export function usePetPlacement(pos: Ref<Position>, width: number, height: numbe
   }
 
   function align(panel: HTMLElement | null) {
+    // A drag during the previous dialog replaces its original return spot.
+    if (parked && parked !== pos.value) home = parked = undefined
     if (!panel) {
       restoreSize()
-      // Dragging writes a new position object, so a user placement takes priority.
-      if (home && pos.value === parked) moveTo(clampPetPosition(home.x, home.y, width, height))
+      if (home) moveTo(clampPetPosition(home.x, home.y, width, height))
       home = parked = undefined
       return
     }

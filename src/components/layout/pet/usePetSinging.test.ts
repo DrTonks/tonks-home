@@ -1,18 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, nextTick, onBeforeUnmount } from 'vue'
+import { createRenderer, effectScope, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { getLyrics } from '@/api/music'
+import { deleteMusic, getLyrics, getMusicList } from '@/api/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { createPetState, FRAMES } from './state'
 import { usePetAutonomy } from './usePetAutonomy'
+import { isDuetArtist, parseDuetLrc } from '@/lib/duet'
+import { useLive2DSinging } from './live2d/useLive2DSinging'
+import { useSongGuest } from './useSongGuest'
+import { useSpineSinging } from './useSpineSinging'
 import { usePetLyrics } from './usePetLyrics'
 import { usePetSinging } from './usePetSinging'
 import { usePetWalk } from './usePetWalk'
 import { useSpeechBubble } from './useSpeechBubble'
 
-vi.mock('@/api/music', () => ({ getLyrics: vi.fn() }))
+vi.mock('@/api/music', () => ({
+  deleteMusic: vi.fn(), getLyrics: vi.fn(), getMusicList: vi.fn(), getMusicStreamUrl: (file: string) => '/music/' + file,
+}))
 vi.mock('./drawWalk', () => ({ drawProfile() {} }))
 
 // Keep the song timers and the display clock independent. Missing a frame
@@ -75,6 +81,7 @@ function frame(ms: number) {
 
 async function mountPet() {
   const store = useMusicStore()
+  const bubble = useSpeechBubble()
   let state!: ReturnType<typeof createPetState>
   let singing!: ReturnType<typeof usePetSinging>
   let walk!: ReturnType<typeof usePetWalk>
@@ -84,7 +91,6 @@ async function mountPet() {
       state = createPetState()
       singing = usePetSinging(state, vi.fn())
       onBeforeUnmount(singing.stopAllSinging)
-      const bubble = useSpeechBubble()
       const lyrics = usePetLyrics(state, bubble)
       walk = usePetWalk(state, bubble.isMusicMode, singing.putAwayMic, vi.fn(),
         vi.fn(), undefined, singing.takeMic)
@@ -113,8 +119,372 @@ async function mountPet() {
     Object.assign(audioEl.value!, { paused: true })
     await nextTick()
   }
-  return { state, auto, stroll, pause, store, singing }
+  return { state, auto, stroll, pause, store, singing, bubble }
 }
+
+describe('uploaded duet score', () => {
+  const song = { filename: 'take.mp3', title: '合唱', artist: '七草日花,阿肆', hasLyrics: true }
+  const mouth = btoa('\xff'.repeat(24 * 45))
+  const nichika = { lines: [[30000, 34000, '日花独唱'], [35000, 38000, '日花和声']], mouth }
+  const priestess = { lines: [[26000, 30000, '阿肆独唱'], [35000, 37000, '阿肆主唱']], mouth }
+  function encode(parts: unknown) {
+    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(parts))))
+    return '\uFEFF[tonks-duet-v1:' + encoded + ']\r\n[00:30.00]普通播放器'
+  }
+  const lrc = encode({ nichika, priestess })
+
+  it('requires the partner and two valid parts, and keeps UTF-8 and millisecond timing', () => {
+    expect(isDuetArtist(' 阿肆 ， 七草日花 ')).toBe(true)
+    expect(isDuetArtist('七草日花，')).toBe(false)
+    expect(isDuetArtist('七草日花,七草日花')).toBe(false)
+    expect(parseDuetLrc(lrc)?.nichika.lines[0]).toEqual({ time: 30, end: 34, texts: ['日花独唱'] })
+    expect(parseDuetLrc('[tonks-duet-v1:bad]')).toBeNull()
+    expect(parseDuetLrc(encode({ nichika }))).toBeNull()
+    expect(parseDuetLrc(encode({ nichika, priestess: { lines: [[1, 0, '无效']], mouth } }))).toBeNull()
+    expect(parseDuetLrc(encode({ nichika, priestess: { lines: [[0, 110, '甲'], [109, 200, '乙']], mouth } }))).toBeNull()
+    expect(parseDuetLrc(encode({ nichika, priestess: { lines: [[0, 45001, '超时']], mouth } }))).toBeNull()
+    expect(parseDuetLrc(encode({ nichika, priestess: { ...priestess, mouth: btoa('a'.repeat(24 * 44)) } }))).toBeNull()
+  })
+
+  it('keeps both leads playable when optional backing cues are broken', () => {
+    const pair = parseDuetLrc(lrc)
+    for (const harmony of [
+      { ...nichika, mouth: '!bad' },
+      { lines: [[0, 100, '啊']], mouth: btoa('a'.repeat(24)) },
+      { lines: [[500, 480, '啊']], mouth },
+    ]) expect(parseDuetLrc(encode({ nichika, priestess, harmony }))).toEqual(pair)
+  })
+
+  it('shares one LRC across solos, overlapping lines, seeking, pause and resume', async () => {
+    const music = useMusicStore()
+    music.songs = [song]
+    music.isPlaying = false
+    vi.mocked(getLyrics).mockClear().mockResolvedValue(lrc)
+    const scope = effectScope()
+    try {
+      const guest = scope.run(useSongGuest)!
+      const partner = useSpeechBubble()
+      const spine = scope.run(() => useSpineSinging(partner, () => !music.duet))!
+      const { bubble, state, pause } = await mountPet()
+      expect(getLyrics).not.toHaveBeenCalled()
+      music.play(0)
+      await nextTick()
+      await nextTick()
+      expect(guest.guest.value).toBe(true)
+      expect(guest.greeting.value).toBe('')
+      expect(partner.original.value).toBe('日花独唱')
+      expect(spine.mouth()).toBe(1)
+      expect(bubble.visible.value).toBe(false)
+      expect(state.showFrame.value).toBe(FRAMES.idle)
+      const seek = async (time: number) => {
+        audioEl.value!.currentTime = music.currentTime = time
+        await nextTick()
+        vi.advanceTimersByTime(100)
+      }
+      await seek(28)
+      expect(bubble.original.value).toBe('阿肆独唱')
+      expect(state.showFrame.value).toBe(FRAMES['singing-1'])
+      expect(partner.visible.value).toBe(false)
+      expect(spine.mouth()).toBe(0)
+      await seek(36)
+      expect(bubble.original.value).toBe('阿肆主唱')
+      expect(partner.original.value).toBe('日花和声')
+      await seek(37)
+      expect(bubble.visible.value).toBe(false)
+      expect(partner.mode.value).toBe('lyric')
+      await pause()
+      expect(guest.guest.value).toBe(false)
+      expect(bubble.visible.value || partner.visible.value).toBe(false)
+      music.togglePlay()
+      await nextTick()
+      expect(guest.guest.value).toBe(true)
+      expect(getLyrics).toHaveBeenCalledTimes(1)
+      music.stop()
+      await nextTick()
+      expect(guest.guest.value).toBe(false)
+      expect(music.duet).toBeUndefined()
+    } finally { scope.stop() }
+  })
+
+  it('dismisses the duet guest when deleting a playing take even if a solo alternate remains', async () => {
+    const music = useMusicStore()
+    const original = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Eclipse', artist: 'Aimer' }
+    const take = { ...song, versionOf: original.filename }
+    vi.mocked(getMusicList)
+      .mockResolvedValueOnce({ success: true, music: [original, take] })
+      .mockResolvedValueOnce({ success: true, music: [original] })
+    vi.mocked(getLyrics).mockResolvedValueOnce(lrc)
+    vi.mocked(deleteMusic).mockResolvedValueOnce({ success: true, deleted: take.filename })
+    await music.fetchList()
+    const scope = effectScope()
+    try {
+      const { guest, greeting } = scope.run(useSongGuest)!
+      music.selectPerformance(original.filename, 'upload:' + take.filename)
+      music.play(0)
+      await nextTick()
+      await nextTick()
+      expect(music.duet).toBeTruthy()
+      expect(guest.value).toBe(true)
+      await music.remove(take.filename, original.filename)
+      await nextTick()
+      expect(music.currentSong).toEqual(original)
+      expect(music.isPlaying).toBe(true)
+      expect(guest.value).toBe(false)
+      expect(greeting.value).toBe('')
+    } finally { scope.stop() }
+  })
+
+  it('keeps a resident Nichika on her part when switching from the parent and restores her ordinary song', async () => {
+    const music = useMusicStore()
+    const env = usePetEnvStore()
+    env.activePetType = 'nichika'
+    music.songs[0]!.filename = 'parent.mp3'
+    vi.mocked(getMusicList).mockResolvedValueOnce({
+      success: true, music: [music.songs[0]!, { ...song, versionOf: 'parent.mp3' }],
+    })
+    await music.fetchList()
+    vi.mocked(getLyrics).mockClear().mockImplementation(async name =>
+      name === song.filename ? lrc : '[00:30]原版')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    const scope = effectScope()
+    try {
+      const visit = scope.run(useSongGuest)!
+      const bubble = useSpeechBubble()
+      scope.run(() => useSpineSinging(bubble, () => false))
+      await nextTick()
+      await nextTick()
+      expect(bubble.original.value).toBe('原版')
+      music.selectPerformance('parent.mp3', 'upload:take.mp3')
+      await nextTick()
+      await nextTick()
+      expect(bubble.original.value).toBe('日花独唱')
+      expect(visit.guest.value).toBe(false)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(env.activePetType).toBe('nichika')
+      music.selectPerformance('parent.mp3', undefined)
+      await nextTick()
+      await nextTick()
+      expect(bubble.original.value).toBe('原版')
+      expect(vi.mocked(getLyrics).mock.calls.map(([name]) => name)).toEqual(['parent.mp3', 'take.mp3', 'parent.mp3'])
+    } finally { scope.stop() }
+  })
+
+  it('keeps a resident U animated and listening to a two-part duet, then returns the mic', async () => {
+    const music = useMusicStore()
+    const env = usePetEnvStore()
+    env.activePetType = 'live2d'
+    music.songs.push(song)
+    music.songs[0]!.hasLyrics = false
+    const model = { autoUpdate: true, renderable: true, internalModel: { on() {}, off() {} } }
+    const scope = effectScope()
+    vi.mocked(getLyrics).mockClear().mockResolvedValue(lrc)
+    try {
+      const notes = vi.fn()
+      const bubble = useSpeechBubble()
+      const live = scope.run(() => useLive2DSinging(shallowRef(model), bubble, ref(false), vi.fn(), vi.fn(), notes))!
+      await live.startSinging()
+      expect(live.isSinging.value).toBe(true)
+      music.play(1)
+      await nextTick()
+      await nextTick()
+      expect(live.isSinging.value).toBe(false)
+      vi.advanceTimersByTime(2600)
+      expect(model.autoUpdate && model.renderable).toBe(true)
+      expect(bubble.visible.value).toBe(false)
+      expect(notes).toHaveBeenCalledWith(2)
+      expect(env.activePetType).toBe('live2d')
+      music.togglePlay()
+      await nextTick()
+      notes.mockClear()
+      vi.advanceTimersByTime(5000)
+      expect(notes).not.toHaveBeenCalled()
+      expect(model.autoUpdate && model.renderable).toBe(true)
+      music.togglePlay()
+      await nextTick()
+      expect(notes).toHaveBeenCalledWith(2)
+      music.play(0)
+      await nextTick()
+      vi.advanceTimersByTime(300)
+      expect(model.autoUpdate && model.renderable && live.isSinging.value).toBe(true)
+      expect(getLyrics).toHaveBeenCalledOnce()
+    } finally { scope.stop() }
+  })
+
+  it.each(['live2d', 'static'] as const)('uses the backing part only on its cues with %s resident', async resident => {
+    const music = useMusicStore()
+    const env = usePetEnvStore()
+    env.activePetType = resident
+    const harmony = {
+      lines: [[32000, 33300, '啊～'], [35500, 37000, '啊'], [43000, 44000, '尾句']],
+      mouth: btoa('\x80'.repeat(24 * 45)),
+    }
+    vi.mocked(getLyrics).mockClear().mockResolvedValue(encode({ nichika, priestess, harmony }))
+    vi.stubGlobal('fetch', vi.fn())
+    music.songs[0]!.hasLyrics = false
+    music.songs.push(song)
+    music.play(1)
+    const seek = async (t: number) => {
+      audioEl.value!.currentTime = music.currentTime = t
+      await nextTick()
+    }
+    await seek(25)
+    await nextTick()
+    const bubble = useSpeechBubble()
+    const intro = vi.spyOn(bubble, 'showNotes')
+    const notes = vi.fn()
+    let render: (() => void) | undefined
+    let mouth = -1
+    const model = {
+      autoUpdate: true, renderable: true,
+      internalModel: {
+        on(_: string, fn: () => void) { render = fn },
+        off() { render = undefined },
+        coreModel: { setParameterValueById(id: string, v: number) {
+          if (id === 'ParamMouthOpenY') mouth = v
+        } },
+      },
+    }
+    const scope = effectScope()
+    try {
+      const live = scope.run(() => useLive2DSinging(shallowRef(model), bubble, ref(false), vi.fn(), vi.fn(), notes))!
+      await live.startSinging()
+      vi.advanceTimersByTime(2600)
+      expect(model.autoUpdate && model.renderable).toBe(true)
+      expect(live.isSinging.value).toBe(false)
+      expect(notes).toHaveBeenCalledWith(2)
+      expect(bubble.visible.value).toBe(false)
+      notes.mockClear()
+      await seek(31.8)
+      expect(model.autoUpdate && model.renderable && live.isSinging.value).toBe(true)
+      render?.()
+      expect(mouth).toBe(0)
+      expect(bubble.visible.value).toBe(false)
+      // The audio clock crosses the cue before the next timeupdate.
+      audioEl.value!.currentTime = 32.1
+      render?.()
+      expect(mouth).toBeCloseTo(128 / 255)
+      expect(bubble.original.value).toBe('啊～')
+      expect(notes).toHaveBeenCalledOnce()
+      await seek(34)
+      expect(live.isSinging.value).toBe(true) // Keep the mic through a short breath.
+      render?.()
+      expect(mouth).toBe(0)
+      expect(bubble.visible.value).toBe(false)
+      notes.mockClear()
+      vi.advanceTimersByTime(2600)
+      expect(notes).toHaveBeenCalledWith(2)
+      expect(bubble.visible.value).toBe(false)
+      await seek(36)
+      expect(bubble.original.value).toBe('啊')
+      music.currentSong!.lipSyncVersion = 'refreshed'
+      await nextTick()
+      expect(fetch).not.toHaveBeenCalled()
+      music.togglePlay()
+      await nextTick()
+      vi.advanceTimersByTime(250)
+      expect(model.autoUpdate && model.renderable).toBe(true)
+      expect(render).toBeUndefined()
+      expect(bubble.visible.value).toBe(false)
+      music.togglePlay()
+      await nextTick()
+      expect(bubble.visible.value).toBe(true)
+      expect(bubble.original.value).toBe('啊')
+      await seek(39)
+      expect(music.harmonyGuest).toBe(true) // A long break releases the mic, not the model.
+      expect(render).toBeUndefined()
+      notes.mockClear()
+      vi.advanceTimersByTime(2600)
+      expect(model.autoUpdate && model.renderable).toBe(true)
+      expect(live.isSinging.value || bubble.visible.value).toBe(false)
+      expect(notes).toHaveBeenCalledWith(2)
+      await seek(43.2)
+      expect(live.isSinging.value).toBe(true)
+      expect(bubble.original.value).toBe('尾句')
+      await seek(44.8)
+      expect(live.isSinging.value).toBe(false)
+      await seek(32.2)
+      expect(model.renderable && bubble.visible.value).toBe(true)
+      expect(intro).not.toHaveBeenCalled()
+      music.play(0)
+      await nextTick()
+      expect(live.isSinging.value).toBe(resident === 'live2d')
+      expect(bubble.visible.value).toBe(false)
+      expect(getLyrics).toHaveBeenCalledOnce()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { scope.stop() }
+  })
+
+  it('shares a late request across rapid pauses and retries on resume after an offline response', async () => {
+    const music = useMusicStore()
+    music.songs.push(song)
+    let finish!: (text: string) => void
+    vi.mocked(getLyrics).mockClear()
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(lrc)
+    music.play(1)
+    await nextTick()
+    music.togglePlay()
+    await nextTick()
+    music.togglePlay()
+    await nextTick()
+    expect(getLyrics).toHaveBeenCalledOnce()
+    finish('')
+    await nextTick()
+    expect(music.duetPending).toBe(false)
+    expect(music.duet).toBeNull()
+    music.togglePlay()
+    await nextTick()
+    music.togglePlay()
+    await nextTick()
+    await nextTick()
+    expect(getLyrics).toHaveBeenCalledTimes(2)
+    expect(music.duet?.priestess.lines[0]?.texts).toEqual(['阿肆独唱'])
+  })
+
+  it.each([true, false])('reuses only a successful request settled while paused (success=%s)', async success => {
+    const music = useMusicStore()
+    music.songs.push(song)
+    let finish!: (text: string) => void
+    vi.mocked(getLyrics).mockClear()
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(lrc)
+    music.play(1)
+    await nextTick()
+    music.togglePlay()
+    await nextTick()
+    finish(success ? lrc : '')
+    await nextTick()
+    expect(music.duet).toBeUndefined()
+    expect(getLyrics).toHaveBeenCalledOnce()
+    music.togglePlay()
+    await nextTick()
+    await nextTick()
+    expect(getLyrics).toHaveBeenCalledTimes(success ? 1 : 2)
+    expect(music.duet?.priestess.lines[0]?.texts).toEqual(['阿肆独唱'])
+  })
+
+  it('ignores a delayed score after switching and falls back to the ordinary LRC on malformed data', async () => {
+    const music = useMusicStore()
+    music.songs.push(song)
+    let complete!: (raw: string) => void
+    vi.mocked(getLyrics).mockReturnValueOnce(new Promise(done => { complete = done }))
+    music.play(1)
+    await nextTick()
+    expect(music.duetPending).toBe(true)
+    music.play(0)
+    await nextTick()
+    complete(lrc)
+    await nextTick()
+    expect(music.duet).toBeUndefined()
+    vi.mocked(getLyrics).mockClear().mockResolvedValue('[tonks-duet-v1:bad]\n[00:30.00]普通歌词')
+    music.play(1)
+    const { bubble } = await mountPet()
+    await nextTick()
+    expect(music.duet).toBeNull()
+    expect(bubble.original.value).toBe('普通歌词')
+    expect(getLyrics).toHaveBeenCalledOnce()
+  })
+})
 
 describe('listening to Nichika', () => {
   it('puts the microphone away during a walk and resumes on the same signal', async () => {

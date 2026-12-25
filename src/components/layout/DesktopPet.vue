@@ -51,10 +51,14 @@ import { useWeatherVisitor, type WeatherIcon } from '@/composables/useWeatherVis
 import WeatherBubble from './pet/WeatherBubble.vue'
 
 const emit = defineEmits<{ rage: []; rageStart: []; balances: [] }>()
+const props = defineProps<{ guestStart?: { x: number; y: number } }>()
 const state = createPetState()
+// Entry coordinates only. Dragging and walking own position after mount.
+if (props.guestStart) state.pos.value = { ...props.guestStart }
 let disposed = false
 const petRef = ref<HTMLElement | null>(null)
 const petEnv = usePetEnvStore()
+const resident = computed(() => petEnv.activePetType === 'static')
 const adminStore = useAdminStore()
 const allQs = questionsData as PetQuestion[]
 
@@ -144,7 +148,7 @@ function pick(arr: string[]): string {
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
 function canDailyTalk(inPanel = false): boolean {
   return (
-    !petEnv.nichikaOnStage &&
+    resident.value && !petEnv.nichikaOnStage &&
     !phoneVisible.value &&
     !state.singingState.value &&
     !state.walking.value &&
@@ -169,7 +173,7 @@ function canEmotionTalk(): boolean {
 
 // 进页面按时段问候
 function greet() {
-  if (phoneVisible.value || petEnv.nichikaOnStage) return
+  if (!resident.value || phoneVisible.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
   const h = new Date().getHours()
   const slot =
     h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -371,7 +375,7 @@ usePanelSpeaker({
   busy: () => !canDailyTalk(true) || petEnv.isMusicPlaying || state.mood.value !== 'idle' ||
     state.dragging.value || rising.value || walk.pending.value || petEnv.isCollapsing ||
     introPlaying.value || specialDate.isCelebrating.value,
-})
+}, () => resident.value)
 
 const offerNews = useIdleNews('static', bubble, () =>
   disposed || state.mood.value !== 'idle' || !canDailyTalk() || state.dragging.value ||
@@ -435,7 +439,7 @@ function standUp() {
 function restOnCard() {
   if (!seated.value || rising.value) return
   clearTimeout(releaseTimer)
-  releaseTimer = window.setTimeout(standUp, 30_000)
+  releaseTimer = window.setTimeout(standUp, 50_000)
 }
 function cancelSeat() {
   mark()
@@ -509,7 +513,7 @@ function release(e: PointerEvent) {
 }
 const visit = usePanelVisit(state, walk, () => petEnv.dialogPanel, standUp, sitOn, () => walkBlocked(true))
 // Try once per resting position. A singing frame change must neither restart
-// the delay nor seat the pet again after the 30-second rest.
+// the delay nor seat the pet again after the rest.
 let lastSeat: typeof state.pos.value | undefined
 watch(() => {
   if (state.dragging.value || state.walking.value || walk.pending.value || seated.value ||
@@ -637,7 +641,7 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onContextMenu(e: MouseEvent) {
-  if (petEnv.dialogActive || petEnv.petModal) return e.preventDefault()
+  if (!resident.value || petEnv.dialogActive || petEnv.petModal) return e.preventDefault()
   cancelQueuedWalk()
   walk.stop()
   // Warm only when the switch menu is requested. Actual initialization stays in Live2DPet.
@@ -813,24 +817,32 @@ watch(
   },
 )
 
-onMounted(async () => {
+let initialized = false
+onMounted(() => {
   turn.startMouseSystem()
+  // A duet guest can become the resident without being remounted.
+  watch(resident, selected => {
+    if (selected && !initialized) void initResident()
+  }, { immediate: true })
+})
 
-  if (import.meta.env.DEV) {
+async function initResident() {
+  initialized = true
+  if (import.meta.env.DEV && !petEnv.isMusicPlaying) {
     const debugQuestionId = new URLSearchParams(window.location.search).get('pet_question')
     if (debugQuestionId) state.tasks.later(() => onDevTriggerQuestion(debugQuestionId), 1_000)
   }
 
   // 特殊日期检测（生日等）—— 最高优先级，覆盖一切
-  const isSpecialDay = specialDate.checkToday(bubble, '生日快乐。')
+  const isSpecialDay = !petEnv.isMusicPlaying && specialDate.checkToday(bubble, '生日快乐。')
 
-  if (!isSpecialDay) {
+  if (!isSpecialDay && !petEnv.isMusicPlaying) {
     // === 每日天气首屏 ===
     if (!weatherVisitor.isDailyWeatherShown()) {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData && !phoneVisible.value) {
+      if (wData && resident.value && !petEnv.isMusicPlaying && !phoneVisible.value) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(
           (dialogue as Record<string, unknown>).weather_talk as
@@ -857,7 +869,7 @@ onMounted(async () => {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (phoneVisible.value || petEnv.nichikaOnStage) return
+        if (!resident.value || phoneVisible.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(
             (dialogue as Record<string, unknown>).location_change as string[],
@@ -914,7 +926,7 @@ onMounted(async () => {
       petEnv.isQuestionActive = true
     }
   }, 120_000)
-})
+}
 
 onBeforeUnmount(() => {
   disposed = true
