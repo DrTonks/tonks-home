@@ -1,7 +1,7 @@
 import { lines } from './lines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { loadWelcomeVoice, shouldShowWelcome, WELCOME_VERSION } from '@/lib/welcomePolicy'
-import { createWelcomeVoice, primeWelcomeVoice } from './voicePreview'
+import { createWelcomeVoice } from './voicePreview'
 
 class Speaker {
   static instances: Speaker[] = []
@@ -11,27 +11,25 @@ class Speaker {
   paused = true
   onplaying?: () => void
   onended?: () => void
+  onwaiting?: () => void
   play = vi.fn(async () => { this.paused = false; this.onplaying?.() })
   pause() { this.paused = true }
   removeAttribute() { this.src = '' }
   load() {}
 }
 
-function setup(saveData = false, failPrefetch = false) {
+function setup(saveData = false) {
   const hidden = { hidden: false }
   const requests = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(
     async () => new Response(new Uint8Array([255, 0])))
-  if (failPrefetch) requests.mockResolvedValueOnce(new Response(null, { status: 503 }))
   vi.stubGlobal('fetch', requests)
   vi.stubGlobal('document', hidden)
   vi.stubGlobal('navigator', { connection: { saveData } })
   vi.stubGlobal('Audio', Speaker)
-  primeWelcomeVoice()
-  primeWelcomeVoice()
-  const blocked = vi.fn(), ended = vi.fn()
-  const player = createWelcomeVoice({ blocked, ended })
+  const muted = vi.fn(), playback = vi.fn(), ended = vi.fn()
+  const player = createWelcomeVoice({ muted, playback, ended })
   const files = () => requests.mock.calls.map(([url]) => url.split('/').pop()).filter(file => file?.endsWith('.mp3'))
-  return { player, blocked, ended, hidden, requests, files, media: Speaker.instances[0]! }
+  return { player, muted, playback, ended, hidden, requests, files, media: Speaker.instances[0]! }
 }
 
 afterEach(() => {
@@ -40,81 +38,82 @@ afterEach(() => {
   Speaker.instances = []
 })
 
-
-it('keeps the first MP3 and playhead when autoplay is denied, then plays on the first gesture', async () => {
-  const { player, media, files, hidden, blocked } = setup()
-  media.play.mockRejectedValueOnce(new DOMException('Needs a click', 'NotAllowedError'))
-  player.speak('welcome', () => 'interaction')
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  const first = media.src
-  expect(player.openingStarted).toBe(false)
+it('opens muted even with autoplay allowed and never requests voice on navigation alone', () => {
+  const { player, requests, media, hidden, playback } = setup()
+  const device = vi.fn()
+  vi.stubGlobal('AudioContext', device)
+  for (const line of lines) {
+    player.speak(line.cue, () => 'tour')
+    hidden.hidden = true
+    player.visibility()
+    hidden.hidden = false
+    player.visibility()
+  }
+  expect(device).not.toHaveBeenCalled()
+  expect(requests).not.toHaveBeenCalled()
+  expect(media.play).not.toHaveBeenCalled()
+  expect(playback).not.toHaveBeenCalled()
   expect(player.playing()).toBe(false)
-  expect(files()).toEqual(['welcome.mp3'])
+  expect(player.mouth()).toBeUndefined()
+  player.dispose()
+})
+
+it('returns to mute after a denial, even if the next gesture changes speakers or accepts a choice', async () => {
+  const { player, media, files, hidden, muted, playback } = setup()
+  media.play.mockRejectedValueOnce(new DOMException('Needs a click', 'NotAllowedError'))
+  player.setMuted(false)
+  player.speak('welcome', () => 'interaction')
+  await vi.waitFor(() => expect(muted).toHaveBeenLastCalledWith(true))
+  expect(player.playing()).toBe(false)
   hidden.hidden = true
   player.visibility()
   hidden.hidden = false
   player.visibility()
+  player.speak('interaction', () => 'farewell')
+  player.speak('hello', () => 'tour')
+  player.speak('cookies', () => undefined)
+  expect(playback).not.toHaveBeenCalled()
   expect(media.play).toHaveBeenCalledOnce()
-  expect(player.startOpening()).toBe(true)
-  expect(blocked).toHaveBeenLastCalledWith(false)
-  expect(media.src).toBe(first)
-  expect(media.currentTime).toBe(0)
-  expect(media.paused).toBe(false)
-  expect(player.openingStarted).toBe(true)
-  expect(player.startOpening()).toBe(false)
-  expect(files()).toEqual(['welcome.mp3', 'interaction.mp3'])
+  expect(files()).toEqual(['welcome.mp3'])
+  player.setMuted(false)
+  player.speak('cookies', () => undefined)
+  await vi.waitFor(() => expect(media.play).toHaveBeenCalledTimes(2))
+  expect(files()).toEqual(['welcome.mp3', 'cookies.mp3'])
   player.dispose()
 })
 
-it('keeps the speaker unlockable after a blocked resume without repeating the first-play hint', async () => {
-  const { player, media, blocked, files } = setup(true)
+it('lets only an explicit unmute resume a blocked recording and preserves the playhead', async () => {
+  const { player, media, muted, files, playback } = setup(true)
+  player.setMuted(false)
   player.speak('welcome', () => 'interaction')
-  await vi.waitFor(() => expect(player.openingStarted).toBe(true))
+  expect(playback).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(playback).toHaveBeenLastCalledWith(true))
+  media.onwaiting!()
+  expect(playback).toHaveBeenLastCalledWith(false)
+  media.onplaying!()
+  expect(playback).toHaveBeenLastCalledWith(true)
   media.currentTime = 1.25
   player.setMuted(true)
+  expect(playback).toHaveBeenLastCalledWith(false)
   media.play.mockRejectedValueOnce(new DOMException('Gesture required', 'NotAllowedError'))
   player.setMuted(false)
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  expect(player.openingStarted).toBe(true)
-  expect(player.startOpening()).toBe(false)
-  player.unlock()
-  expect(blocked).toHaveBeenLastCalledWith(false)
-  expect(media.paused).toBe(false)
+  await vi.waitFor(() => expect(muted).toHaveBeenLastCalledWith(true))
+  expect(playback).toHaveBeenLastCalledWith(false)
+  player.setMuted(false)
+  expect(playback).toHaveBeenLastCalledWith(true)
   expect(media.currentTime).toBe(1.25)
   expect(files()).toEqual(['welcome.mp3'])
-  player.speak('interaction', () => undefined)
-  media.play.mockRejectedValueOnce(new DOMException('Gesture required', 'NotAllowedError'))
-  player.speak('welcome', () => undefined)
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  expect(player.openingStarted).toBe(true)
-  expect(player.startOpening()).toBe(false)
-  player.dispose()
-})
-
-it('lets a second click advance when autoplay is still denied, and never replays a skipped line', async () => {
-  const { player, media, blocked, files } = setup()
-  media.play.mockRejectedValue(new DOMException('Blocked', 'NotAllowedError'))
-  player.speak('welcome', () => 'interaction')
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  expect(player.startOpening()).toBe(true)
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  expect(player.startOpening()).toBe(false)
-  player.speak('cookies', () => undefined)
-  await vi.waitFor(() => expect(blocked).toHaveBeenLastCalledWith(true))
-  expect(player.startOpening()).toBe(false)
-  media.play.mockResolvedValueOnce()
-  player.unlock()
-  expect(media.play).toHaveBeenCalledTimes(4)
-  expect(files()).toEqual(['welcome.mp3', 'cookies.mp3'])
+  media.onended!()
+  expect(playback).toHaveBeenLastCalledWith(false)
   player.dispose()
 })
 
 it('prefetches through the speaker handoff and only finishes the current line', async () => {
   const { player, media, files, ended } = setup()
+  player.setMuted(false)
   const [intro, actions, farewell, hello, tour] = lines
   player.speak(intro.cue, () => actions.cue)
   await vi.waitFor(() => expect(media.paused).toBe(false))
-  expect(player.startOpening()).toBe(false)
   player.speak(actions.cue, () => farewell.cue)
   await vi.waitFor(() => expect(media.paused).toBe(false))
   player.speak(farewell.cue, () => hello.cue)
@@ -135,7 +134,7 @@ it('prefetches through the speaker handoff and only finishes the current line', 
 
 it('reuses one player, keeps just one cue ahead, aborts skipped lines and pauses while hidden', async () => {
   const { player, media, files, hidden, requests } = setup()
-  expect(files()).toEqual(['welcome.mp3'])
+  player.setMuted(false)
   player.speak('welcome', () => 'tour')
   await vi.waitFor(() => expect(files()).toEqual(['welcome.mp3', 'tour.mp3']))
   expect(player.mouth()).toBe(1)
@@ -159,11 +158,12 @@ it('reuses one player, keeps just one cue ahead, aborts skipped lines and pauses
 
 it('pauses at the current position, stays silent over page changes and blocks prefetch while muted', async () => {
   const { player, media, files, hidden, requests } = setup()
+  player.setMuted(false)
   player.speak('welcome', () => 'tour')
   await vi.waitFor(() => expect(media.paused).toBe(false))
   media.currentTime = 1.2
   player.setMuted(true)
-  expect(player.mouth()).toBe(0)
+  expect(player.mouth()).toBeUndefined()
   expect(player.time()).toBeUndefined()
   expect(player.playing()).toBe(false)
   expect(requests.mock.calls.find(([url]) => url.endsWith('tour.mp3'))?.[1].signal?.aborted).toBe(false)
@@ -177,7 +177,7 @@ it('pauses at the current position, stays silent over page changes and blocks pr
   expect(media.paused).toBe(false)
   player.setMuted(true)
   player.speak('ai', () => 'cookies')
-  expect(player.mouth()).toBe(0)
+  expect(player.mouth()).toBeUndefined()
   expect(files()).toEqual(['welcome.mp3', 'tour.mp3'])
   player.setMuted(false)
   expect(player.playing()).toBe(false)
@@ -189,17 +189,18 @@ it('pauses at the current position, stays silent over page changes and blocks pr
 
 it('cancels an unfinished prefetch when muted and reuses a finished one when enabled', async () => {
   const { player, media, files, requests } = setup()
-  await vi.waitFor(() => expect(files()).toEqual(['welcome.mp3']))
-  await new Promise(resolve => setTimeout(resolve, 0))
+  player.setMuted(false)
+  player.speak('welcome', () => 'interaction')
+  await vi.waitFor(() => expect(files()).toEqual(['welcome.mp3', 'interaction.mp3']))
   player.setMuted(true)
-  player.speak('welcome', () => 'tour')
+  player.speak('interaction', () => 'tour')
   player.setMuted(false)
   requests.mockImplementationOnce((_, options) => new Promise<Response>((_, reject) => {
     options.signal?.addEventListener('abort', () => reject(new Error('aborted')))
   }))
-  player.speak('welcome', () => 'tour')
+  player.speak('interaction', () => 'tour')
   await vi.waitFor(() => expect(media.paused).toBe(false))
-  expect(files()).toEqual(['welcome.mp3', 'tour.mp3'])
+  expect(files()).toEqual(['welcome.mp3', 'interaction.mp3', 'tour.mp3'])
   player.setMuted(true)
   expect(requests.mock.calls.find(([url]) => url.endsWith('tour.mp3'))?.[1].signal?.aborted).toBe(true)
   player.dispose()
@@ -207,6 +208,7 @@ it('cancels an unfinished prefetch when muted and reuses a finished one when ena
 
 it('skips speculation on data saver and never starts an old clip after a rapid skip', async () => {
   const { player, media, files } = setup(true)
+  player.setMuted(false)
   expect(files()).toEqual([])
   player.speak('welcome', () => 'tour')
   player.speak('cookies', () => undefined)
@@ -216,7 +218,7 @@ it('skips speculation on data saver and never starts an old clip after a rapid s
 })
 
 it('waits for the output clock, stops a skipped line and releases the device on dismissal', async () => {
-  const { player, media, hidden } = setup()
+  const { player, media, hidden, playback } = setup()
   const source = { connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() }
   const clock = { contextTime: 0 }
   class Output {
@@ -231,10 +233,11 @@ it('waits for the output clock, stops a skipped line and releases the device on 
   }
   const device = new Output()
   vi.stubGlobal('AudioContext', class { constructor() { return device } })
-  player.warm()
+  player.setMuted(false)
   player.speak('welcome', () => 'tour')
   await vi.waitFor(() => expect(device.decodeAudioData).toHaveBeenCalledOnce())
   expect(source.start).not.toHaveBeenCalled()
+  expect(playback).not.toHaveBeenCalled()
   expect(player.time()).toBeUndefined()
   player.speak('tour', () => undefined)
   await vi.waitFor(() => expect(device.decodeAudioData).toHaveBeenCalledTimes(2))
@@ -247,8 +250,9 @@ it('waits for the output clock, stops a skipped line and releases the device on 
   device.currentTime = start + .5
   expect(player.time()).toBeCloseTo(.35)
   expect(media.play).not.toHaveBeenCalled()
+  expect(playback).toHaveBeenLastCalledWith(true)
   player.setMuted(true)
-  player.warm()
+  expect(playback).toHaveBeenLastCalledWith(false)
   player.visibility()
   expect(device.state).toBe('suspended')
   expect(device.resume).not.toHaveBeenCalled()
@@ -267,24 +271,58 @@ it('waits for the output clock, stops a skipped line and releases the device on 
   expect(source.disconnect).toHaveBeenCalledOnce()
 })
 
+it('keeps the next page silent when the browser denies Web Audio on returning to the tab', async () => {
+  const { player, hidden, playback, muted, media, files } = setup(true)
+  const resume = vi.fn().mockRejectedValue(new DOMException('Gesture required', 'NotAllowedError'))
+  vi.stubGlobal('AudioContext', class {
+    state = 'running'
+    currentTime = 1
+    createBufferSource = () => ({ start() {}, connect() {}, stop() {}, disconnect() {} })
+    async decodeAudioData() { return {} }
+    async suspend() { this.state = 'suspended' }
+    resume = resume
+    async close() {}
+  })
+  player.setMuted(false)
+  player.speak('welcome', () => undefined)
+  await vi.waitFor(() => expect(playback).toHaveBeenLastCalledWith(true))
+  hidden.hidden = true
+  player.visibility()
+  expect(playback).toHaveBeenLastCalledWith(false)
+  hidden.hidden = false
+  player.visibility()
+  await vi.waitFor(() => expect(muted).toHaveBeenLastCalledWith(true))
+  player.speak('interaction', () => undefined)
+  player.visibility()
+  expect(resume).toHaveBeenCalledOnce()
+  expect(files()).toEqual(['welcome.mp3'])
+  expect(player.playing()).toBe(false)
+  expect(media.play).not.toHaveBeenCalled()
+  player.dispose()
+})
+
 it('retries a failed prefetch once on demand and falls back if Web Audio cannot decode it', async () => {
-  const { player, media, files } = setup(false, true)
+  const { player, media, files, requests } = setup()
   vi.stubGlobal('AudioContext', class {
     state = 'running'
     async decodeAudioData() { throw new Error('Unsupported codec') }
     async close() {}
   })
-  player.warm()
-  player.speak('welcome', () => undefined)
-  await vi.waitFor(() => expect(media.play).toHaveBeenCalledOnce())
-  expect(files()).toEqual(['welcome.mp3', 'welcome.mp3'])
+  player.setMuted(false)
+  player.speak('welcome', () => 'interaction')
+  requests.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  await vi.waitFor(() => expect(files()).toEqual(['welcome.mp3', 'interaction.mp3']))
+  player.speak('interaction', () => undefined)
+  await vi.waitFor(() => expect(media.play).toHaveBeenCalledTimes(2))
+  expect(files()).toEqual(['welcome.mp3', 'interaction.mp3', 'interaction.mp3'])
   player.visibility()
-  expect(media.play).toHaveBeenCalledOnce()
+  expect(media.play).toHaveBeenCalledTimes(2)
   player.dispose()
 })
 
 it('does not hold the text and mouth at zero while the recording is pending', async () => {
   const { player, requests } = setup(true)
+  player.setMuted(false)
   requests.mockImplementationOnce((_, options) => new Promise<Response>((_, reject) => {
     options.signal?.addEventListener('abort', () => reject(new Error('aborted')))
   }))
@@ -294,7 +332,7 @@ it('does not hold the text and mouth at zero while the recording is pending', as
   player.dispose()
 })
 
-it('enables voice by default for the desktop notice and keeps preview switches local', async () => {
+it('offers the voice switch for the desktop notice and keeps preview switches local', async () => {
   vi.stubEnv('VITE_WELCOME_VOICE', undefined)
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
   vi.stubGlobal('location', { search: '' })

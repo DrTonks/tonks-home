@@ -1,18 +1,29 @@
 // One short-lived output for the whole notice. Keep it independent of the
 // music analyser: a line of speech must not start a pet singing.
-export function createVoiceOutput() {
+export function createVoiceOutput(onStateChange: () => void, onBlocked: () => void) {
   let context: AudioContext | undefined
   let source: AudioBufferSourceNode | undefined
   let startAt = 0
   let disabled = false
   let warmed = false
 
-  // Called synchronously by a click / key press, never by the splash prefetch.
+  let resumeRequest = 0
+
+  // First called from the speaker button, then on returning to an enabled notice.
   function warm() {
     if (disabled || document.hidden || typeof AudioContext === 'undefined') return
     try {
-      context ??= new AudioContext({ latencyHint: 'interactive' })
-      if (context.state !== 'running') void context.resume().catch(() => {})
+      if (!context) {
+        context = new AudioContext({ latencyHint: 'interactive' })
+        context.onstatechange = onStateChange
+      }
+      if (context.state !== 'running') {
+        const request = ++resumeRequest
+        void context.resume().catch(error => {
+          if (request === resumeRequest && context?.state !== 'running' &&
+              error?.name === 'NotAllowedError') onBlocked()
+        })
+      }
     } catch {
       disabled = true
     }
@@ -20,6 +31,7 @@ export function createVoiceOutput() {
 
   function stop() {
     if (!source) return
+    ++resumeRequest
     source.onended = null
     source.stop()
     source.disconnect()
@@ -75,17 +87,21 @@ export function createVoiceOutput() {
   }
 
   return {
-    warm, play, stop, time,
-    visibility(muted = false) {
-      if (!context || context.state === 'closed') return
+    play, stop, time,
+    running: () => !!source && context?.state === 'running',
+    visibility(muted: boolean) {
+      if (context?.state === 'closed') return
       if (document.hidden || muted) {
+        ++resumeRequest
         warmed = false
-        void context.suspend().catch(() => {})
+        void context?.suspend().catch(() => {})
       } else warm()
     },
     dispose() {
       stop()
+      ++resumeRequest
       disabled = true
+      if (context) context.onstatechange = null
       void context?.close().catch(() => {})
       context = undefined
     },

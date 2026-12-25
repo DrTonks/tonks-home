@@ -239,6 +239,17 @@
 }
 .voice-switch:hover, .voice-switch:focus-visible { background: #fff3; }
 .voice-switch:focus-visible { outline: 2px solid white; outline-offset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Volume2 has a fixed speaker followed by its two sound waves. */
+  .voice-switch[data-playing] :deep(svg path:nth-child(n+2)) {
+    animation: voice-wave .9s ease-in-out infinite;
+  }
+  .voice-switch[data-playing] :deep(svg path:nth-child(3)) { animation-delay: .16s; }
+}
+@keyframes voice-wave {
+  0%, 100% { opacity: .3; }
+  50% { opacity: 1; }
+}
 .speaker::after {
   content: '';
   position: absolute;

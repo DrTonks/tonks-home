@@ -1,6 +1,5 @@
 import { createVoiceOutput } from './voiceOutput'
 import { sampleMouth } from '@/lib/lip-sync'
-import { lines } from './lines'
 
 // Production uses content-hashed MP3s and inlines the small 24 Hz mouth tracks.
 const files: Record<string, string> = import.meta.env.WELCOME_CLIPS
@@ -37,39 +36,52 @@ function requestClip(name: string, priority: 'low' | 'auto') {
 }
 
 type Clip = ReturnType<typeof requestClip>
-let opening: Clip | undefined
 
-export function primeWelcomeVoice() {
-  if (mayPrefetch()) opening ??= requestClip(lines[0].cue, 'low')
-}
-
-export function createWelcomeVoice(events: { blocked?: (value: boolean) => void; ended?: () => void } = {}) {
-  const output = createVoiceOutput()
+export function createWelcomeVoice(events: {
+  muted?: (value: boolean) => void
+  playback?: (active: boolean) => void
+  ended?: () => void
+} = {}) {
+  const output = createVoiceOutput(syncPlayback, () => {
+    if (!url) setMuted(true)
+  })
   // Fallback for missing Web Audio, unsupported decoding or blocked contexts.
   const media = new Audio()
-  let ahead = opening
-  opening = undefined
+  let ahead: Clip | undefined
   let current: Clip | undefined
   let url = ''
   let mediaStarted = false
+  let mediaRequest = 0
   let finished = true
-  let muted = false
+  let muted = true
   let disposed = false
-  let blocked = false
-  let triedOpening = false
-  // Keep this for the whole notice, including mute/resume and revisiting page one.
-  let openingStarted = false
+  let active = false
 
-  function setBlocked(value: boolean) {
-    if (blocked === value) return
-    blocked = value
-    events.blocked?.(value)
+  // Keep actual output separate from a line that is still loading or decoding.
+  function syncPlayback() {
+    const playing = !finished && !muted && !document.hidden &&
+      (url ? mediaStarted && !media.paused : output.running())
+    if (active === playing) return
+    active = playing
+    events.playback?.(active)
+  }
+
+  function setMuted(value: boolean) {
+    if (disposed || muted === value) return
+    muted = value
+    if (muted && ahead && !ahead.complete) {
+      ahead.controller.abort()
+      ahead = undefined
+    }
+    // Only the speaker button may opt in. Keep the playhead for this line.
+    visibility()
+    events.muted?.(muted)
   }
 
   function finish(clip: Clip) {
     if (current !== clip || finished) return
     finished = true
-    setBlocked(false)
+    syncPlayback()
     events.ended?.()
   }
 
@@ -79,9 +91,8 @@ export function createWelcomeVoice(events: { blocked?: (value: boolean) => void;
     current = undefined
     finished = true
     mediaStarted = false
-    setBlocked(false)
-    triedOpening = false
-    media.onplaying = media.onended = media.onerror = null
+    syncPlayback()
+    media.onplaying = media.onpause = media.onwaiting = media.onended = media.onerror = null
     if (url) {
       media.pause()
       media.removeAttribute('src')
@@ -92,33 +103,14 @@ export function createWelcomeVoice(events: { blocked?: (value: boolean) => void;
   }
 
   function resume() {
-    if (!current || finished || !url || !media.paused || muted || blocked || document.hidden) return
+    if (!current || finished || !url || !media.paused || muted || document.hidden) return
     const clip = current
+    const request = ++mediaRequest
     void media.play().catch(error => {
-      if (clip !== current || finished || muted || document.hidden) return
-      if (error?.name === 'NotAllowedError') {
-        // Keep the blob and its untouched playhead for a real user gesture.
-        setBlocked(true)
-        return
-      }
-      finish(clip)
+      if (clip !== current || request !== mediaRequest || finished || muted) return
+      if (error?.name === 'NotAllowedError') return setMuted(true)
+      if (!document.hidden) finish(clip)
     })
-  }
-
-  // Don't spend the first click on advancing past an unheard opening.
-  // A second click still advances, even on a slow network or a strict browser.
-  function startOpening() {
-    if (current?.name !== lines[0].cue || triedOpening || muted || finished || openingStarted) return false
-    triedOpening = true
-    output.warm()
-    if (blocked) unlock()
-    return true
-  }
-
-  function unlock() {
-    if (!blocked || muted || disposed || document.hidden) return
-    setBlocked(false)
-    resume()
   }
 
   function speak(name: string, following: () => string | undefined) {
@@ -147,7 +139,7 @@ export function createWelcomeVoice(events: { blocked?: (value: boolean) => void;
       let prefetchedNext = false
       const onPlayback = () => {
         if (current !== clip) return
-        if (name === lines[0].cue) openingStarted = true
+        syncPlayback()
         if (muted || ahead || prefetchedNext || !mayPrefetch()) return
         const next = following()
         if (next) {
@@ -164,6 +156,11 @@ export function createWelcomeVoice(events: { blocked?: (value: boolean) => void;
         mediaStarted = true
         onPlayback()
       }
+      media.onpause = media.onwaiting = () => {
+        if (current !== clip) return
+        mediaStarted = false
+        syncPlayback()
+      }
       url = URL.createObjectURL(blob)
       media.src = url
       resume()
@@ -178,31 +175,23 @@ export function createWelcomeVoice(events: { blocked?: (value: boolean) => void;
 
   function visibility() {
     output.visibility(muted)
-    if (muted || document.hidden) media.pause()
-    else resume()
+    if (muted || document.hidden) {
+      ++mediaRequest
+      mediaStarted = false
+      media.pause()
+    } else resume()
+    syncPlayback()
   }
 
   return {
-    speak, stop, time, visibility, startOpening, unlock,
-    get openingStarted() { return openingStarted },
-    warm() { if (!muted) output.warm() },
-    playing: () => !muted && !finished && !blocked,
+    speak, stop, time, visibility, setMuted,
+    // Keep the farewell visible while its recording is still being prepared.
+    playing: () => !muted && !finished,
     mouth() {
-      // Explicit mute must not fall back to the text-only talking animation.
-      if (muted) return 0
+      // Without a recording the actor follows the typewriter.
+      if (muted) return
       const seconds = time()
       if (seconds !== undefined && current?.frames) return sampleMouth(current.frames, seconds)
-    },
-    setMuted(value: boolean) {
-      if (disposed || muted === value) return
-      muted = value
-      if (muted && ahead && !ahead.complete) {
-        ahead.controller.abort()
-        ahead = undefined
-      }
-      // Keep the current position. Changing the page while muted drops the
-      // old clip; the dialog can then restart the new line on demand.
-      visibility()
     },
     dispose() {
       disposed = true

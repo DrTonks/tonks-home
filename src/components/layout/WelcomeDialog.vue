@@ -19,16 +19,15 @@ const stage = ref<HTMLDialogElement>()
 const canvas = ref<HTMLCanvasElement>()
 const visible = ref(false)
 const withVoice = ref(false)
-const muted = ref(false)
-const voiceBlocked = ref(false)
-const voiceLabel = computed(() => voiceBlocked.value ? 'AI 合成语音 · 点击播放本句'
-  : muted.value ? 'AI 合成语音 · 点击开启声音' : 'AI 合成语音 · 点击静音')
+const muted = ref(true)
+const voicePlaying = ref(false)
+const voiceLabel = computed(() => muted.value ? 'AI 合成语音 · 点击开启声音' : 'AI 合成语音 · 点击静音')
 const seatReady = ref(false)
 const index = ref(0)
 const line = computed(() => lines[index.value]!)
 const nichika = computed(() => 'pose' in line.value)
 const cue = computed(() => line.value.cue)
-const voiceHint = computed(() => cue.value === 'welcome' && voiceBlocked.value && !voice?.openingStarted)
+const voiceHint = computed(() => withVoice.value && cue.value === 'welcome' && muted.value)
 const choosing = computed(() => cue.value === 'cookies')
 const declined = computed(() => cue.value === 'declined')
 const fork = lines.findIndex(item => item.cue === 'cookies')
@@ -134,16 +133,8 @@ function finishFarewell() {
 
 function toggleVoice() {
   if (closing || !voice) return
-  if (voiceBlocked.value) return voice.unlock()
-  muted.value = !muted.value
-  voice.setMuted(muted.value)
-  if (!muted.value) {
-    voice.warm()
-    if (!voice.playing()) speakLine()
-  }
-  finishFarewell()
-  // A silent tour follows the visible text instead of a paused audio clock.
-  if (cue.value === 'tour') guide()
+  voice.setMuted(!muted.value)
+  if (!muted.value && !voice.playing()) speakLine()
 }
 
 // A blog decision made in another tab must not cut the homepage tour short
@@ -272,14 +263,11 @@ function changeLine(next: number) {
 
 function advance() {
   if (closing || declined.value) return
-  if (voice?.startOpening()) return
-  voice?.warm()
   if (!complete.value) return reveal(true)
   if (!choosing.value) changeLine(index.value + 1)
 }
 function skip() {
   if (declined.value) return dismiss()
-  voice?.warm()
   if (!choosing.value) changeLine(fork)
   if (!closing) reveal()
 }
@@ -294,10 +282,7 @@ function choose(allowed: boolean) {
     markWelcomeSeen()
   }
   if (allowed) void dismiss()
-  else {
-    voice?.warm()
-    changeLine(fork + 1)
-  }
+  else changeLine(fork + 1)
 }
 
 let reaction: Animation | undefined
@@ -394,18 +379,18 @@ onMounted(() => {
   emit('opened')
   void loadWelcomeVoice()?.then(module => {
     if (disposed || closing) return
-    module.primeWelcomeVoice()
     voice = module.createWelcomeVoice({
-      blocked(value) {
-        voiceBlocked.value = value
-        if (value) finishFarewell()
+      muted(value) {
+        muted.value = value
+        if (value) {
+          finishFarewell()
+          if (cue.value === 'tour') guide()
+        }
       },
+      playback(active) { voicePlaying.value = active },
       ended: finishFarewell,
     })
     withVoice.value = true
-    // A fast skip may already have advanced beyond the opening.
-    if (navigator.userActivation?.isActive) voice.warm()
-    speakLine()
     if (nichika.value) actor?.setVocalTrack(voice.mouth)
   }).catch(() => { /* Text remains usable if voice resources are unavailable. */ })
   // Reuse the pet's weather cache. Skip this import on mobile or repeat visits.
@@ -456,8 +441,8 @@ onBeforeUnmount(() => {
         <div class="speech" :class="{ final: choosing, 'with-note': cue === 'weather' || cue === 'welcome', 'seat-ready': seatReady }">
           <span class="speaker">{{ nichika ? '七草日花' : '普瑞赛斯' }}
             <button v-if="withVoice" type="button" class="voice-switch" aria-label="公告语音"
-              :aria-pressed="!muted && !voiceBlocked" :title="voiceLabel" @click="toggleVoice">
-              <VolumeX v-if="muted || voiceBlocked" :size="18" aria-hidden="true" />
+              :aria-pressed="!muted" :data-playing="voicePlaying || undefined" :title="voiceLabel" @click="toggleVoice">
+              <VolumeX v-if="muted" :size="18" aria-hidden="true" />
               <Volume2 v-else :size="18" aria-hidden="true" />
             </button>
           </span>
@@ -466,7 +451,7 @@ onBeforeUnmount(() => {
           <small v-if="voiceHint" class="speech-note voice-hint" role="status">点击名字右侧的扬声器，即可播放语音</small>
           <small v-else-if="cue === 'weather'" class="speech-note weather-source">天气由 IP 估算，结果在本机和服务器短时缓存</small>
           <button v-if="!declined && (!choosing || !complete)" class="advance-hit" type="button"
-            :aria-label="voiceHint ? '播放开场语音' : complete ? '下一句' : '显示整句'" aria-describedby="welcome-line" @click="advance">
+            :aria-label="complete ? '下一句' : '显示整句'" aria-describedby="welcome-line" @click="advance">
             <span v-if="complete" class="advance" aria-hidden="true" />
           </button>
         </div>
