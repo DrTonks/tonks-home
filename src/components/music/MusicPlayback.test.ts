@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, effectScope, nextTick, ref, shallowRef, ssrContextKey } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { getLyrics } from '@/api/music'
+import { deleteMusic, getLyrics, getMusicList, uploadMusic, uploadMusicCover, type MusicFile } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { useLive2DSinging } from '../layout/pet/live2d/useLive2DSinging'
@@ -11,7 +11,8 @@ import { useSpeechBubble } from '../layout/pet/useSpeechBubble'
 import MusicControls from './MusicControls.vue'
 
 vi.mock('@/api/music', async original => ({
-  ...await original<typeof import('@/api/music')>(), getLyrics: vi.fn(),
+  ...await original<typeof import('@/api/music')>(), getLyrics: vi.fn(), deleteMusic: vi.fn(), getMusicList: vi.fn(),
+  uploadMusic: vi.fn(), uploadMusicCover: vi.fn(),
 }))
 const media = { currentTime: 3, paused: false, ended: false, seeking: false, readyState: 4 }
 vi.mock('@/composables/useAudioAnalyzer', () => ({
@@ -74,6 +75,7 @@ it('keeps the record slide direction across wraps and playlist selections', () =
 })
 
 async function sing() {
+  usePetEnvStore().activePetType = 'live2d'
   let render!: () => void
   let mouth = -1
   const spawnNotes = vi.fn()
@@ -165,6 +167,139 @@ function mountPlayer() {
   setupState.audio = audio
   return setupState
 }
+
+describe('refreshing the list after an upload', () => {
+  it.each(['offline', 'rejected'])('keeps a successful upload when the list is %s', async reason => {
+    const store = useMusicStore()
+    const result = { success: true, file: { filename: 'new.mp3', title: 'New', artist: 'A' } }
+    vi.mocked(uploadMusic).mockResolvedValueOnce(result)
+    if (reason === 'offline') vi.mocked(getMusicList).mockRejectedValueOnce(new Error('offline'))
+    else vi.mocked(getMusicList).mockResolvedValueOnce({ success: false, music: [] })
+    await expect(store.upload(new File([], 'new.mp3'))).resolves.toEqual(result)
+    expect(store.playbackNotice).toContain('上传成功')
+    expect(store.isPlaying).toBe(true)
+    expect(store.currentSong?.filename).toBe('song.mp3')
+    vi.advanceTimersByTime(5000)
+    expect(store.playbackNotice).toBe('')
+  })
+
+  it('distinguishes cover upload failure from refresh failure', async () => {
+    const store = useMusicStore()
+    const file = new File([], 'art.png')
+    vi.mocked(uploadMusicCover).mockRejectedValueOnce(new Error('upload failed'))
+    await expect(store.uploadCover('song.mp3', file)).rejects.toThrow('upload failed')
+    expect(getMusicList).not.toHaveBeenCalled()
+    expect(store.playbackNotice).toBe('')
+    vi.mocked(uploadMusicCover).mockResolvedValueOnce({ success: true })
+    vi.mocked(getMusicList).mockRejectedValueOnce(new Error('offline'))
+    await expect(store.uploadCover('song.mp3', file)).resolves.toEqual({ success: true })
+    expect(store.playbackNotice).toContain('封面上传成功')
+    store.playbackNotice = '歌曲加载失败'
+    vi.advanceTimersByTime(5000)
+    expect(store.playbackNotice).toBe('歌曲加载失败')
+  })
+})
+
+describe('deleting a recording without losing playback', () => {
+  const group = 'song.mp3'
+  const a = { filename: group, artist: 'A', title: 'Song' }
+  const b = { ...a, filename: 'b.mp3', artist: 'B', versionOf: group }
+  const c = { ...a, filename: 'c.mp3', artist: 'C', versionOf: group }
+  const promoted = { ...b, versionOf: undefined }
+  const next = { ...a, filename: 'next.mp3' }
+  function list(music: MusicFile[]) {
+    vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music })
+  }
+  async function setup(choice?: string) {
+    const store = useMusicStore()
+    list([a, b, c, next])
+    await store.fetchList()
+    if (choice) store.selectPerformance(group, 'upload:' + choice)
+    const { audio } = mountPlayer()
+    audio.currentTime = store.currentTime = 34
+    return { store, audio }
+  }
+
+  it.each([group, b.filename, c.filename])('retains the clock after promoting B while playing %s', async choice => {
+    const { store, audio } = await setup(choice === group ? undefined : choice)
+    list([promoted, { ...c, versionOf: b.filename }, next])
+    vi.mocked(deleteMusic).mockResolvedValue({ success: true, promoted: b.filename })
+    await store.remove(group, group)
+    await nextTick()
+    expect(store.currentIndex).toBe(0)
+    expect(store.originalSong?.filename).toBe(b.filename)
+    expect(store.currentSong?.filename).toBe(choice === group ? b.filename : choice)
+    expect(store.performancesFor(b.filename).map(t => t.upload?.filename)).toEqual([c.filename])
+    expect(audio.load).toHaveBeenCalledTimes(choice === group ? 1 : 0)
+    expect(audio.currentTime).toBe(34)
+    expect(store.isPlaying).toBe(true)
+  })
+
+  it.each([group, c.filename])('follows a newly uploaded replacement while playing %s', async choice => {
+    const { store, audio } = await setup(choice === group ? undefined : choice)
+    const replacement = { ...a, filename: 'new.mp3', artist: 'New' }
+    list([next, replacement, { ...c, versionOf: replacement.filename }])
+    vi.mocked(deleteMusic).mockResolvedValueOnce({ success: true, promoted: replacement.filename })
+    await store.remove(group, group)
+    await nextTick()
+    expect(store.currentIndex).toBe(1)
+    expect(store.originalSong?.filename).toBe(replacement.filename)
+    expect(store.currentSong?.filename).toBe(choice === group ? replacement.filename : choice)
+    expect(audio.load).toHaveBeenCalledTimes(choice === group ? 1 : 0)
+    expect(audio.currentTime).toBe(34)
+    expect(store.isPlaying).toBe(true)
+  })
+
+  it('keeps a different song selected while resolving an unknown promotion', async () => {
+    const { store, audio } = await setup()
+    store.play(1)
+    await nextTick()
+    audio.currentTime = store.currentTime = 12
+    const replacement = { ...a, filename: 'new.mp3', artist: 'New' }
+    list([next, replacement])
+    vi.mocked(deleteMusic).mockResolvedValueOnce({ success: true, promoted: replacement.filename })
+    await store.remove(group, group)
+    await nextTick()
+    expect(store.currentSong?.filename).toBe(next.filename)
+    expect(audio.currentTime).toBe(12)
+    expect(store.isPlaying).toBe(true)
+  })
+
+  it('falls back to the original at the same paused time even when refreshing fails', async () => {
+    const { store, audio } = await setup(c.filename)
+    store.isPlaying = false
+    vi.mocked(deleteMusic).mockResolvedValue({ success: true })
+    vi.mocked(getMusicList).mockRejectedValueOnce(new Error('offline'))
+    await store.remove(c.filename, group)
+    await nextTick()
+    expect(deleteMusic).toHaveBeenCalledWith(c.filename, group)
+    expect(store.currentSong?.filename).toBe(group)
+    expect(store.performancesFor(group)).toHaveLength(1)
+    expect(audio.currentTime).toBe(34)
+    expect(store.isPlaying).toBe(false)
+  })
+
+  it('keeps all versions on authorization failure and refuses unrelated filenames', async () => {
+    const { store, audio } = await setup(b.filename)
+    await expect(store.remove(next.filename, group)).rejects.toThrow()
+    expect(deleteMusic).not.toHaveBeenCalled()
+    vi.mocked(deleteMusic).mockResolvedValueOnce({ success: false, code: 'not authorized' })
+    await expect(store.remove(b.filename, group)).rejects.toThrow('重新登录')
+    expect(store.currentSong?.filename).toBe(b.filename)
+    expect(store.performancesFor(group)).toHaveLength(2)
+    expect(audio.load).not.toHaveBeenCalled()
+  })
+
+  it('reconciles another admin’s removal without reviving a deleted take', async () => {
+    const { store } = await setup(c.filename)
+    list([promoted, next])
+    vi.mocked(deleteMusic).mockResolvedValue({ success: true, promoted: b.filename })
+    await store.remove(group, group)
+    await nextTick()
+    expect(store.currentSong?.filename).toBe(b.filename)
+    expect(store.performancesFor(b.filename)).toHaveLength(0)
+  })
+})
 
 describe('switching performances on the current audio element', () => {
   const filename = 'ECLIPSE_4a41e344.mp3'

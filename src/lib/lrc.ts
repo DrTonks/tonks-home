@@ -6,6 +6,7 @@
  */
 export interface LyricLine {
   time: number // 秒
+  end?: number // 分声部歌词有明确结束时间，下一句可能属于另一位歌手。
   texts: string[] // [原文, 译文?]
 }
 
@@ -45,10 +46,10 @@ export function parseLRC(raw: string): LyricLine[] {
   return merged.filter((l) => l.texts.length > 0)
 }
 
-const GAP = 7 // 间奏/尾奏阈值（秒）：当前行展示超过此值且未到下一行 → 空白时段
+export const LYRIC_HOLD_SECONDS = 7 // 无明确结束时间的普通歌词最多展示 7 秒。
 
 /**
- * 按播放进度取当前应显示的歌词行；返回 null 表示无歌词时段（前奏/间奏/尾奏），应显示音符。
+ * 按播放进度取当前应显示的歌词行。没有当前歌词时，可能是休止、间奏或其他歌手的独唱。
  */
 export function currentLyric(lyrics: LyricLine[], t: number): LyricLine | null {
   if (!lyrics.length) return null
@@ -61,11 +62,6 @@ export function currentLyric(lyrics: LyricLine[], t: number): LyricLine | null {
     else break
   }
   const cur = lyrics[idx]
-  const next = lyrics[idx + 1]
-  const showDur = next ? next.time - cur.time : Infinity
-
-  // 正常换行（间隔小）：显示到下一句
-  if (showDur <= GAP) return cur
-  // 长间隔（间奏）或最后一句（尾奏）：只展示 GAP 秒，之后切音符
-  return t - cur.time < GAP ? cur : null
+  if (cur.end !== undefined) return t < cur.end ? cur : null
+  return t - cur.time < LYRIC_HOLD_SECONDS ? cur : null
 }

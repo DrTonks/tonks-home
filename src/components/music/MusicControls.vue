@@ -166,12 +166,14 @@ function onMediaError() {
 onMounted(() => {
   watch(
     [() => store.originalSong?.filename, () => store.currentStreamUrl, () => store.isPlaying],
-    ([filename, src, playing], [oldFilename, oldSrc]) => {
+    ([filename, src, playing], [oldFilename, oldSrc, wasPlaying]) => {
+      // Promotion can change the group key without changing the recording.
+      if (src === oldSrc && playing === wasPlaying) return
       const element = audio.value
       const revision = ++playbackRevision
       if (!element) return
-      if (filename !== oldFilename || src !== oldSrc) {
-        const sameSong = !!filename && filename === oldFilename
+      if (src !== oldSrc) {
+        const sameSong = !!filename && (filename === oldFilename || store.wasPromoted(oldFilename, filename))
         if (sameSong) {
           pendingSeek ??= element.currentTime
           setClock(pendingSeek)

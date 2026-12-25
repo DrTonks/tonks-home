@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, ref, useId, watch, type ComponentPublicInstance } from 'vue'
 import {
   Play,
   Pause,
@@ -20,6 +20,8 @@ import { Button } from '@/components/ui/button'
 import SingerSwitch from './SingerSwitch.vue'
 import { isUploadedAiCover } from '@/lib/performances'
 import MusicUploadDialog from './MusicUploadDialog.vue'
+import type { MusicFile } from '@/api/music'
+import { useSongDeletion } from './useSongDeletion'
 
 defineProps<{ returning: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
@@ -53,13 +55,10 @@ const tracks = computed(() =>
 const time = (v: number) => Math.floor(v / 60) + ':' + String(Math.floor(v % 60)).padStart(2, '0')
 watch(open, () => {
   filter.value = ''
-  pendingDelete.value = null
 })
 const admin = useAdminStore()
 const showUpload = ref(false)
 const coverUploadingFor = ref<string | null>(null)
-const pendingDelete = ref<string | null>(null)
-const deleting = ref<string | null>(null)
 const error = ref('')
 
 function selectSong(filename: string) {
@@ -102,28 +101,29 @@ function pickCover(filename: string) {
   input.click()
 }
 
-function requestDelete(filename: string) {
+const {
+  open: deleteOpen, busy, error: deleteError, title: deleteTitle, versions, choice, selected, multiple,
+  request: requestDelete, cancel: cancelDelete, confirm: confirmDelete,
+} = useSongDeletion()
+const hasDeletable = computed(() => versions.value.some(v => !v.locked))
+const deleteHeading = ref<HTMLElement>()
+const deleteNoticeId = useId()
+let deleteTrigger: HTMLElement | null = null
+
+function showDelete(song: MusicFile, event: MouseEvent) {
+  deleteTrigger = event.currentTarget as HTMLElement
   error.value = ''
-  if (store.performancesFor(filename).some(t => t.upload)) {
-    error.value = '请先切换到其他上传版本并逐个删除，再删除主版本。'
-    return
-  }
-  pendingDelete.value = filename
+  requestDelete(song)
 }
 
-async function confirmDelete(filename: string) {
-  deleting.value = filename
-  error.value = ''
-  try {
-    await store.remove(filename)
-    pendingDelete.value = null
-  } catch (cause) {
-    console.warn('[music] delete failed', cause)
-    error.value = '歌曲删除失败，请稍后重试'
-  } finally {
-    deleting.value = null
-  }
+function restoreDeleteFocus(event: Event) {
+  event.preventDefault()
+  const target = deleteTrigger?.isConnected ? deleteTrigger : heading.value
+  target?.focus({ preventScroll: true })
+  deleteTrigger = null
 }
+
+watch([open, () => admin.isLoggedIn], cancelDelete)
 </script>
 
 <template>
@@ -306,35 +306,15 @@ async function confirmDelete(filename: string) {
                   </button>
                 </div>
 
-                <div
-                  v-if="admin.isLoggedIn && pendingDelete === media.filename"
-                  class="flex shrink-0 items-center gap-1"
-                >
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    :disabled="deleting === media.filename"
-                    @click.stop="confirmDelete(media.filename)"
-                  >
-                    {{ deleting === media.filename ? '删除中…' : '确认' }}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    :disabled="deleting === media.filename"
-                    @click.stop="pendingDelete = null"
-                  >
-                    取消
-                  </Button>
-                </div>
                 <Button
-                  v-else-if="admin.isLoggedIn"
+                  v-if="admin.isLoggedIn"
                   size="icon"
                   variant="ghost"
                   class="shrink-0 text-muted-foreground hover:text-destructive"
-                  :aria-label="`删除《${song.title}》的${media.artist}版本`"
-                  :disabled="!!take && !take.upload"
-                  @click.stop="requestDelete(media.filename)"
+                  :aria-label="`删除《${song.title}》的版本`"
+                  aria-haspopup="dialog"
+                  :disabled="busy"
+                  @click.stop="showDelete(song, $event)"
                 >
                   <Trash2 class="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -346,11 +326,70 @@ async function confirmDelete(filename: string) {
     </DialogContent>
   </Dialog>
 
+  <Dialog v-if="admin.isLoggedIn && open" :open="deleteOpen" @update:open="cancelDelete">
+    <DialogContent
+      role="alertdialog"
+      class="record-delete w-[calc(100vw-2rem)] max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl p-5"
+      :aria-busy="busy"
+      @open-auto-focus.prevent="deleteHeading?.focus({ preventScroll: true })"
+      @close-auto-focus="restoreDeleteFocus"
+    >
+      <div ref="deleteHeading" tabindex="-1" class="pr-9 outline-none">
+        <DialogTitle class="leading-snug">
+          {{ !hasDeletable ? '内置版本受保护' : multiple ? '选择要删除的版本' : '删除歌曲' }}
+        </DialogTitle>
+        <DialogDescription class="mt-2 text-[color:var(--sub)]">
+          《{{ deleteTitle }}》<template v-if="!multiple"> · {{ selected?.artist }}{{ selected?.ai ? '（AI 翻唱）' : '' }}</template>
+        </DialogDescription>
+      </div>
+      <fieldset v-if="multiple" :aria-describedby="deleteNoticeId" :disabled="busy" class="grid min-w-0 gap-2">
+        <legend class="sr-only">要删除的歌手版本</legend>
+        <label v-for="(version, index) in versions" :key="version.id" class="version-choice">
+          <input
+            v-model="choice"
+            name="delete-music-version"
+            type="radio"
+            :value="version.id"
+            :disabled="version.locked"
+            @change="deleteError = ''"
+          />
+          <span class="min-w-0 flex-1">
+            {{ version.artist }}
+            <small v-if="version.ai" class="ai-mark">AI 翻唱</small>
+            <small v-if="version.duplicate && version.filename" class="block">{{ version.filename }}</small>
+          </span>
+          <small v-if="!index">主版本</small>
+          <small v-else-if="!version.filename">内置版</small>
+        </label>
+      </fieldset>
+      <div :id="deleteNoticeId" class="space-y-1 text-sm text-[color:var(--sub)]">
+        <p v-if="versions[0]?.locked">主版本与内置版共用歌词，这两个版本不能在曲库中删除。</p>
+        <p v-if="hasDeletable">
+          {{ multiple ? '仅删除所选版本，其余版本保留。' : '歌曲将从曲库中移除。' }}删除后无法恢复。
+        </p>
+        <p v-if="deleteError" role="alert" class="text-destructive">{{ deleteError }}</p>
+      </div>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" :disabled="busy" @click="cancelDelete">{{ hasDeletable ? '取消' : '知道了' }}</Button>
+        <Button
+          v-if="hasDeletable"
+          variant="destructive"
+          :aria-describedby="deleteNoticeId"
+          :disabled="!selected || busy"
+          @click="confirmDelete"
+        >
+          {{ busy ? '删除中…' : '确认删除' }}
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
+
   <MusicUploadDialog v-model:open="showUpload" />
 </template>
 
 <style scoped>
-:global(.record-room) {
+:global(.record-room),
+:global(.record-delete) {
   --singer-accent: var(--accent);
   --paper: #f9f5ec;
   --body: #e9e1d4;
@@ -359,6 +398,8 @@ async function confirmDelete(filename: string) {
   --trim: #bfaf9c;
   --accent: #a7422e;
   --ridge: #ffffff90;
+}
+:global(.record-room) {
   width: min(950px, 94vw);
   max-width: none;
   max-height: 92dvh;
@@ -372,7 +413,8 @@ async function confirmDelete(filename: string) {
   color: var(--ink);
   isolation: isolate;
 }
-:global(.dark .record-room) {
+:global(.dark .record-room),
+:global(.dark .record-delete) {
   --paper: #211f1f;
   --body: #39332e;
   --ink: #f8ebd7;
@@ -380,6 +422,58 @@ async function confirmDelete(filename: string) {
   --trim: #65594c;
   --accent: #ffad75;
   --ridge: #ffffff15;
+}
+:global(.record-delete) {
+  --destructive: 3 68% 41%;
+  --sub: #695a48;
+  background: var(--paper);
+  border-color: var(--trim);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+:global(.dark .record-delete) {
+  --destructive: 6 95% 77%;
+  --destructive-foreground: 10 37% 13%;
+}
+:global(.record-delete[aria-busy="true"] .dialog-default-close) {
+  visibility: hidden;
+}
+.version-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--trim);
+  border-radius: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 14px;
+  accent-color: var(--accent);
+}
+.version-choice:has(:checked),
+.version-choice:hover:has(:enabled) {
+  background: var(--body);
+  border-color: var(--accent);
+}
+.version-choice:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.version-choice:has(:disabled),
+.version-choice small {
+  color: var(--sub);
+}
+.version-choice:has(:disabled) {
+  cursor: default;
+}
+.version-choice .ai-mark {
+  display: inline-block;
+  margin-left: 3px;
+  padding-inline: 3px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 10px;
 }
 :global(.record-room.returning) {
   pointer-events: none !important;

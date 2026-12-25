@@ -66,9 +66,11 @@ export function getLyrics(filename: string): Promise<string> {
     .catch(() => '')
 }
 
-/** 删除音乐（管理员） */
-export function deleteMusic(filename: string) {
-  return api.post('/music/delete', { filename }).then((r) => r.data)
+/** 多版本删除须同时指定所见分组，防止列表过期时误删。 */
+export function deleteMusic(filename: string, groupFilename?: string) {
+  return api.post<{ success: boolean; code?: string; deleted?: string; promoted?: string | null }>(
+    '/music/delete', groupFilename ? { filename, groupFilename } : { filename, single: true },
+  ).then((r) => r.data)
 }
 
 /** 调整播放顺序（管理员）：传完整的 filename 顺序数组 */

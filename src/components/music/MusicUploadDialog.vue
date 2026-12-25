@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { ImagePlus, Upload } from 'lucide-vue-next'
 import { useMusicStore } from '@/stores/music'
+import { useUploadLyrics } from './useUploadLyrics'
 import {
   Dialog,
   DialogContent,
@@ -20,10 +21,10 @@ const store = useMusicStore()
 const uploadTitle = ref('')
 const versionOf = ref('')
 const uploadError = ref('')
-const isAiCover = ref(false)
-const uploadArtist = ref('')
+const {
+  uploadLyrics, uploadArtist, isAiCover, lyricsHint, readingLyrics, setLyrics, resetLyrics,
+} = useUploadLyrics()
 const uploadFile = ref<File | null>(null)
-const uploadLyrics = ref<File | null>(null)
 const uploadCover = ref<File | null>(null)
 const coverError = ref('')
 const isUploading = ref(false)
@@ -32,11 +33,9 @@ watch(open, (val) => {
   if (!val) {
     versionOf.value = ''
     uploadError.value = ''
-    isAiCover.value = false
+    resetLyrics()
     uploadTitle.value = ''
-    uploadArtist.value = ''
     uploadFile.value = null
-    uploadLyrics.value = null
     uploadCover.value = null
     coverError.value = ''
   }
@@ -62,7 +61,7 @@ function pickLyrics() {
   input.type = 'file'
   input.accept = '.lrc,text/plain'
   input.onchange = () => {
-    if (input.files && input.files[0]) uploadLyrics.value = input.files[0]
+    if (input.files?.[0]) void setLyrics(input.files[0])
   }
   input.click()
 }
@@ -85,7 +84,7 @@ function pickCover() {
 }
 
 async function doUpload() {
-  if (!uploadFile.value) return
+  if (!uploadFile.value || readingLyrics.value) return
   uploadError.value = ''
   const parent = store.songs.find(s => s.filename === versionOf.value)
   if (parent) {
@@ -171,7 +170,10 @@ async function doUpload() {
           />
         </div>
         <div class="space-y-1.5">
-          <label class="text-xs text-muted-foreground">歌词（可选 · LRC）</label>
+          <div class="flex items-center justify-between text-xs text-muted-foreground">
+            <span>歌词（可选 · LRC）</span>
+            <button v-if="uploadLyrics" type="button" class="hover:text-foreground" @click="setLyrics(null)">移除歌词</button>
+          </div>
           <button
             class="w-full px-3 py-2 text-sm text-left bg-background/60 border border-border rounded-md hover:border-primary/50 transition-colors truncate"
             @click="pickLyrics"
@@ -180,6 +182,7 @@ async function doUpload() {
               {{ uploadLyrics ? uploadLyrics.name : '选择 .lrc 文件（不选则为纯音乐）' }}
             </span>
           </button>
+          <p v-if="lyricsHint" role="status" class="text-xs text-muted-foreground">{{ lyricsHint }}</p>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs text-muted-foreground">唱片封面（可选 · 最大 5MB）</label>
@@ -201,7 +204,7 @@ async function doUpload() {
         <DialogClose as-child>
           <Button variant="ghost">取消</Button>
         </DialogClose>
-        <Button :disabled="!uploadFile || isUploading || (!!versionOf && !uploadArtist.trim())" @click="doUpload">
+        <Button :disabled="!uploadFile || readingLyrics || isUploading || (!!versionOf && !uploadArtist.trim())" @click="doUpload">
           {{ isUploading ? '上传中…' : '上传' }}
         </Button>
       </DialogFooter>

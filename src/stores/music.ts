@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
+import { isDuetArtist, parseDuetLrc, type Duet } from '@/lib/duet'
+import { parseLRC, type LyricLine } from '@/lib/lrc'
 import {
   getMusicList,
+  getLyrics,
   uploadMusic,
   deleteMusic,
   reorderMusic,
@@ -93,6 +96,56 @@ export const useMusicStore = defineStore('music', () => {
     }
   })
 
+  // Only an actively played multi-artist take can invite the duo. Keep the
+  // decoded score across pauses. Changing takes invalidates late responses.
+  const duetFile = computed(() => {
+    const song = currentSong.value
+    return song?.hasLyrics && isDuetArtist(song.artist) ? song.filename : undefined
+  })
+  const score = shallowRef<{ filename: string; parts: Duet | null; fallback?: LyricLine[] }>()
+  const duet = computed(() => score.value?.filename === duetFile.value ? score.value?.parts : undefined)
+  const duetPending = computed(() => !!duetFile.value && duet.value === undefined)
+  // The score invites the guest for the song. The audio clock only cues the mic.
+  const harmonyGuest = computed(() => isPlaying.value && !!duet.value?.harmony)
+  // Keep the mic through short rests. Longer gaps return U to listening.
+  const harmonyWindows = computed(() => {
+    const windows: { start: number; end: number }[] = []
+    for (const line of duet.value?.harmony?.lines ?? []) {
+      const previous = windows[windows.length - 1]
+      const end = line.end ?? line.time
+      if (previous && line.time - previous.end <= 4) previous.end = end
+      else windows.push({ start: line.time, end })
+    }
+    return windows
+  })
+  const harmonySinging = computed(() => harmonyGuest.value && harmonyWindows.value.some(
+    cue => currentTime.value >= cue.start - 0.5 && currentTime.value < cue.end + 0.55,
+  ))
+  // Reuse the same HTTP response when a multi-artist upload has ordinary lyrics.
+  const duetFallback = computed(() => duet.value === null ? score.value?.fallback : undefined)
+  let pending: Promise<string> | undefined
+  watch([duetFile, isPlaying], async ([filename, playing], [previous], cleanup) => {
+    if (filename !== previous) {
+      pending = undefined
+      score.value = undefined
+    }
+    // Don't fetch on a paused selection. A fast pause/resume can reuse an
+    // in-flight request; an empty response (offline) is retried on resume.
+    if (!filename || !playing || score.value?.parts || score.value?.fallback?.length) return
+    let cancelled = false
+    cleanup(() => { cancelled = true })
+    score.value = undefined
+    const request = pending ?? getLyrics(filename)
+    pending = request
+    const raw = await request
+    // Keep a paused success for resume. A stale failure must not evict a newer request.
+    if (!raw && pending === request) pending = undefined
+    if (cancelled) return
+    pending = undefined
+    const parts = parseDuetLrc(raw)
+    score.value = { filename, parts, fallback: parts ? undefined : parseLRC(raw) }
+  })
+
   function selectPerformance(filename: string, id: string | undefined) {
     const idx = songs.value.findIndex(song => song.filename === filename)
     if (idx < 0 || (id !== undefined && !performancesFor(filename).some(item => item.id === id))) return
@@ -107,14 +160,35 @@ export const useMusicStore = defineStore('music', () => {
 
   const isEmpty = computed(() => songs.value.length === 0)
 
-  async function fetchList() {
-    loading.value = true
+  let promotion: { from: string; to: string } | undefined
+  let listRequest = 0
+  let refreshNoticeTimer: ReturnType<typeof setTimeout> | undefined
+  function showRefreshNotice(message: string) {
+    clearTimeout(refreshNoticeTimer)
+    playbackNotice.value = message
+    // The player shares this space with the singer switch.
+    refreshNoticeTimer = setTimeout(() => {
+      if (playbackNotice.value === message) playbackNotice.value = ''
+    }, 5000)
+  }
+
+  async function fetchList(quiet = false, failureNotice?: string) {
+    const request = ++listRequest
+    loading.value = !quiet
     try {
       const res = await getMusicList()
-      if (res.success) {
-        const prevFilename = originalSong.value?.filename
+      if (request === listRequest && res.success) {
+        let prevFilename = originalSong.value?.filename
         versions.value = res.music.filter(song => song.versionOf)
         songs.value = res.music.filter(song => !song.versionOf)
+        // A different admin may have uploaded the promoted take since our
+        // last listing. Resolve the live selection when this response arrives.
+        if (promotion) {
+          const { from, to } = promotion
+          if (prevFilename === from) prevFilename = to
+          const choice = choices.value.get(from)
+          if (choice && choice !== 'upload:' + to) choices.value.set(to, choice)
+        }
         for (const name of choices.value.keys()) {
           if (!songs.value.some(song => song.filename === name) || !performanceFor(name)) choices.value.delete(name)
         }
@@ -128,9 +202,12 @@ export const useMusicStore = defineStore('music', () => {
         if (songs.value.length > 0 && currentIndex.value < 0) {
           currentIndex.value = 0
         }
-      }
+      } else if (request === listRequest && failureNotice) showRefreshNotice(failureNotice)
+    } catch (cause) {
+      if (!failureNotice) throw cause
+      if (request === listRequest) showRefreshNotice(failureNotice)
     } finally {
-      loading.value = false
+      if (request === listRequest) loading.value = false
     }
   }
 
@@ -197,34 +274,61 @@ export const useMusicStore = defineStore('music', () => {
   // 管理员
   async function upload(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null, isAiCover = false, versionOf = '') {
     const res = await uploadMusic(file, title, artist, lyrics, cover, isAiCover, versionOf)
-    if (res.success) await fetchList()
+    if (res.success) await fetchList(true, '上传成功，请刷新曲库。')
     return res
   }
 
   async function uploadCover(filename: string, cover: File) {
     const res = await uploadMusicCover(filename, cover)
-    if (res.success) await fetchList()
+    if (res.success) await fetchList(true, '封面上传成功，请刷新曲库。')
     return res
   }
 
-  async function remove(filename: string) {
-    const res = await deleteMusic(filename)
-    if (!res.success) throw new Error('Music deletion failed')
-    {
-      const wasCurrent = originalSong.value?.filename === filename
-      const wasPlaying = isPlaying.value
-      await fetchList()
-      if (wasCurrent) {
-        if (songs.value.length === 0) {
-          stop()
-        } else {
-          // 切到下一首（已 fetchList，currentIndex 已更新）
-          const newIdx = Math.min(currentIndex.value, songs.value.length - 1)
-          currentIndex.value = newIdx
-          isPlaying.value = wasPlaying
-        }
-      }
+  function wasPromoted(from: string | undefined, to: string) {
+    return promotion?.from === from && promotion?.to === to
+  }
+
+  async function remove(filename: string, groupFilename?: string) {
+    const group = groupFilename ?? filename
+    const takes = performancesFor(group)
+    if (!songs.value.some(s => s.filename === group) || !!groupFilename !== !!takes.length ||
+        (filename === group ? bundled(group).length > 0 : !takes.some(t => t.upload?.filename === filename))) {
+      throw new Error('版本列表已变化或该版本为内置资源，请重新选择。')
     }
+    const res = await deleteMusic(filename, groupFilename)
+    if (!res.success) {
+      if (res.code === 'not authorized') throw new Error('请重新登录管理员账号。')
+      throw new Error(res.code === 'conflict' ? '版本列表已变化，请刷新后再试。' : '删除失败，请刷新后再试。')
+    }
+
+    // Apply the server's decision in one tick. A failed follow-up GET must not
+    // turn a successful deletion into a retry or reset a surviving stream.
+    const idx = songs.value.findIndex(s => s.filename === group)
+    const chosen = choices.value.get(group)
+    const promoted = versions.value.find(v => v.filename === res.promoted && v.versionOf === group)
+    if (filename === group && res.promoted) promotion = { from: group, to: res.promoted }
+    if (idx < 0 || (groupFilename && filename === group && !promoted)) {
+      await fetchList(true, '删除成功，请刷新曲库。')
+      return res
+    }
+    if (filename !== group) {
+      versions.value = versions.value.filter(v => v.filename !== filename)
+      if (chosen === 'upload:' + filename) choices.value.delete(group)
+    } else if (promoted) {
+      songs.value[idx] = { ...promoted, versionOf: undefined }
+      versions.value = versions.value.filter(v => v.filename !== promoted.filename)
+        .map(v => v.versionOf === group ? { ...v, versionOf: promoted.filename } : v)
+      choices.value.delete(group)
+      if (chosen && chosen !== 'upload:' + promoted.filename) choices.value.set(promoted.filename, chosen)
+    } else {
+      choices.value.delete(group)
+      songs.value.splice(idx, 1)
+      if (!songs.value.length) stop()
+      else if (idx < currentIndex.value) currentIndex.value--
+      else if (idx === currentIndex.value) currentIndex.value = Math.min(idx, songs.value.length - 1)
+    }
+    // Another admin may have changed other versions since this list was opened.
+    void fetchList(true).catch(() => console.warn('删除成功，曲库同步失败，请刷新。'))
     return res
   }
 
@@ -251,6 +355,11 @@ export const useMusicStore = defineStore('music', () => {
     playbackNotice,
     firstAlternateTitle,
     currentPerformance,
+    duet,
+    duetPending,
+    harmonyGuest,
+    harmonySinging,
+    duetFallback,
     nichikaSource,
     currentStreamUrl,
     performancesFor,
@@ -276,6 +385,7 @@ export const useMusicStore = defineStore('music', () => {
     upload,
     uploadCover,
     remove,
+    wasPromoted,
     reorder,
     getStreamUrl,
     getCoverUrl,
