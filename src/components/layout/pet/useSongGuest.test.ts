@@ -42,7 +42,7 @@ it('only offers a registered original once and keeps the original audio & reside
   await nextTick()
   expect(guest.value).toBe(true)
   expect(greeting.value).toBe(hello)
-  expect(env.listeningToNichika).toBe(true)
+  expect(env.listeningToNichika).toBe(false)
   expect(env.activePetType).toBe('static')
   expect(store.currentPerformance).toBeUndefined()
   vi.advanceTimersByTime(7600)

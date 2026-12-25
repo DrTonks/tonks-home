@@ -48,13 +48,11 @@ export const usePetEnvStore = defineStore('petEnv', () => {
   const musicStore = useMusicStore()
   const isMusicPlaying = computed(() => musicStore.isPlaying)
 
-  // An invitation on the original is temporary. A selected Nichika recording
-  // always owns the vocal, even while her guest renderer is loading.
   const nichikaOnStage = ref(false)
   // Keep a manual interaction alive independently of the audio invitation.
   const nichikaInteracting = ref(false)
-  const listeningToNichika = computed(() => !!musicStore.nichikaSource ||
-    (activePetType.value !== 'nichika' && nichikaOnStage.value))
+  // 邀请期间日花只打招呼。常驻桌宠只在播放日花的录音时让出歌词和口型。
+  const listeningToNichika = computed(() => !!musicStore.nichikaSource)
 
   /** 检查是否允许切换（暴怒中拒绝） */
   function canSwitch(): boolean {

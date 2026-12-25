@@ -18,6 +18,24 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const song = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Eclipse', artist: 'Aimer', hasLyrics: true }
+  // The resident waits for a real audio signal. Supply a quiet tone instead
+  // of depending on the private MP3 or a particular release's file hash.
+  const rate = 8000
+  const tone = Buffer.alloc(44 + rate * 30)
+  tone.write('RIFF')
+  tone.writeUInt32LE(tone.length - 8, 4)
+  tone.write('WAVEfmt ', 8)
+  tone.writeUInt32LE(16, 16)
+  tone.writeUInt16LE(1, 20) // PCM
+  tone.writeUInt16LE(1, 22) // mono
+  tone.writeUInt32LE(rate, 24)
+  tone.writeUInt32LE(rate, 28)
+  tone.writeUInt16LE(1, 32)
+  tone.writeUInt16LE(8, 34)
+  tone.write('data', 36)
+  tone.writeUInt32LE(tone.length - 44, 40)
+  for (let i = 44; i < tone.length; i++) tone[i] = 128 + 16 * Math.sin(2 * Math.PI * 440 * i / rate)
+
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.origin !== origin) return route.abort()
@@ -27,6 +45,9 @@ try {
       cached_at: new Date().toISOString(),
     } })
     if (url.pathname.endsWith('/music/list')) return route.fulfill({ json: { success: true, music: [song] } })
+    if (url.pathname === `/music/${song.filename}` || /^\/assets\/performances\/eclipse-nichika-[\da-f]+\.mp3$/.test(url.pathname)) {
+      return route.fulfill({ body: tone, contentType: 'audio/wav' })
+    }
     if (url.pathname.includes('/music/lyrics/')) {
       return route.fulfill({ body: '[00:00.00]测试歌词\n[03:54.00]尾声', contentType: 'text/plain' })
     }
@@ -61,9 +82,25 @@ try {
   }
   await main.waitFor()
   await singer.waitFor()
-  // Even when the initial track offers her recording, a regular summon
-  // belongs in the lower right. Only a new guest starts on the left.
   await page.waitForTimeout(1600)
+  // The invitation and the resident's first lyric must be visible together.
+  const play = page.locator('[aria-label="播放/暂停"]').first()
+  const lyrics = page.locator('.lyric-main')
+  await play.click()
+  await guest.locator('.bubble-text').filter({ hasText: '这首歌' }).waitFor()
+  await lyrics.first().waitFor({ timeout: 3500 })
+  assert.match(await guest.innerText(), /这首歌/)
+  assert.deepEqual(await lyrics.allTextContents(), ['测试歌词'])
+  assert.equal(await guest.locator('.lyric-main').count(), 0)
+  await singer.click()
+  await guest.locator('.lyric-main').waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.lyric-main').length === 1)
+  await original.click()
+  await guest.waitFor({ state: 'detached' })
+  await lyrics.first().waitFor()
+  await play.click()
+
+  // A regular summon belongs in the lower right. Only a new guest starts on the left.
   await page.locator('img[alt="桌宠"]').click({ button: 'right', force: true })
   await entry('唤出七草日花').click()
   await pet.locator('canvas.drawn').waitFor()
@@ -110,7 +147,7 @@ try {
   await guest.locator('canvas.drawn').waitFor()
   await page.waitForTimeout(720)
   const same = await pet.locator('canvas').elementHandle()
-  await page.locator('[aria-label="播放/暂停"]').first().click()
+  await play.click()
   await guest.locator('.lyric-main').waitFor()
   await singer.click()
   assert.match(await pet.innerText(), /测试歌词/)

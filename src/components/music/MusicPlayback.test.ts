@@ -96,8 +96,12 @@ describe('Live2D as a listener', () => {
   it('withdraws the microphone and lyrics, then resumes even when the signal stays high', async () => {
     const filename = 'ECLIPSE_4a41e344.mp3'
     useMusicStore().songs[0]!.filename = filename
+    usePetEnvStore().activePetType = 'live2d'
+    const { greeting } = scope.run(useSongGuest)!
     const { singing, bubble, spawnNotes, store } = await sing()
+    expect(greeting.value).toBeTruthy()
     expect(singing.isSinging.value).toBe(true)
+    expect(bubble.original.value).toBe('First')
     store.selectPerformance(filename, 'nichika')
     await nextTick()
     expect(singing.isSinging.value).toBe(false)
@@ -117,7 +121,10 @@ describe('Live2D as a listener', () => {
   })
 
   it('keeps a newly loaded model silent and drops the note timer on disposal', async () => {
-    usePetEnvStore().nichikaOnStage = true
+    const filename = 'ECLIPSE_4a41e344.mp3'
+    const music = useMusicStore()
+    music.songs[0]!.filename = filename
+    music.selectPerformance(filename, 'nichika')
     const { singing, spawnNotes } = await sing()
     expect(singing.isSinging.value).toBe(false)
     expect(getLyrics).not.toHaveBeenCalled()

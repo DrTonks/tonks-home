@@ -118,10 +118,11 @@ async function mountPet() {
 
 describe('listening to Nichika', () => {
   it('puts the microphone away during a walk and resumes on the same signal', async () => {
-    const env = usePetEnvStore()
-    const { state, stroll, singing } = await mountPet()
+    const filename = 'ECLIPSE_4a41e344.mp3'
+    useMusicStore().songs[0]!.filename = filename
+    const { state, stroll, singing, store } = await mountPet()
     await stroll()
-    env.nichikaOnStage = true
+    store.selectPerformance(filename, 'nichika')
     await nextTick()
     frame(1600)
     singing.tryResumeSinging()
@@ -130,7 +131,7 @@ describe('listening to Nichika', () => {
     expect(state.showFrame.value).toBe(FRAMES.idle)
     expect(state.singingNotes.value.length).toBeGreaterThan(0)
     expect(frames.size).toBe(0)
-    env.nichikaOnStage = false
+    store.selectPerformance(filename, undefined)
     await nextTick()
     frame(310)
     expect(state.showFrame.value).toBe(FRAMES['singing-1'])
