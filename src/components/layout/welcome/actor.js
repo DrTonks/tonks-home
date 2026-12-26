@@ -103,7 +103,13 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   const mouth = skeleton.findSlot('mouth_close1')
   const openSmile = skeleton.getAttachmentByName('mouth_close1','mouth_open1')
   const closedSmile = skeleton.getAttachmentByName('mouth_close1','mouth_close6')
-  function render(dt, sample, mode, talking) {
+  const forms = {
+    normal: openSmile,
+    round: skeleton.getAttachmentByName('mouth_close1','mouth_open2'),
+    wide: skeleton.getAttachmentByName('mouth_close1','mouth_open4'),
+  }
+  let sang = false
+  function render(dt, sample, mode, talking, vowel) {
     if (gl.isContextLost()) return
     const camera = renderer.camera
     const viewHeight = Math.max(top+cy-offset.y-28,width * canvas.height/canvas.width)
@@ -115,15 +121,20 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     // Speech uses the model's expression-specific mouth cycle. The recording
     // only gates the cycle at phrase boundaries, including during phone calls.
     speaking(!song && motion.speech(vocal, dt, talking))
+    if (sang && !song) {
+      mouth.bone.scaleX = mouth.bone.data.scaleX
+      mouth.bone.scaleY = mouth.bone.data.scaleY
+    }
+    sang = song
     state.update(dt)
     state.apply(skeleton)
     if (song) {
       const jaw = motion.sing(vocal, dt)
-      mouth.setAttachment(jaw ? openSmile : closedSmile)
-      // The mouth inherits a near-quarter-turn from the torso. Its local X
-      // is the jaw opening, local Y is the width. Preserve the artist's width.
-      mouth.bone.scaleX = jaw || 1
-      mouth.bone.scaleY = 1
+      const lips = motion.lips(vowel?.() ?? 'neutral', dt, jaw)
+      mouth.setAttachment(jaw ? forms[lips.form] ?? openSmile : closedSmile)
+      // The mouth inherits a near-quarter-turn from the torso.
+      mouth.bone.scaleX = jaw ? lips.height : 1
+      mouth.bone.scaleY = jaw ? lips.width : 1
     }
     skeleton.updateWorldTransform()
     for (const eye of eyes) {
@@ -211,14 +222,14 @@ function createActor(canvas, initial, extra, signal) {
   configure()
   canvas.addEventListener('webglcontextrestored',configure,true)
   const renderer = new spine.webgl.SceneRenderer(canvas,context,true)
-  let rig, sample, mode, currentPose = ['wait'], talking = false
+  let rig, sample, mode, vowel, currentPose = ['wait'], talking = false
   function change({ model, atlas: text, image }) {
     if (gl.isContextLost()) throw Error('WebGL unavailable')
     const atlas = new spine.TextureAtlas(text, () => new spine.webgl.GLTexture(context, image))
     try {
       const next = buildRig(canvas, renderer, gl, atlas, model)
       next.pose(...currentPose)
-      if (rig) next.render(0, sample, mode, talking)
+      if (rig) next.render(0, sample, mode, talking, vowel)
       rig?.atlas.dispose()
       rig = { ...next, atlas }
       // Optional motions must never delay the first frame or the wardrobe.
@@ -230,7 +241,7 @@ function createActor(canvas, initial, extra, signal) {
       }).catch(() => { /* Offline: use the original five poses. */ })
     } catch (error) {
       atlas.dispose()
-      rig?.render(0, sample, mode, talking)
+      rig?.render(0, sample, mode, talking, vowel)
       throw error
     }
   }
@@ -244,12 +255,12 @@ function createActor(canvas, initial, extra, signal) {
     canvas.width = w
     canvas.height = h
     gl.viewport(0, 0, w, h)
-    rig.render(0, sample, mode, talking)
+    rig.render(0, sample, mode, talking, vowel)
   }
   function tick(ms) {
     frame = requestAnimationFrame(tick)
     const dt = step(ms)
-    if (dt !== undefined) rig.render(dt, sample, mode, talking)
+    if (dt !== undefined) rig.render(dt, sample, mode, talking, vowel)
   }
   function play(value) {
     if (active === value) return
@@ -290,7 +301,8 @@ function createActor(canvas, initial, extra, signal) {
     speaking(value) {
       talking = value
     },
-    setVocalTrack(read, kind = 'speech') {
+    setVocalTrack(read, kind = 'speech', shape) {
+      vowel = shape
       sample = read
       mode = kind
     },

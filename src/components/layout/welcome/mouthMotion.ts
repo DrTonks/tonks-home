@@ -1,13 +1,16 @@
+import type { SingingShape } from '../pet/singingViseme'
+
 // Gate native speech at phrase boundaries, not at every quiet consonant.
-// Song levels drive the vertical jaw instead. All timings are in seconds.
+// The jaw follows energy, while vowel hints bias lip width. Times in seconds.
 export function createMouthMotion() {
   let quiet = 0
   let active = false
   let level = 0
+  let round = 0, wide = 0, open = 0
 
   return {
     reset() {
-      quiet = level = 0
+      quiet = level = round = wide = open = 0
       active = false
     },
     speech(value: number | undefined, dt: number, typing: boolean) {
@@ -22,6 +25,19 @@ export function createMouthMotion() {
         if (quiet >= .115) active = false
       }
       return active
+    },
+    lips(shape: SingingShape, dt: number, jaw: number) {
+      // Ease into the original round / spread attachment. Compensate for
+      // their different dimensions so the swap doesn't jump at the threshold.
+      const ease = 1 - Math.exp(-dt / .065)
+      round += (Number(shape === 'round') - round) * ease
+      wide += (Number(shape === 'wide') - wide) * ease
+      open += (Number(shape === 'open') - open) * ease
+      const width = .87 + .13 * jaw - .31 * round + .12 * wide
+      const height = jaw * (1 - .4 * wide + .08 * open)
+      if (round > .7) return { form: 'round', width: width / .63, height: height / .92 }
+      if (wide > .7) return { form: 'wide', width: width / 1.08, height: height / .58 }
+      return { form: 'normal', width, height }
     },
     sing(value: number, dt: number) {
       const target = value > .07 ? Math.min(1, value) : 0

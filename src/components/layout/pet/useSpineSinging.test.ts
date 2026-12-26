@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, reactive, ref } from 'vue'
+import { singingLines } from './singingCues'
 import { useSpineSinging } from './useSpineSinging'
 import { useSpeechBubble } from './useSpeechBubble'
 
@@ -113,4 +114,82 @@ it('briefly shows notes once in a long break and restores the lyric on seek', as
     expect(bubble.mode.value).toBe('lyric')
     expect(bubble.visible.value).toBe(true)
   } finally { scope.stop() }
+})
+
+it('matches the original lyric, follows seeks and softens valleys without suppressing sustained notes', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  lyrics.mockResolvedValue('[00:00.00]Moon\n[00:00.00]月亮\n[00:02.00]me')
+  const scope = effectScope()
+  try {
+    const { mouth, vowel } = scope.run(() => useSpineSinging(useSpeechBubble(), () => false))!
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    const frames = new Uint8Array(96).fill(190)
+    frames[24] = 65
+    request.mock.calls[0]![1](frames)
+    expect(mouth()).toBeLessThan(.07)
+    audio.currentTime = 1.8
+    expect(vowel()).toBe('round')
+    expect(mouth()).toBeCloseTo(190 / 255)
+    audio.seeking = true
+    expect(vowel()).toBe('neutral')
+    audio.seeking = false
+    // No timeupdate yet. The connected note must continue into the next line.
+    music.currentTime = 1.95
+    for (const time of [2, 2.03, 2.14, 3.85]) {
+      audio.currentTime = time
+      expect(mouth()).toBeCloseTo(190 / 255)
+    }
+    expect(vowel()).toBe('wide')
+    audio.currentTime = 1.8
+    expect(vowel()).toBe('round')
+  } finally {
+    scope.stop()
+  }
+})
+
+it('applies recording cues only to matching lyrics and preserves duet cutoffs', () => {
+  const lines = [{ time: 44.51, texts: ['Moon'] }, { time: 175.57, texts: ['You'] }]
+  const version = '729847f8f527fbc7d1d9'
+  expect(singingLines(lines, 'a different take')).toBe(lines)
+  const timed = singingLines(lines, version)
+  expect(timed[0]!.sustain?.[1]).toBe(46.457)
+  expect(timed[1]!.end).toBe(183.187)
+  expect(singingLines([{ ...lines[1]!, end: 180 }], version)[0]!.end).toBe(180)
+  expect(singingLines([{ ...lines[1]!, texts: ['star'] }], version)[0]!.sustain).toBeUndefined()
+  expect(lines[1]).not.toHaveProperty('end')
+})
+
+it('closes between duet parts and reopens on the media clock before the next UI update', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  const duet = {
+    nichika: {
+      lines: [{ time: .5, end: 1.5, texts: ['Moon'] }, { time: 3, end: 4, texts: ['You'] }],
+      mouth: new Uint8Array(120).fill(200),
+    },
+    priestess: {
+      lines: [{ time: 1.5, end: 3, texts: ['partner'] }],
+      mouth: new Uint8Array(120),
+    },
+  }
+  Object.assign(music, { duet, isPlaying: true })
+  const scope = effectScope()
+  try {
+    const { mouth, vowel } = scope.run(() => useSpineSinging(useSpeechBubble(), () => false))!
+    for (const t of [0, 1.5, 2.99, 4]) {
+      audio.currentTime = t
+      expect(mouth()).toBe(0)
+      expect(vowel()).toBe('neutral')
+    }
+    music.currentTime = 2.95
+    await nextTick()
+    audio.currentTime = 3.01
+    expect(mouth()).toBeCloseTo(200 / 255)
+    audio.currentTime = 3.8
+    expect(vowel()).toBe('round')
+  } finally {
+    scope.stop()
+    Object.assign(music, { duet: undefined })
+  }
 })

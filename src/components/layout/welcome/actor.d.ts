@@ -1,3 +1,5 @@
+import type { SingingShape } from '../pet/singingViseme'
+
 export interface ActorLook {
   model: object
   atlas: string
@@ -11,7 +13,7 @@ export interface WelcomeActor {
   pose(name: 'wait1' | 'wait2' | 'wait3' | 'wait4' | 'touch' | 'shy1' | 'think2' | 'smile2' | 'surp2' | 'anger1' | 'sad1' | 'wait' | 'surp1' | 'smile3' | 'think1' | 'smile1', lip: 'wait' | 'smile' | 'surp'): void
   speaking(value: boolean): void
   change(look: ActorLook): void
-  setVocalTrack(read?: () => number | undefined, mode?: 'speech' | 'song'): void
+  setVocalTrack(read?: () => number | undefined, mode?: 'speech' | 'song', vowel?: () => SingingShape): void
   play(active: boolean): void
   dispose(): void
 }

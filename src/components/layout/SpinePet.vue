@@ -161,7 +161,7 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, mouth, line, emphasis, audioEl } = useSpineSinging(bubble, () =>
+const { singing, mouth, vowel, line, emphasis, audioEl } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
@@ -602,7 +602,8 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
     if (vocal && wasVocal && previous === model && !call && !wasCalling && oldStage === stage.value) return
     clearTimeout(speechEnd)
     if (!model || call) return
-    model.setVocalTrack(singing.value ? mouth : undefined, singing.value ? 'song' : 'speech')
+    if (singing.value) model.setVocalTrack(mouth, 'song', vowel)
+    else model.setVocalTrack(undefined)
     const speaking = bubble.visible.value && bubble.mode.value === 'typing'
     if (singing.value) model.pose(stage.value, 'smile')
     else if (asking.value || (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value))) model.pose('think1', 'wait')

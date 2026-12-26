@@ -30,3 +30,14 @@ it.each([30, 60, 120])('opens on sung vowels, relaxes during a rest and resets o
   m.reset()
   expect(note(0, .04)).toBe(0)
 })
+
+it.each([30, 60, 120])('eases into round and spread vowels at %i Hz without flickering on a single frame', hz => {
+  const m = createMouthMotion()
+  expect(m.lips('round', 1 / hz, .8).form).toBe('normal')
+  for (let i = 0; i < hz / 5; i++) m.lips('round', 1 / hz, .8)
+  expect(m.lips('round', 1 / hz, .8).form).toBe('round')
+  for (let i = 0; i < hz / 5; i++) m.lips('wide', 1 / hz, .8)
+  expect(m.lips('wide', 1 / hz, .8).form).toBe('wide')
+  m.reset()
+  expect(m.lips('neutral', 1 / hz, .8)).toMatchObject({ form: 'normal', height: .8 })
+})
