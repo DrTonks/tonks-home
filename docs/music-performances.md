@@ -53,6 +53,8 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 
 《Eclipse》对应 `ECLIPSE_4a41e344.mp3`，原唱 Aimer。《小半》对应 `xiaoban_de7cfddb.mp3`，原唱陈粒。两个七草日花版本均为 Seed-VC 离线 AI 翻唱（新版 B），以《单车》AI 翻唱中的人声为音色参考。音高提取与音色转换分开处理，沿用各自原曲的时间轴和歌词。网页只显示一个日花选项，不需要再用管理页重复上传。
 
+《小半》采用轻声 B 修复版，尾段重新处理了主唱与和声，并用修复后的干声生成口型。原曲的歌词和播放时间轴保持不变。
+
 两个版本共用舞台封面 `nichika-stage.jpg`。同名的 24 Hz 口型文件与版本表一起进入 Git。MP3 在 Git 外维护，访客可以访问线上发布版。旧版音轨和口型保留供已打开的页面使用。
 
 如果本地缺少 MP3，可在对应版本已经上线后从服务器恢复。以下命令只补齐缺失文件，部署前校验完整 SHA-256。
@@ -60,7 +62,7 @@ Git 会忽略上述目录与带 `.local-only.` 标记的文件。若它们误入
 ```powershell
 $mixes = @{
 'eclipse-nichika-8465867fa4fe.mp3' = '8465867fa4fe1ba5bdee3f6ace82e395545854267f622a964ab56cd17c4e90e2'
-'xiaoban-nichika-156b5c25913f.mp3' = '156b5c25913f29a370a5916957662f0b7fc7a1e3a428a681336be2dffa8883de'
+'xiaoban-nichika-436085a778c9.mp3' = '436085a778c9c498219a985d51ce6fdbb187ea2912249e08dd8d2719b61624fe'
 }
 foreach ($name in $mixes.Keys) {
   $file = "assets/performances/$name"

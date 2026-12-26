@@ -25,9 +25,9 @@ const catalogue = new Map<string, readonly Performance[]>([
     id: 'nichika',
     isAiCover: true,
     artist: '七草日花',
-    audioUrl: '/assets/performances/xiaoban-nichika-156b5c25913f.mp3',
+    audioUrl: '/assets/performances/xiaoban-nichika-436085a778c9.mp3',
     coverUrl: '/assets/performances/nichika-stage.jpg',
-    mouthUrl: '/assets/performances/xiaoban-nichika-156b5c25913f.bin',
+    mouthUrl: '/assets/performances/xiaoban-nichika-436085a778c9.bin',
   }]],
 ])
 
