@@ -136,59 +136,59 @@
     "label": "小电视惊吓，突然听到意外消息"
   },
   "n_startle": {
-    "src": "/emojis/v1/azukisan/6f621f0da8bcef8a.png",
+    "src": "/emojis/v1/nichika/peek.webp",
     "label": "突然被戳到，吓了一跳"
   },
   "n_curious": {
-    "src": "/emojis/v1/azukisan/a4709638e22b6bca.png",
+    "src": "/emojis/v1/nichika/curious.webp",
     "label": "好奇地歪头，没听明白"
   },
   "n_music": {
-    "src": "/emojis/v1/azukisan/f020f65b75f1369e.png",
+    "src": "/emojis/v1/nichika/music.webp",
     "label": "轻快地哼歌，心情很好"
   },
   "n_idea": {
-    "src": "/emojis/v1/azukisan/16e454d271f4bb81.png",
+    "src": "/emojis/v1/nichika/smug.webp",
     "label": "灵光一闪，想到办法"
   },
   "n_thanks": {
-    "src": "/emojis/v1/azukisan/ea2dc8ad5541de35.png",
+    "src": "/emojis/v1/nichika/heart.webp",
     "label": "送一颗爱心，表示感谢"
   },
   "n_moved": {
-    "src": "/emojis/v1/azukisan/b7120beee1a17ed6.png",
+    "src": "/emojis/v1/nichika/cry.webp",
     "label": "眼泪汪汪，有点感动"
   },
   "n_ok": {
-    "src": "/emojis/v1/azukisan/07d70104d81f0480.png",
+    "src": "/emojis/v1/nichika/salute.webp",
     "label": "比个 OK，交给我吧"
   },
   "n_cheer": {
-    "src": "/emojis/v1/azukisan/bd3cc68ff1767bd0.png",
+    "src": "/emojis/v1/nichika/like.webp",
     "label": "笑着加油，替你高兴"
   },
   "n_angry": {
-    "src": "/emojis/v1/azukisan/076fccce65e2dd0d.png",
+    "src": "/emojis/v1/nichika/fluster.webp",
     "label": "气鼓鼓地抗议"
   },
   "n_flat": {
-    "src": "/emojis/v1/azukisan/37721bc372203f8a.png",
+    "src": "/emojis/v1/nichika/flat.webp",
     "label": "眯眼看你，有一点无语"
   },
   "n_sweat": {
-    "src": "/emojis/v1/azukisan/1292aec70fac7e19.png",
+    "src": "/emojis/v1/nichika/sprout.webp",
     "label": "紧张冒汗，有点尴尬"
   },
   "n_wave": {
-    "src": "/emojis/v1/azukisan/b3aa51a4b9a50ec1.png",
+    "src": "/emojis/v1/nichika/reach.webp",
     "label": "挥爪打招呼"
   },
   "n_star": {
-    "src": "/emojis/v1/azukisan/23a6e42ae841187b.png",
+    "src": "/emojis/v1/nichika/star.webp",
     "label": "眼睛闪闪发亮，期待新事物"
   },
   "n_rest": {
-    "src": "/emojis/v1/azukisan/34be346884d8d6e8.png",
+    "src": "/emojis/v1/nichika/rest.webp",
     "label": "趴着等你，偷偷休息"
   }
 }

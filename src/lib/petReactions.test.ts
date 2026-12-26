@@ -21,7 +21,16 @@ describe('pet reaction policy', () => {
   })
   it('keeps Nichika’s local and AI reactions in her own pack', () => {
     const picker = createReactionPicker(() => 0, () => 0)
-    expect(picker.local('nichika', 'happy')?.src).toContain('/azukisan/')
+    const images = petReactions.filter(item => item.pets.includes('nichika'))
+    expect(new Set(images.map(item => item.src)).size).toBe(images.length)
+    for (const item of images) {
+      expect(item.pets).toEqual(['nichika'])
+      expect(item.src).toMatch(/^\/emojis\/v1\/nichika\/[a-z0-9_-]+\.webp$/)
+      expect(legacyReaction('nichika', item.src)?.id).toBe(item.id)
+    }
+    expect(picker.local('nichika', 'happy')?.src).toContain('/nichika/')
+    expect(createReactionPicker(() => 0, () => .15).local('nichika', 'idle')).toBeUndefined()
+    expect(picker.reply('nichika', 'n_music')?.src).toBe('/emojis/v1/nichika/music.webp')
     expect(picker.reply('nichika', 'n_music')?.id).toBe('n_music')
     expect(picker.reply('static', 'n_music')).toBeUndefined()
     expect(picker.reply('live2d', 'n_music')).toBeUndefined()
