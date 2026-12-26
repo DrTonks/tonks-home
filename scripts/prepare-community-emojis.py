@@ -54,13 +54,25 @@ labels={'angry':'生气','angry2':'气鼓鼓','cry':'哭哭','happy-1':'开心',
 for file in sorted((ROOT/'public/assets/emoji').glob('*.jpg')):
     dest=OUT/'v1/laopu'/file.name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(file,dest)
     laopu['items'].append({'token':f':laopu:{file.stem}:','label':labels.get(file.stem,file.stem),'src':'/emojis/v1/laopu/'+file.name})
+# The published WebPs are the source files for this local pack. Preserve picker order.
+nichika={'id':'nichika','label':'日花专用','items':[]}
+nichika_labels={
+    'peek':'探头','curious':'疑惑','smug':'偷笑','cry':'委屈','music':'唱歌',
+    'flat':'无语','rest':'睡着了','salute':'收到','heart':'送你爱心','star':'期待',
+    'sprout':'发芽','like':'点赞','reach':'伸手','fluster':'慌张',
+}
+for key,label in nichika_labels.items():
+    asset=OUT/'v1/nichika'/f'{key}.webp'
+    if raster_ext(asset.read_bytes())!='webp':
+        raise ValueError(f'Invalid Nichika sticker: {asset}')
+    nichika['items'].append({'token':f':nichika:{key}:','label':label,'src':f'/emojis/v1/nichika/{key}.webp'})
 with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
     for pack,item,error in pool.map(download,jobs):
         if error:failures.append(error)
         else:groups[pack]['items'].append(item)
-ordered=[groups['unicode'],laopu,groups['2233'],groups['bilibili'],groups['azukisan'],groups['blobcat']]
+ordered=[groups['unicode'],laopu,nichika,groups['2233'],groups['bilibili'],groups['azukisan'],groups['blobcat']]
 manifest={'version':1,'groups':ordered}
 OUT.mkdir(parents=True,exist_ok=True)
-(OUT/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+(OUT/'manifest.json').write_bytes((json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n').encode('utf8'))
 (ROOT/'.tmp-emoji-download-failures.json').write_text(json.dumps(failures,indent=2),encoding='utf8')
 print(json.dumps({'groups':{g['id']:len(g['items']) for g in ordered},'failures':len(failures)}))
