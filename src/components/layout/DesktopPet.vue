@@ -19,7 +19,8 @@ import { usePetLyrics } from './pet/usePetLyrics'
 import ContextMenu from './ContextMenu.vue'
 import type { ContextMenuItem } from './ContextMenu.vue'
 import { balanceItem, petSwitchItems } from './pet/switchItems'
-import { MessagesSquare, Video } from 'lucide-vue-next'
+import { MessagesSquare, Video, Radio } from 'lucide-vue-next'
+import { usePriestessCameo } from './pet/usePriestessCameo'
 import { usePriestessPhone } from './pet/usePriestessPhone'
 import {
   Switch,
@@ -93,7 +94,7 @@ const turn = usePetTurn(state, (resetIdle = true) => {
   core.scheduleBlink()
   core.scheduleAction()
 }, (now, cooling, approach) => autonomy.check(now, cooling, approach), () => autonomy.pointerMoved(),
-  () => petEnv.dialogActive || phoneVisible.value)
+  () => petEnv.dialogActive || pixelAway.value)
 
 // Core — 日常动画 + 情绪 + 拖拽 + 粒子
 const core = usePetCore(
@@ -128,6 +129,8 @@ const { allowed: phoneAllowed, chatAllowed, phone, visible: phoneVisible, open: 
     state.walking.value || state.tracking.value || walk.pending.value || wakeGlance.active.value || rising.value,
   failed: () => bubble.say('手机暂时打不开，稍后再试吧。'),
 })
+const humanShown = ref(false)
+const pixelAway = computed(() => phoneVisible.value || humanShown.value)
 const questions = usePetQuestions(() => state.mood.value === 'sleep')
 const specialDate = useSpecialDate()
 const weatherVisitor = useWeatherVisitor()
@@ -149,7 +152,7 @@ function pick(arr: string[]): string {
 function canDailyTalk(inPanel = false): boolean {
   return (
     resident.value && !petEnv.nichikaOnStage &&
-    !phoneVisible.value &&
+    !pixelAway.value &&
     !state.singingState.value &&
     !state.walking.value &&
     !state.rageActive.value &&
@@ -163,7 +166,7 @@ function canDailyTalk(inPanel = false): boolean {
 // 能否说"情绪"台词——含威胁态（专属情绪句），只挡唱歌/暴走/歌词/提问
 function canEmotionTalk(): boolean {
   return (
-    !phoneVisible.value &&
+    !pixelAway.value &&
     !state.singingState.value &&
     !state.rageActive.value &&
     !bubble.isMusicMode() &&
@@ -173,7 +176,7 @@ function canEmotionTalk(): boolean {
 
 // 进页面按时段问候
 function greet() {
-  if (!resident.value || phoneVisible.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
+  if (!resident.value || pixelAway.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
   const h = new Date().getHours()
   const slot =
     h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -254,7 +257,7 @@ function handleClick(e: MouseEvent) {
 // 外部激怒（中指手势等）：进 threat 约 1 秒后直接暴怒（emit rage）
 let provokeTimer: ReturnType<typeof setTimeout> | null = null
 function provoke() {
-  if (phoneVisible.value || state.rageActive.value) return
+  if (pixelAway.value || state.rageActive.value) return
   if (state.singingState.value) singing.stopAllSinging()
   if (state.mood.value === 'sleep') {
     core.stopSleepZs()
@@ -287,7 +290,7 @@ const introPlaying = ref(false)
 const walkBlocked = (panel = false) => (!panel && (petEnv.dialogActive || questions.isActive.value ||
   weatherBubbleVisible.value || bubble.isMusicMode() || showNotebook.value || showDevPanel.value ||
   showRecommendations.value)) || petEnv.isCollapsing ||
-  specialDate.isCelebrating.value || introPlaying.value || phoneVisible.value
+  specialDate.isCelebrating.value || introPlaying.value || pixelAway.value
 const walk = usePetWalk(
   state,
   walkBlocked,
@@ -322,7 +325,7 @@ function clearCuriosity() {
   curiousRevision = -1
 }
 function signalBlocked() {
-  return disposed || document.hidden || phoneVisible.value || ctxMenuShow.value || petEnv.isMusicPlaying ||
+  return disposed || document.hidden || pixelAway.value || ctxMenuShow.value || petEnv.isMusicPlaying ||
     !!document.querySelector('dialog[open],[role="dialog"][data-state="open"]')
 }
 const wakeGlance = useWakeGlance(state, walk, signalBlocked, () => {
@@ -569,9 +572,23 @@ function grab(e: PointerEvent) {
   }
 }
 
-// The phone owns its own portrait. Keep the desktop instance and its seat
-// intact, suspending cursor and idle reactions until the phone has closed.
-watch(phoneVisible, visible => {
+// Do not use walkBlocked() for the ongoing visit. It includes pixelAway
+// itself, so the portrait would dismiss itself the moment it became visible.
+const visitLeft = computed(() => state.pos.value.x + W / 2 < window.innerWidth / 2)
+const canVisit = () => resident.value && !petEnv.isCollapsing && !petEnv.dialogActive &&
+  !petEnv.petModal && !petEnv.nichikaOnStage && !petEnv.nichikaInteracting &&
+  !petEnv.isMusicPlaying && !state.singingState.value && !petEnv.isQuestionActive &&
+  !questions.isActive.value && !showNotebook.value && !showDevPanel.value && !showRecommendations.value &&
+  !specialDate.isCelebrating.value && !introPlaying.value && !state.rageActive.value &&
+  !state.dragging.value && !state.walking.value && !wakeGlance.active.value && !rising.value
+const { Cameo, mounted: visiting, ready: showHuman, dismiss: endVisit, preview } =
+  usePriestessCameo(humanShown, canVisit, () => !ctxMenuShow.value && !bubble.visible.value &&
+    !weatherBubbleVisible.value && state.mood.value === 'idle' && !state.tracking.value &&
+    !state.turnDirection.value && !seated.value && !walk.pending.value && state.action.value === 'idle')
+
+// Suspend the pixel layer only after the phone opens or the first human frame
+// has rendered. Keep its position, including any seat, throughout the visit.
+watch(pixelAway, visible => {
   state.c.hasPointer = false
   state.c.mouseLastMove = performance.now()
   if (visible) {
@@ -595,6 +612,10 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
     items.push({ label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled })
     if (phoneAllowed.value) items.push({ label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled })
   }
+  if (import.meta.env.DEV) items.push({
+    label: '预览人形彩蛋', icon: Radio, disabled: !canVisit(),
+    action: () => { wakeUp(); preview() },
+  })
   items.push({
     label: walk.pending.value ? '准备中…' : walk.steps.value ? '散散步' : '空间不足',
     icon: Switch,
@@ -781,7 +802,7 @@ async function showWeatherBubble() {
   if (!weatherVisitor.getWeatherData()) {
     bubble.say('正在查询天气…', true)
     await weatherVisitor.ensureLoaded()
-    if (disposed || phoneVisible.value) return
+    if (disposed || pixelAway.value) return
   }
   const data = weatherVisitor.getWeatherData()
   if (!data) {
@@ -842,7 +863,7 @@ async function initResident() {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData && resident.value && !petEnv.isMusicPlaying && !phoneVisible.value) {
+      if (wData && resident.value && !petEnv.isMusicPlaying && !pixelAway.value) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(
           (dialogue as Record<string, unknown>).weather_talk as
@@ -869,7 +890,7 @@ async function initResident() {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (!resident.value || phoneVisible.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
+        if (!resident.value || pixelAway.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(
             (dialogue as Record<string, unknown>).location_change as string[],
@@ -886,7 +907,7 @@ async function initResident() {
   idleTalkTimer = setInterval(async () => {
     if (document.hidden) return
     if (state.mood.value === 'idle' && canDailyTalk() && !bubble.visible.value) {
-      if (await offerNews() || phoneVisible.value) return
+      if (await offerNews() || pixelAway.value) return
       // 30% 概率尝试触发记忆句
       if (Math.random() < 0.3) {
         const memLine = memory.pickMemoryLine(dialogue.memory)
@@ -945,7 +966,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="walkRoot"
-    :inert="phoneVisible"
+    :inert="pixelAway"
     class="fixed z-50 select-none cursor-grab active:cursor-grabbing"
     :class="{ 'pet-collapsing': petEnv.isCollapsing }"
     :style="{
@@ -964,11 +985,13 @@ onBeforeUnmount(() => {
   >
     <Teleport to="body">
       <span v-if="seatHint" class="seat-hint" :style="seatHint">松手坐下</span>
+      <Cameo v-if="visiting" :shown="humanShown" :left="visitLeft"
+        @ready="showHuman" @close="endVisit" />
       <PhoneScreen v-if="phone && (phone.mode === 'chat' ? chatAllowed : phoneAllowed)" v-bind="phone" character="priestess"
         @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
     </Teleport>
     <div class="drop-enter drop-layer">
-      <div ref="petRef" class="desktop-figure relative !overflow-visible" :class="{ 'phone-away': phoneVisible }">
+      <div ref="petRef" class="desktop-figure relative !overflow-visible" :class="{ 'phone-away': pixelAway, 'signal-away': humanShown }">
         <!-- 对话气泡 -->
         <div class="seat-voice absolute inset-0 pointer-events-none z-[60]" :class="{ sitting: seated, rising }">
           <SpeechBubble
@@ -1126,6 +1149,7 @@ onBeforeUnmount(() => {
   .desktop-figure {
     transition: opacity .32s ease, translate .4s cubic-bezier(.2,.75,.25,1);
   }
+  .desktop-figure.signal-away { filter: brightness(1.9) drop-shadow(0 0 12px #cba0ff) }
   .desktop-figure.phone-away {
     translate: 0 4%;
     transition: opacity .2s ease-in, translate .2s ease-in;

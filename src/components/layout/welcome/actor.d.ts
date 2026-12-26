@@ -3,6 +3,7 @@ export interface ActorLook {
   atlas: string
   image: HTMLImageElement
 }
+export function runtime(signal: AbortSignal): Promise<void>
 export function decodeTexture(blob: Blob): Promise<HTMLImageElement>
 export function defaultLook(signal: AbortSignal): Promise<ActorLook>
 export interface WelcomeActor {

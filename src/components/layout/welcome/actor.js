@@ -4,7 +4,7 @@ import { createMouthMotion } from './mouthMotion'
 // Isolate the untyped Spine 3.6 WebGL API from Vue. Runtime and license are served together.
 const assets = '/assets/welcome/'
 
-function runtime(signal) {
+export function runtime(signal) {
   if (window.spine?.webgl) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const script = document.createElement('script')

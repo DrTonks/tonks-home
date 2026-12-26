@@ -2,10 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { useDocumentVisibility, useMediaQuery } from '@vueuse/core'
 import { BLINK_FRAMES, FRAMES } from '../state'
+import PriestessPortrait from '../PriestessPortrait.vue'
 import type { Phase, Pose } from './usePhone'
 
 const props = defineProps<{
   phase: Phase
+  chat: boolean
   incoming: boolean
   unknown: boolean
   expression: Pose
@@ -15,6 +17,9 @@ const props = defineProps<{
 const visible = useDocumentVisibility()
 const reduce = useMediaQuery('(prefers-reduced-motion: reduce)')
 const animate = computed(() => visible.value === 'visible' && !reduce.value)
+const human = ref(false)
+const failed = ref(false)
+watch(() => props.unknown, () => { human.value = false })
 const blink = ref(false)
 const level = ref(0)
 const voice = computed(() => props.phase === 'live' || props.textSpeech)
@@ -33,7 +38,7 @@ watch(() => animate.value && voice.value, (active, _, cleanup) => {
   }, 70)
   cleanup(() => window.clearInterval(interval))
 }, { immediate: true })
-watch(() => animate.value && !props.unknown && props.phase !== 'ended', (active, _, cleanup) => {
+watch(() => animate.value && !human.value && !props.unknown && props.phase !== 'ended', (active, _, cleanup) => {
   blink.value = false
   if (!active) return
   let timer: number
@@ -49,7 +54,7 @@ const bars = [2, 3, 2, 5, 9, 4, 6, 13, 8, 3, 10, 18, 8, 13, 5, 3, 9, 5, 3, 6, 2,
 </script>
 
 <template>
-  <div class="signal" :class="[phase, { unknown, reveal: incoming && phase === 'live' }]" aria-hidden="true">
+  <div class="signal" :class="[phase, { chat, unknown, human, reveal: incoming && phase === 'live' }]" aria-hidden="true">
     <div class="mesh" />
     <div class="scope">
       <div class="dial-marks" />
@@ -63,6 +68,11 @@ const bars = [2, 3, 2, 5, 9, 4, 6, 13, 8, 3, 10, 18, 8, 13, 5, 3, 9, 5, 3, 6, 2,
         <img :src="frame" draggable="false" alt="">
         <i v-if="level > .045" class="mouth" :class="{ open: level > .21 }" />
       </div>
+    </div>
+    <!-- Keep the identity private until the incoming handshake has completed. -->
+    <div v-if="!unknown && !failed" class="portrait">
+      <PriestessPortrait :view="chat ? 'chat' : 'video'" :face="expression" :level="level"
+        @ready="human = true" @failed="failed = true; human = false" />
     </div>
     <div v-if="phase !== 'chat' && phase !== 'ended'" class="frequency" :style="{ '--voice': Math.min(1, level * 2.4) }">
       <i v-for="(height, index) in bars" :key="index" :style="{ height: height * .54 + 'cqw', animationDelay: index * -.17 + 's' }" />
@@ -144,6 +154,18 @@ const bars = [2, 3, 2, 5, 9, 4, 6, 13, 8, 3, 10, 18, 8, 13, 5, 3, 9, 5, 3, 6, 2,
   top: 44%; left: 49%; translate: -50% 0; border-radius: 1px;
 }
 .mouth.open { height: 1.85%; background: linear-gradient(#783e50 55%,#ec94a0 55%); width: 4.5% }
+.portrait {
+  position: absolute; inset: 19% 0 6%;
+  mask-image: linear-gradient(#000 53%, #0007 68%, transparent 96%);
+  opacity: 0; transform: translateY(3%) scale(.96); transform-origin: 50% 40%;
+  transition: opacity .38s ease .08s, transform .57s cubic-bezier(.2,.7,.2,1);
+}
+.chat .portrait { inset: 16% 0 48%; mask-image: none }
+.figure { transition: opacity .24s, filter .28s }
+.human .figure { opacity: 0; filter: brightness(1.8); animation: none }
+.human .portrait { opacity: 1; transform: none }
+.human .scope { opacity: .66; transition: opacity .44s }
+.human .frequency { color: white }
 .frequency {
   position: absolute; display: flex; width: 100%; height: 5cqh; top: 66%; justify-content: center;
   align-items: center; gap: .95cqw; color: #dccbff;
@@ -175,6 +197,8 @@ const bars = [2, 3, 2, 5, 9, 4, 6, 13, 8, 3, 10, 18, 8, 13, 5, 3, 9, 5, 3, 6, 2,
 @media (max-height: 540px) {
   .scope { width: 62%; left: 19%; top: 40% }
   .chat .scope { width: 47%; left: 26.5%; top: 28% }
+  .portrait { top: 14% }
+  .chat .portrait { top: 12% }
   .frequency { top: 64% }
 }
 @media (prefers-reduced-motion: reduce) {

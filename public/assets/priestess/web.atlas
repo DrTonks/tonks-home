@@ -1,0 +1,13 @@
+
+sheet.webp
+size: 560,1085
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+prts
+  rotate: false
+  xy: 0, 0
+  size: 560, 1085
+  orig: 560, 1085
+  offset: 0, 0
+  index: -1

@@ -78,7 +78,7 @@ onMounted(() => {
       : chat ? '与日花自由聊天' : '日花的视频电话'">
     <section class="handset" :inert="closing" :class="{ chat, ringing, 'call-preview': preview && state === 'dial' }">
       <div class="glass">
-        <PriestessSignal v-if="priestess" :phase="state" :incoming="scene !== 'outgoing'" :unknown="unknownSignal" :expression="expression"
+        <PriestessSignal v-if="priestess" :phase="state" :chat="chat" :incoming="scene !== 'outgoing'" :unknown="unknownSignal" :expression="expression"
           :text-speech="textSpeech" :voice-level="voiceLevel" />
         <template v-else>
           <div class="scenery" aria-hidden="true"><i /><i /><i /></div>

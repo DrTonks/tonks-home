@@ -17,9 +17,18 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   const grants = []
   const exchanges = []
+  const portraits = []
+  const texturePath = '/assets/priestess/sheet.webp'
+  let failSheet = false
+  let releaseReady
+  const firstAnswer = new Promise(resolve => { releaseReady = resolve })
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
     if (u.origin !== origin) return route.abort()
+    if (u.pathname.startsWith('/assets/priestess/')) {
+      portraits.push(u.pathname)
+      if (failSheet && u.pathname === texturePath) return route.abort()
+    }
     if (u.pathname === '/api/nichika/access') {
       const mode = u.searchParams.get('mode')
       grants.push([u.searchParams.get('character'), mode])
@@ -32,11 +41,12 @@ try {
   })
   await page.routeWebSocket('**/api/nichika/*', ws => {
     const send = packet => ws.send(JSON.stringify(packet))
-    ws.onMessage(raw => {
+    ws.onMessage(async raw => {
       if (typeof raw !== 'string') return
       const msg = JSON.parse(raw)
       exchanges.push(msg)
       if (msg.ticket) {
+        if (msg.ticket === 'local-phone') await firstAnswer
         send({ type: 'ready', sampleRate: 16000 })
         if (msg.ticket === 'local-phone') send({ type: 'done', pose: 'wait', text: '聞こえる？', translation: '听得见吗？' })
       } else if (msg.text) {
@@ -70,6 +80,16 @@ try {
     await page.locator('.ctx-menu').waitFor({ timeout: 5000 })
   }
   const phone = page.locator('dialog.phone-layer[open]')
+  async function checkHuman(phase) {
+    const canvas = phone.locator(`.signal.human.${phase} canvas`)
+    await canvas.waitFor({ timeout: 9000 })
+    assert.equal(await canvas.count(), 1)
+    assert.ok(await canvas.evaluate(c => c.width > 1 && c.height > 1), 'portrait has no drawing surface')
+  }
+  async function checkUnknown(phase) {
+    await phone.locator(`.signal.unknown.${phase} .echo`).waitFor()
+    assert.equal(await phone.locator('.signal img, .signal canvas, .signal.human').count(), 0)
+  }
   async function observeReturn() {
     await pet.evaluate(image => {
       const dock = image.closest('.desktop-figure')
@@ -90,6 +110,7 @@ try {
   }
   async function closed(reduced = false) {
     await phone.waitFor({ state: 'detached', timeout: 3000 })
+    assert.equal(await page.locator('.phone-layer .signal canvas').count(), 0)
     await page.waitForFunction(() => window.returnFrames.at(-1) === 1, null, { timeout: 2500 })
     const frames = await page.evaluate(() => window.returnFrames)
     if (reduced) assert.deepEqual(frames, [1])
@@ -107,21 +128,51 @@ try {
   assert.equal(await button('自由聊天').count(), 1)
   assert.equal(await button('模型余额').count(), 0)
   assert.deepEqual(grants, [])
+  assert.deepEqual(portraits, [], 'pixel desktop loaded the human portrait')
   await page.mouse.click(12, 12)
+  // Use the real 12s return-visit invitation. The dev preview starts in dial
+  // mode so it cannot prove that a cold incoming call keeps the caller secret.
   await page.evaluate(() => {
+    localStorage.setItem('nichika_call_invites_v1', JSON.stringify({ lastSeen: Date.now() - 15 * 86400000, songs: [] }))
+    document.dispatchEvent(new Event('mouseleave'))
     localStorage.setItem('admin_secret', 'local-only')
     window.dispatchEvent(new StorageEvent('storage', { key: 'admin_secret' }))
   })
+  await phone.getByText('接收到未知信号').waitFor({ timeout: 29000 })
+  await checkUnknown('incoming')
+  assert.equal(await micCount(), 0)
+  assert.deepEqual(portraits, [], 'incoming call fetched the portrait before acceptance')
+  await button('接听').click()
+  await checkUnknown('opening')
+  await page.waitForFunction(() => window.track?.readyState === 'live', null, { timeout: 5000 })
+  assert.deepEqual(portraits, [], 'opening the microphone must not reveal the caller')
+  releaseReady()
+  await phone.getByText('听得见吗？').waitFor()
+  await checkHuman('live')
+  for (const file of [texturePath, '/assets/priestess/data.json', '/assets/priestess/web.atlas'])
+    assert.ok(portraits.includes(file), `missing portrait resource: ${file}`)
+  await observeReturn()
+  await button('挂断').click()
+  await closed()
+  assert.equal(await page.evaluate(() => window.track.readyState), 'ended')
+  await page.evaluate(() => window.audio.close())
+  assert.deepEqual(grants.shift(), ['priestess', 'phone'])
+  const first = exchanges.shift()
+  assert.equal(first.ticket, 'local-phone')
+  assert.ok(first.occasion && first.occasion !== 'outgoing')
   await menu()
   await observeDeparture(page, '.desktop-figure')
   await button('自由聊天').click()
   await checkDeparture(page)
+  await checkHuman('chat')
   await phone.locator('textarea').fill('听得到吗？')
   await button('发送').click()
   await phone.getByText('我听到了。').waitFor()
-  const feet = await phone.locator('.signal .figure').boundingBox()
+  const portrait = await phone.locator('.signal.human.chat canvas').boundingBox()
   const sheet = await phone.locator('.chat-sheet').boundingBox()
-  assert.ok(feet.y + feet.height < sheet.y, 'chat sheet covers the portrait')
+  // The lower edge is deliberately behind the chat sheet. Keep the whole
+  // head and the collar (upper 72% of the cropped rig) above it.
+  assert.ok(portrait.y + portrait.height * .72 < sheet.y, 'chat sheet covers her face')
   await observeReturn()
   await page.keyboard.press('Escape')
   await closed()
@@ -147,14 +198,14 @@ try {
     await button('视频电话').click()
     await button('预览来电').click()
     await phone.getByText('接收到未知信号').waitFor()
-    assert.equal(await phone.locator('.signal img').count(), 0)
-    assert.equal(await micCount(), 0)
+    await checkUnknown('incoming')
+    assert.equal(await micCount(), 1)
     if (action === '拒接') await observeReturn()
     await button(action).click()
     if (action === '接听') {
       await phone.getByText('听得见吗？').waitFor()
-      await phone.locator('.signal.live .figure').waitFor()
-      assert.equal(await micCount(), 1)
+      await checkHuman('live')
+      assert.equal(await micCount(), 2)
       await button('静音').click()
       await button('恢复').waitFor()
       await observeReturn()
@@ -175,6 +226,40 @@ try {
   await observeReturn()
   await phone.evaluate(dialog => dialog.close())
   await closed(true)
+  // The local preview should also work from a seat without spending the
+  // random cameo, moving the pixel instance or sending any new messages.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await menu()
+  await button('预览人形彩蛋').click()
+  await page.locator('.signal-visit.shown canvas').waitFor({ timeout: 9000 })
+  assert.equal(await body.evaluate(el => el.inert), true)
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('tonks:priestess:portrait-shown')), null)
+  await button('变回像素形态').click()
+  await page.locator('.signal-visit').waitFor({ state: 'detached', timeout: 3000 })
+  assert.equal(await body.evaluate(el => el.inert), false)
+  assert.deepEqual(await body.boundingBox(), seated)
+  assert.equal(await sitting.count(), 1)
+  // Start a fresh document so the previous portrait cache cannot mask an
+  // unavailable texture. The pixel fallback must still support a complete turn.
+  failSheet = true
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await pet.waitFor()
+  await page.waitForTimeout(1800)
+  await menu()
+  await Promise.all([
+    page.waitForEvent('requestfailed', {
+      predicate: r => new URL(r.url()).pathname === texturePath, timeout: 9000,
+    }),
+    button('自由聊天').click(),
+  ])
+  await phone.locator('textarea').fill('听得到吗？')
+  await button('发送').click()
+  await phone.getByText('我听到了。').waitFor()
+  await phone.locator('.signal.chat .figure img').waitFor()
+  assert.equal(await phone.locator('.signal.human').count(), 0)
+  await observeReturn()
+  await page.keyboard.press('Escape')
+  await closed()
   assert.deepEqual(errors, [])
-  console.log('Priestess: guest gating, chat, unknown signal, decline, acceptance, captions and microphone release passed')
+  console.log('Priestess: guest gating, lazy portrait, unknown signal, chat, calls, transitions and pixel fallback passed')
 } finally { await browser.close() }
