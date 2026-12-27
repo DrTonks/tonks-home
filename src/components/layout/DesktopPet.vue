@@ -994,7 +994,7 @@ onBeforeUnmount(() => {
       <div ref="petRef" class="desktop-figure relative !overflow-visible" :class="{ 'phone-away': pixelAway, 'signal-away': humanShown }">
         <!-- 对话气泡 -->
         <div class="seat-voice absolute inset-0 pointer-events-none z-[60]" :class="{ sitting: seated, rising }">
-          <SpeechBubble
+          <SpeechBubble :writer="bubble"
             :visible="bubble.visible.value"
             :mode="bubble.mode.value"
             :text="bubble.text.value"

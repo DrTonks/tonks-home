@@ -19,7 +19,7 @@ const props = withDefaults(
   defineProps<{
     visible?: boolean
     mode?: BubbleMode
-    text?: string // typing：完整句子（组件内逐字）
+    text?: string // typing：完整句子，日常对话由共享进度控制
     original?: string // lyric：原文（主）
     translation?: string // lyric：译文（次）
     emoji?: string // 独立表情，或文字结束后的补充表情
@@ -28,6 +28,7 @@ const props = withDefaults(
     verticalOffset?: number // 气泡垂直偏移 (top)
     horizontalOffset?: number // 气泡水平偏移 (right/left 表达式中的 px 值)
     typeSpeed?: number // 每字毫秒
+    writer?: Pick<import('./useSpeechBubble').SpeechBubbleApi, 'cursor'>
   }>(),
   {
     visible: false,
@@ -44,7 +45,7 @@ const props = withDefaults(
   },
 )
 
-// ===== 打字机 =====
+// Standalone invitations have no speech controller and keep their own typewriter.
 const typed = ref('')
 const typingDone = ref(false) // 打字完成后隐藏光标，避免看起来还在打字
 let typingTimer: ReturnType<typeof setInterval> | null = null
@@ -70,9 +71,9 @@ function startTyping(full: string) {
 }
 
 watch(
-  () => [props.mode, props.text] as const,
+  () => [props.mode, props.text, props.writer] as const,
   ([mode, text]) => {
-    if (mode === 'typing') startTyping(text)
+    if (mode === 'typing' && !props.writer) startTyping(text)
     else {
       stopTyping()
       typed.value = text
@@ -82,6 +83,10 @@ watch(
   { immediate: true },
 )
 
+const displayed = computed(() => props.writer
+  ? props.text.slice(0, props.writer.cursor.value.end) : typed.value)
+const typing = computed(() => props.writer
+  ? displayed.value.length < props.text.length : !typingDone.value)
 onBeforeUnmount(stopTyping)
 
 const failedEmoji = ref('')
@@ -124,7 +129,7 @@ const noteSymbols = computed(() => NOTE_SYMBOLS)
       </span>
 
       <!-- 日常句：打字机 -->
-      <span v-else-if="mode === 'typing'" class="bubble-text">{{ typed }}<i v-if="!typingDone" class="caret" /></span>
+      <span v-else-if="mode === 'typing'" class="bubble-text">{{ displayed }}<i v-if="typing" class="caret" /></span>
 
       <!-- 歌词：原文主 + 译文次 -->
       <span v-else-if="mode === 'lyric'" class="lyric">

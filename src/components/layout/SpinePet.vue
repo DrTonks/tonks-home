@@ -16,7 +16,7 @@ import ContextMenu from './ContextMenu.vue'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
-import { delivery, restingExpression, speakLine, type Performance } from './pet/nichikaExpression'
+import { delivery, restingExpression, speakLine, type FaceChange, type Performance } from './pet/nichikaExpression'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
@@ -139,7 +139,7 @@ const menu = ref(false)
 const point = ref({ x: 0, y: 0 })
 const muted = ref(false)
 const active = computed(() => props.present && !petEnv.isCollapsing)
-const bubble = useSpeechBubble()
+const bubble = useSpeechBubble({ expressive: true })
 const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
@@ -272,9 +272,9 @@ function say(text: string) {
   if (!active.value || singing.value || asking.value || petEnv.dialogActive) return
   bubble.say(text, true, true)
 }
-function react(text: string, id: string, act?: Pose | Performance) {
+function react(text: string, id: string, act?: Pose | Performance, turns?: FaceChange[]) {
   const expression = typeof act === 'string' ? delivery(id, act) : act
-  if (!reactions.reply(text, id, expression)) return false
+  if (!reactions.reply(text, id, expression, turns)) return false
   lastComment = performance.now()
   return true
 }
@@ -291,7 +291,7 @@ function poke(event?: PointerEvent) {
   if (!reactions.canReply()) return
   const hit = repertoire.poke(now)
   if (!hit) return
-  react(hit.text, hit.sticker, hit.expression)
+  react(hit.text, hit.sticker, hit.expression, hit.turns)
 }
 function signal(_x: number, _y: number, double: boolean) {
   return double && react('嗯？在叫我吗？', 'n_curious')
@@ -604,7 +604,7 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
       speechEnd = window.setTimeout(() => model.speaking(false), 1650)
     } else if (speaking) {
       const expression = reactions.expression() ?? delivery(bubble.reactionId.value)
-      cleanup(speakLine(model, bubble.text.value, expression))
+      cleanup(speakLine(model, bubble.cursor, expression, reactions.turns()))
     } else if (bubble.visible.value && bubble.mode.value === 'emoji')
       model.pose(...restingExpression(reactions.expression() ?? reactionPose(bubble.emoji.value)))
     else if (greeting.value) model.pose('smile1', 'smile')
@@ -731,7 +731,7 @@ onBeforeUnmount(() => {
       <ClickSparkles v-if="showSparkles" ref="sparkles" />
     </button>
     <SpeechBubble :visible="!!songHello || bubble.visible.value" :mode="songHello ? 'typing' : bubble.mode.value"
-      :text="songHello || bubble.text.value"
+      :writer="songHello ? undefined : bubble" :text="songHello || bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
       :emoji-label="bubble.emojiLabel.value" :placement="placement"
       :vertical-offset="H * .12" :horizontal-offset="aboveHead ? W - 6 : W * .1" />

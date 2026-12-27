@@ -194,6 +194,12 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     if (open) entry.trackTime = .08 // skip most of the initial 100 ms closed hold
     entry.timeScale = open ? 1.12 : 1
   }
+  // A clause break is not a body command. Leave any arm relay and its queued hold intact.
+  function changeExpression(voice, face) {
+    expression(face)
+    lip = clips['lip_' + voice] ? voice : 'wait'
+    speaking(false, true)
+  }
   function pose(name, voice='wait', song=false, face) {
     // Keep the jaw and vowel blend continuous across singing poses.
     if (!sang) motion.reset()
@@ -245,7 +251,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   function cancelGlance() {
     if (state.getCurrent(glanceTrack)) state.setEmptyAnimation(glanceTrack, .18)
   }
-  return { pose, render, extend, glance, cancelGlance }
+  return { pose, changeExpression, render, extend, glance, cancelGlance }
 }
 
 // All outfits share the same renderer, context and clock. Keep the current
@@ -340,6 +346,11 @@ function createActor(canvas, initial, extra, signal) {
       currentPose = args
       talking = false
       applyPose(rig)
+    },
+    expression(voice, face) {
+      currentPose = [currentPose[0], voice, face]
+      talking = false
+      rig.changeExpression(voice, face)
     },
     speaking(value) {
       talking = value

@@ -706,7 +706,7 @@ onBeforeUnmount(() => {
       @contextmenu="onContextMenu"
       @dragstart.prevent
     >
-      <SpeechBubble
+      <SpeechBubble :writer="bubble"
         :visible="bubble.visible.value"
         :mode="bubble.mode.value"
         :text="bubble.text.value"

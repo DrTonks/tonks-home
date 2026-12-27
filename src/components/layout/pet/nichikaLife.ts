@@ -1,5 +1,6 @@
 import lines from '@/data/nichika-lines.json'
-import type { Performance } from './nichikaExpression'
+import type { FaceChange, Performance } from './nichikaExpression'
+import { clauseEnd } from './useSpeechBubble'
 import type { WelcomeActor } from '../welcome/actor'
 
 const urls = import.meta.glob<string>('/src/assets/nichika-motions/*.bin', { query: '?url', import: 'default' })
@@ -56,6 +57,32 @@ const taps: Tap[] = [
       ['think2', 'anger', 'rebellion1'], ['wait3', 'anger', 'close2']] },
 ]
 
+// Give the line a turn only where the words support one. A pout that
+// softens into a grin can keep the same pose and end on a friendly sticker.
+export function stageTap(scene: Scene, text: string, sticker: string, expression: Performance) {
+  const turns: FaceChange[] = []
+  const chars = Array.from(text)
+  const split = chars.findIndex((c, i) => i >= 3 && i < chars.length - 4 &&
+    clauseEnd.test(c) && !clauseEnd.test(chars[i + 1]!))
+  if (split >= 0) {
+    const at = chars.slice(0, split + 1).join('').length
+    if (scene === 'indulgent' && expression[0] === 'anger1') {
+      turns.push({ at, lip: expression[1], face: expression[2] })
+      expression = [expression[0], 'anger', 'anger2']
+    } else if (scene === 'annoyed' && text.endsWith('？')) {
+      turns.push({ at, lip: 'smile', face: expression[2] === 'close3' ? 'excite' : 'smile2' })
+      sticker = 'n_cheer'
+    } else if (scene === 'flustered' && text.endsWith('。')) {
+      turns.push({ at, lip: 'smile', face: 'smile1' })
+    } else if (scene === 'startled') {
+      turns.push({ at, lip: 'shy', face: 'shy' })
+    } else if (scene === 'again') {
+      turns.push({ at, lip: 'smile', face: 'excite' })
+    }
+  }
+  return { scene, text, sticker, expression, turns }
+}
+
 // Keep history in memory only. Don't repeat an idle line during this visit.
 export function createRepertoire(random = Math.random) {
   const recent: Scene[] = []
@@ -101,7 +128,7 @@ export function createRepertoire(random = Math.random) {
     const options = tap.looks.filter(look => look !== lastLook.get(tap.scene))
     const expression = options[Math.floor(random() * options.length)] ?? tap.looks[0]
     lastLook.set(tap.scene, expression)
-    return { scene: tap.scene, text: draw([tap.scene], true)!, sticker: tap.sticker, expression }
+    return stageTap(tap.scene, draw([tap.scene], true)!, tap.sticker, expression)
   }
   return { draw, poke }
 }

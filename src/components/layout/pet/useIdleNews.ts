@@ -46,7 +46,7 @@ function remember(id: string) {
 // switching pets, a newer bubble, a song or an interaction invalidates it.
 let nextCheck = 0
 export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible' | 'revision' | 'say'>,
-  busy: () => boolean, sayReview?: (text: string, cue: unknown) => boolean) {
+  busy: () => boolean, sayReview?: (text: string, cue: unknown, prefixLength: number) => boolean) {
   let request: AbortController | undefined
   let disposed = false
   let nextIndexCheck = 0
@@ -116,7 +116,7 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
         return true
       }
       const text = recommendation[pet] + '《' + title + '》。' + line
-      if (title && (sayReview ? sayReview(text, cues?.[pet]) : bubble.say(text))) {
+      if (title && (sayReview ? sayReview(text, cues?.[pet], text.length - line.length) : bubble.say(text))) {
         remember(topic)
         nextCheck = Date.now() + 180_000
       }

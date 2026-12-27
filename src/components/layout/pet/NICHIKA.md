@@ -21,7 +21,9 @@
 
 - 日记和推荐沿用已有请求。后端仍返回 `lines.nichika`，可附带 `cues.nichika`。前端只接受 [nichikaExpression.ts](./nichikaExpression.ts) 中的情绪名、强度 1 或 2，以及日花自己的可选表情包 ID。旧缓存只有文字也能播放。
 - 在 `moods` 中按强度配置姿势、说话嘴型和可选的面部动作。身体及袖子的衔接在轨道 0，嘴型在 1，表情在 2，临时视线在 3。唱歌沿用独立口型。不要把整套身体动作放进面部轨道。
-- 台词先起表情，通常 120 毫秒后开口，撅嘴时多停一拍。闭眼笑和闭眼抗议在说完后睁眼，后续图片沿用睁眼时的神态。切歌、进入通话或新台词打断时取消旧的表情定时器。
+- 三位桌宠的文字进度由 [useSpeechBubble.ts](./useSpeechBubble.ts) 的 `cursor` 控制。最后一个字显示后，文字留在屏幕上的时长为 2 秒加每个 Unicode 码点 250 毫秒。有图时再接 3 秒表情包。打断时取消余下内容。
+- 日花先起表情，135 毫秒后开始打字，遇到断句停 190 毫秒。[nichikaLife.ts](./nichikaLife.ts) 的 `stageTap` 为合适的连戳台词选择语气转折。改变嘴型和眉眼时使用 `actor.expression`，不重新启动身体动作。闭眼说完后睁眼，表情包沿用最后的神态。
+- 日记和推荐的可选字段 `cues.nichika.changes` 最多两条，每条用 `after` 给出唯一的分句末尾原文，含标点。前端只在生成的短评里匹配，另计推荐标题的长度，打出对应标点才换表情。缺失或无效时沿用初始神态。业务约定和完整示例见后端 `docs/diary-reactions.md`。
 - 在 [nichikaLife.ts](./nichikaLife.ts) 的 `taps` 中配置戳戳反应。三个数字分别是单次、连戳中途和第四次的相对权重。跳过最近两种反应，同一类再次抽到时换一个动作组合。台词按同名分组放在 [nichika-lines.json](../../../data/nichika-lines.json)，每组至少写两句。表情包有独立冷却，未显示图片也能做表情。`anger1` 是叉腰姿势，睁眼与闭眼由独立的面部动作决定。
 - 新增动作名时更新 `scripts/prepare-nichika-motions.mjs`，在主页仓库运行 `node scripts/prepare-nichika-motions.mjs ../blogExample/nichika`。检查缺失动作时的回退，勿把可选动作并入公告首屏。运行 `pnpm exec vitest run src/components/layout/pet/nichikaExpression.test.ts src/components/layout/pet/nichikaCues.test.ts`，再实际检查快速戳、翻页、切歌和换装。
 

@@ -34,7 +34,7 @@ onBeforeUnmount(bubble.hide)
     <div class="stage">
       <div class="character">
         <img :src="pet === 'static' ? '/assets/pet/happy.png' : '/assets/live2d/ug/icon.png'" :alt="pet === 'static' ? '普瑞赛斯' : 'U 酱'" />
-        <SpeechBubble :visible="bubble.visible.value" :mode="bubble.mode.value" :text="bubble.text.value"
+        <SpeechBubble :writer="bubble" :visible="bubble.visible.value" :mode="bubble.mode.value" :text="bubble.text.value"
           :emoji="bubble.emoji.value" :emoji-label="bubble.emojiLabel.value" :original="bubble.original.value"
           placement="left" :vertical-offset="0" :horizontal-offset="0" />
       </div>

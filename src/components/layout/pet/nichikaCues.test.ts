@@ -52,7 +52,7 @@ async function mount(data: unknown = reply) {
   const busy = ref(false)
   const page = ref({ day: '2026-12-07', content: '日记正文', revision: 7 })
   const blocked = () => open.value || busy.value
-  const bubble = useSpeechBubble()
+  const bubble = useSpeechBubble({ expressive: true })
   let reactions!: ReturnType<typeof useNichikaReactions>
   let offer!: ReturnType<typeof useIdleNews>
   const app = host.createApp({
@@ -84,7 +84,7 @@ it('lets the active diary play its own expression and sticker inside the modal',
   expect(bubble.emoji.value).toBe('')
   await offer()
   expect(fetcher).toHaveBeenCalledOnce()
-  await vi.advanceTimersByTimeAsync(2400)
+  await vi.advanceTimersByTimeAsync(5660)
   expect(bubble.mode.value).toBe('emoji')
   expect(bubble.emoji.value).toBe(findReaction('nichika', 'n_flat')!.src)
   await vi.advanceTimersByTimeAsync(3000)
@@ -116,6 +116,21 @@ it('rejects another character’s sticker without dropping the mood', async () =
   const { bubble, reactions } = await mount({ lines, cues: { nichika: { ...cue, emoji_id: 'quiet_angry' } } })
   expect(bubble.reactionId.value).toBeUndefined()
   expect(reactions.expression()).toEqual(['think2', 'rebellion', 'rebellion2'])
+})
+
+it('attaches each turn to the current diary, keeps its final face on the sticker and forgets it on close', async () => {
+  const text = '怎么又熬夜了呀？今天也辛苦啦。'
+  const changes = [{ after: '熬夜了呀？', emotion: 'happy', intensity: 2 }]
+  const { bubble, reactions, open } = await mount({
+    lines: { ...lines, nichika: text }, cues: { nichika: { ...cue, changes } },
+  })
+  expect(reactions.turns()).toEqual([{ at: text.indexOf('今天'), lip: 'smile', face: 'excite' }])
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(bubble.mode.value).toBe('emoji')
+  expect(reactions.expression()).toEqual(['think2', 'smile', 'excite'])
+  open.value = false
+  await nextTick()
+  expect(reactions.turns()).toEqual([])
 })
 
 it.each(['turn', 'close', 'busy', 'sing'] as const)('cancels the queued image on %s without clearing newer lyrics', async event => {
@@ -155,7 +170,7 @@ it.each([100, 900, 3800])('interrupts an unsolicited recommendation at %i ms for
 
 it('keeps recommendation mood during sticker cooldown and respects the three-minute news interval', async () => {
   const { bubble, open, offer, reactions, findReaction, reactionPicker } = await mount()
-  await vi.advanceTimersByTimeAsync(2400)
+  await vi.advanceTimersByTimeAsync(5660)
   expect(bubble.mode.value).toBe('emoji')
   open.value = false
   await nextTick()
@@ -182,6 +197,6 @@ it('keeps recommendation mood during sticker cooldown and respects the three-min
   await vi.advanceTimersByTimeAsync(1)
   queue('单车', 'b'.repeat(24))
   await offer()
-  await vi.advanceTimersByTimeAsync(3400)
+  await vi.advanceTimersByTimeAsync(9700)
   expect(bubble.emoji.value).toBe(findReaction('nichika', 'n_curious')!.src)
 })

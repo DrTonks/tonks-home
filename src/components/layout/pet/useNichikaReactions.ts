@@ -1,5 +1,5 @@
 import { watch } from 'vue'
-import { delivery, readCue, type Performance } from './nichikaExpression'
+import { delivery, readCue, type FaceChange, type Performance } from './nichikaExpression'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { legacyReaction, reactionPicker } from '@/lib/petReactions'
 import type { SpeechBubbleApi } from './useSpeechBubble'
@@ -25,24 +25,32 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
   let diaryRevision = -1
   let cueRevision = -1
   let currentExpression: Performance | undefined
+  let changes: FaceChange[] = []
 
-  function scripted(text: string, raw: unknown, diary: boolean) {
+  function scripted(text: string, raw: unknown, diary: boolean, prefixLength = 0) {
     if (bubble.visible.value || (diary ? !diaryOpen() : blocked())) return false
-    const next = readCue(raw)
+    const next = readCue(raw, text, prefixLength)
     const image = reactionPicker.reply('nichika', next?.sticker)
     if (!bubble.sayReply({
       text, image, reactionId: next?.sticker,
       onImageShown: image ? () => reactionPicker.mark(image) : undefined,
     }, diary, diary)) return false
     currentExpression = next?.expression
+    changes = next?.turns ?? []
     cueRevision = bubble.revision.value
     if (diary) diaryRevision = cueRevision
     else localRevision = cueRevision
     return true
   }
 
+  function turns() {
+    return cueRevision === bubble.revision.value ? changes : []
+  }
+
   function expression() {
-    return cueRevision === bubble.revision.value ? currentExpression : undefined
+    if (cueRevision !== bubble.revision.value || !currentExpression) return
+    const last = bubble.mode.value === 'emoji' && changes.at(-1)
+    return last ? [currentExpression[0], last.lip, last.face] as Performance : currentExpression
   }
 
   // A model reply might arrive after a menu opened. Keep its text readable,
@@ -62,10 +70,11 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
     return !blocked() && !(bubble.visible.value && bubble.mode.value === 'status')
   }
 
-  function reply(text: string, id: string, performance?: Performance) {
+  function reply(text: string, id: string, performance?: Performance, turns: FaceChange[] = []) {
     if (!canReply()) return false
     reactions.sayReply(text, id)
     currentExpression = performance
+    changes = turns
     cueRevision = bubble.revision.value
     localRevision = cueRevision
     return true
@@ -80,8 +89,8 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
   }
 
   return {
-    reply, canReply, idle, expression,
+    reply, canReply, idle, expression, turns,
     diary: (text: string, raw: unknown) => scripted(text, raw, true),
-    review: (text: string, raw: unknown) => scripted(text, raw, false),
+    review: (text: string, raw: unknown, prefixLength = 0) => scripted(text, raw, false, prefixLength),
   }
 }

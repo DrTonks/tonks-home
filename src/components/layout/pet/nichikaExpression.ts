@@ -1,4 +1,6 @@
-import type { WelcomeActor } from '../welcome/actor'
+import { watch } from 'vue'
+import type { WelcomeActor, Face, Lip } from '../welcome/actor'
+import { clauseEnd, type SpeechBubbleApi } from './useSpeechBubble'
 import { findReaction } from '@/lib/petReactions'
 
 export type Performance = Parameters<WelcomeActor['pose']>
@@ -23,15 +25,46 @@ const stickerMoods: Partial<Record<string, Mood>> = {
   n_cheer: 'happy', n_rest: 'neutral', n_angry: 'annoyed', n_flat: 'wry', n_sweat: 'shy',
 }
 
-export function readCue(value: unknown) {
+export type FaceChange = { at: number; lip: Lip; face?: Face }
+const countChars = (text: string) => Array.from(text).length
+
+function mood(value: unknown) {
   if (!value || typeof value !== 'object') return
-  const { emotion, intensity, emoji_id } = value as Record<string, unknown>
+  const { emotion, intensity } = value as Record<string, unknown>
   if (typeof emotion !== 'string' || !Object.prototype.hasOwnProperty.call(moods, emotion)) return
   if (intensity !== 1 && intensity !== 2) return
-  return {
-    expression: moods[emotion as Mood][intensity === 2 ? 1 : 0] as Performance,
-    sticker: findReaction('nichika', emoji_id)?.id,
+  return { emotion, expression: moods[emotion as Mood][intensity === 2 ? 1 : 0] as Performance }
+}
+
+// Anchors refer only to the generated review, not the local recommendation title.
+// The protocol counts Unicode code points. The writer reports JS string offsets.
+export function readCue(value: unknown, text = '', prefixLength = 0) {
+  const start = mood(value)
+  if (!start) return
+  const { changes, emoji_id } = value as Record<string, unknown>
+  const turns: FaceChange[] = []
+  const line = text.slice(prefixLength)
+  if (Array.isArray(changes) && changes.length <= 2) {
+    const limit = countChars(line) < 24 ? 1 : 2
+    let last = 0, prior = start.emotion
+    for (const change of changes) {
+      const next = mood(change)
+      if (!next || next.emotion === prior) continue
+      const { after } = change
+      if (typeof after !== 'string' || after !== after.trim() || countChars(after) < 2 ||
+        countChars(after) > 24 || !/[\p{L}\p{N}]/u.test(after) || !clauseEnd.test(after.at(-1)!)) continue
+      const from = line.indexOf(after)
+      const end = from + after.length
+      if (from < last || line.lastIndexOf(after) !== from || clauseEnd.test(line[end] ?? '') ||
+        countChars(line.slice(last, end)) < 6 || countChars(line.slice(end)) < 6) continue
+      const [, lip, face] = next.expression
+      turns.push({ at: prefixLength + end, lip, face })
+      last = end
+      prior = next.emotion
+      if (turns.length === limit) break
+    }
   }
+  return { expression: start.expression, sticker: findReaction('nichika', emoji_id)?.id, turns }
 }
 
 // Keep local body choices (tap, outfit, idle) independent of the sticker cooldown.
@@ -61,32 +94,36 @@ export function restingExpression(expression: Performance): Performance {
   return expression
 }
 
-// A little anticipation, one quiet beat at a clause break, then keep the
-// authored closed mouth through the reading pause. No per-frame polling.
-export function speakLine(model: WelcomeActor, text: string, expression: Performance) {
-  const timers: number[] = []
-  function after(ms: number, speak: boolean) {
-    timers.push(window.setTimeout(() => model.speaking(speak), ms))
-  }
-  const length = Array.from(text).length
-  const end = Math.min(5550, 290 + length * 78)
-  const split = Array.from(text).findIndex((char, i) =>
-    i >= 2 && i <= length - 4 && '，。！？、…,.!?'.includes(char))
+// Only change lips and facial tracks mid-sentence. No new gesture is queued
+// while sleeves are raising, lowering or a phone call is taking over.
+export function speakLine(model: WelcomeActor, cursor: SpeechBubbleApi['cursor'],
+  initial: Performance, turns: FaceChange[]) {
+  let restTimer: ReturnType<typeof setTimeout> | undefined
+  let tailTimer: ReturnType<typeof setTimeout> | undefined
+  let active: FaceChange | undefined
+  let started = false
+  let open = false
   model.cancelGlance?.()
-  model.pose(...expression)
-  after(expression[1] === 'anger' ? 260 : 120, true)
-  if (split >= 0 && length > 8) {
-    const at = 140 + Math.round((end - 210) * (split + 1) / length)
-    if (at > 365 && end - at > 380) {
-      after(at, false)
-      after(at + 165, true)
-    }
-  }
-  after(end, false)
-  const rest = restingExpression(expression)
-  if (rest !== expression) timers.push(window.setTimeout(() => model.pose(...rest), end + 490))
+  const stop = watch(cursor, ({ end, talking, done }) => {
+    let turn: FaceChange | undefined
+    for (const item of turns) if (item.at <= end) turn = item
+    if (started && turn === active && open === talking && !done) return
+    const expression: Performance = turn ? [initial[0], turn.lip, turn.face] : initial
+    if (!started) model.pose(...expression)
+    else if (turn !== active) model.expression(expression[1], expression[2])
+    started = true
+    if (open !== talking || active !== turn) model.speaking(talking)
+    active = turn
+    open = talking
+    if (!done) return
+    if (talking) tailTimer = setTimeout(() => model.speaking(false), 105)
+    const rest = restingExpression(expression)
+    if (rest !== expression) restTimer = setTimeout(() => model.expression(rest[1], rest[2]), 490)
+  }, { immediate: true })
   return () => {
-    timers.forEach(t => clearTimeout(t))
+    stop()
+    clearTimeout(restTimer)
+    clearTimeout(tailTimer)
     model.speaking(false)
   }
 }

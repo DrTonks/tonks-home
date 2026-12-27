@@ -34,7 +34,7 @@ describe('Nichika reaction priority', () => {
       expect(reactions.reply(text, reaction)).toBe(true)
       expect(bubble.text.value).toBe(text)
       expect(bubble.emoji.value).toBe('')
-      vi.advanceTimersByTime(2800)
+      vi.advanceTimersByTime(2000 + Array.from(text).length * 295)
       expect(bubble.mode.value).toBe('emoji')
       expect(bubble.emoji.value).toBe(findReaction('nichika', reaction)?.src)
     }
@@ -70,7 +70,7 @@ describe('Nichika reaction priority', () => {
     expect(bubble.text.value).toBe('一起听歌吧。')
     busy.value = false
     await nextTick()
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(5000)
     expect(bubble.visible.value).toBe(false)
     expect(reactionPicker.mark).not.toHaveBeenCalled()
   })

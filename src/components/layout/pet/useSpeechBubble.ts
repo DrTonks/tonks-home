@@ -7,7 +7,7 @@
  *  - hide()：淡出
  * 生命周期用计时器串联；任何新调用都会清掉上一次的计时器（打断/覆盖）。
  */
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { usePetEnvStore } from '@/stores/petEnv'
 
 export type BubbleMode = 'thinking' | 'status' | 'typing' | 'lyric' | 'notes' | 'emoji'
@@ -25,9 +25,7 @@ const THINK_MIN_LEN = 4 // 句子 ≥ 此长度才走思考态（短句直接打
 const TYPE_SPEED = 45 // 每字毫秒
 const READ_BASE = 2000 // 打字完后的基础停留（阅读）时间
 const READ_PER_CHAR = 250 // 每多一个字符延长的停留时间，让用户多看几眼
-const IMAGE_READ_PER_CHAR = 50
-const IMAGE_READ_MIN = 1500 // 配图回复打完字后停留 1.5–4 秒，再发表情
-const IMAGE_READ_MAX = 4000
+export const clauseEnd = /[，,。.!！?？…；;：:]/
 const SAY_COOLDOWN = 300 // 气泡收起后的冷却期，避免连续无缝冒泡，让它"喘口气"
 const EMOJI_MS = 4000 // 表情包固定展示时长（区别于文字：文字随字数）
 const FOLLOW_UP_EMOJI_MS = 3000 // 文字读完后的补充表情
@@ -37,7 +35,10 @@ export function isEmoji(s: string): boolean {
   return /^\/(?:assets\/emoji|emojis\/v\d+\/[a-z0-9-]+)\/[a-zA-Z0-9_-]+\.(png|jpe?g|gif|webp|apng)$/i.test(s)
 }
 
-export function useSpeechBubble() {
+export function useSpeechBubble({ expressive = false } = {}) {
+  // This is the sole clock for the text, expression changes and reading time.
+  // Offsets can slice JS strings, while timing counts complete Unicode characters.
+  const cursor = shallowRef({ end: 0, talking: false, done: false })
   const visible = ref(false)
   const mode = ref<BubbleMode>('thinking')
   const text = ref('')
@@ -111,14 +112,30 @@ export function useSpeechBubble() {
       if (!sentence) { showImage(reply.imageOnlyMs ?? EMOJI_MS); return }
       text.value = sentence
       mode.value = 'typing'
-      const readingMs = image
-        ? Math.min(IMAGE_READ_MAX, Math.max(IMAGE_READ_MIN, sentence.length * IMAGE_READ_PER_CHAR))
-        : READ_BASE + sentence.length * READ_PER_CHAR
-      const dwell = sentence.length * TYPE_SPEED + readingMs
-      hideTimer = setTimeout(() => {
-        if (pendingImage) showImage(FOLLOW_UP_EMOJI_MS)
-        else hide()
-      }, dwell)
+      const chars = Array.from(sentence)
+      const speed = expressive ? (chars.length > 36 ? 48 : 65) : TYPE_SPEED
+      const readingMs = READ_BASE + chars.length * READ_PER_CHAR
+      cursor.value = { end: 0, talking: false, done: false }
+      let end = 0, index = 0
+      function tick() {
+        const char = chars[index++]!
+        end += char.length
+        const stop = clauseEnd.test(char)
+        const done = index === chars.length
+        cursor.value = { end, talking: !stop && !/\s/u.test(char), done }
+        if (!done) {
+          const pause = expressive && stop && !clauseEnd.test(chars[index]!)
+          hideTimer = setTimeout(tick, pause ? 190 : speed)
+          return
+        }
+        // Start the full reading allowance only once the final glyph appears,
+        // including for replies with a sticker and when timers are throttled.
+        hideTimer = setTimeout(() => {
+          if (pendingImage) showImage(FOLLOW_UP_EMOJI_MS)
+          else hide()
+        }, readingMs)
+      }
+      hideTimer = setTimeout(tick, expressive ? 135 : speed)
     }
     if (!skipThinking && (image || sentence.length >= THINK_MIN_LEN)) {
       mode.value = 'thinking'
@@ -173,6 +190,7 @@ export function useSpeechBubble() {
 
   return {
     visible,
+    cursor,
     mode,
     text,
     original,
