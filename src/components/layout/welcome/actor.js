@@ -103,9 +103,11 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     }
     // The authored two-second loops blink at the seam. Avoid another
     // half-blink as a text bubble hands off to its matching sticker.
-    const entry = state.setAnimation(faceTrack, name, true)
+    // The closed-eye expressions are single frames. Only loop the animated faces.
+    const animated = data.findAnimation(name).duration > 0
+    const entry = state.setAnimation(faceTrack, name, animated)
     entry.mixDuration = .20
-    entry.trackTime = .26
+    if (animated) entry.trackTime = .26
   }
   const skeleton = new spine.Skeleton(data)
   const mix = new spine.AnimationStateData(data)

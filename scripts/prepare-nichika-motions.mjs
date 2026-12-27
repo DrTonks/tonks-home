@@ -9,6 +9,7 @@ const catalog = JSON.parse(await readFile(new URL('../src/data/nichika-outfits.j
 // do not need these facial timelines or any additional texture.
 const names = [
   'wait1 wait2 wait3 wait4 touch shy1 think2 smile2 surp2 anger1 sad1 yes no eye_left eye_right eye_front',
+  'face_wait face_smile1 face_smile2 face_close2 face_close3',
   'face_anger1 face_anger2 face_rebellion1 face_rebellion2 face_sad face_shy face_serious face_surp face_excite',
   'lip_anger lip_anger_s lip_sad lip_sad_s lip_shy lip_rebellion',
 ].join(' ').split(' ')

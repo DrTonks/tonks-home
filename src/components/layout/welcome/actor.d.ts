@@ -10,7 +10,7 @@ export function runtime(signal: AbortSignal): Promise<void>
 export function decodeTexture(blob: Blob): Promise<HTMLImageElement>
 export function defaultLook(signal: AbortSignal): Promise<ActorLook>
 export type Lip = 'wait' | 'smile' | 'surp' | 'anger' | 'shy' | 'sad' | 'rebellion'
-export type Face = 'anger1' | 'anger2' | 'rebellion1' | 'rebellion2' | 'sad' | 'shy' | 'serious' | 'surp' | 'excite'
+export type Face = 'wait' | 'smile1' | 'smile2' | 'close2' | 'close3' | 'anger1' | 'anger2' | 'rebellion1' | 'rebellion2' | 'sad' | 'shy' | 'serious' | 'surp' | 'excite'
 export interface WelcomeActor {
   cancelGlance?(): void
   glance(name: 'eye_left' | 'eye_right' | 'yes' | 'no'): void
