@@ -136,6 +136,14 @@ async function check(
     if (url.origin !== new URL(base).origin) return route.abort()
     if (path === '/community/articles.json') return route.fulfill({ json: [] })
     if (mock[path]) return route.fulfill({ json: mock[path] })
+    if (path === '/api/music/lyrics/sample.wav') {
+      return route.fulfill({ contentType: 'text/plain; charset=utf-8', body:
+        '[tonks-srt:1]\n[00:00]等晚风吹过堤岸\n[00:04]我把星光藏进了口袋\n[00:08]\n[00:11]想在下一站和你分享\n[00:11]At the next station\n[00:16]晚安\n[00:18]' })
+    }
+    if (path === '/api/music/lyrics/cover.wav') {
+      return route.fulfill({ contentType: 'text/plain; charset=utf-8', body:
+        '[tonks-duet-v1:dGVzdA==]\n[00:04]海上有星星\n[00:11]灯光闪烁\n[00:16]夜色正好' })
+    }
     if (path.startsWith('/api/'))
       return route.fulfill({ json: { code: 0, comments: [], data: [], count: 0, items: [] } })
     if (path.startsWith('/music/cover/'))
@@ -192,7 +200,7 @@ async function check(
     }
     assert.equal(await page.locator('.state strong').textContent(), 'VSCode 编辑器')
     assert.equal(await page.getByText('打开终端', { exact: true }).count(), 0)
-    assert.ok(!requests.some((s) => s === '/music/sample.wav'))
+    assert.ok(!requests.some(s => s === '/music/sample.wav' || s.startsWith('/api/music/lyrics/') || s.includes('MobileLyrics')))
     assert.ok(
       await page.evaluate(
         () =>
@@ -251,16 +259,42 @@ async function check(
         return !el.paused && el.src.endsWith('sample.wav') && el.currentTime < 3
       })
       await button('播放模式 单曲循环').click()
+      const current = page.locator('.verse.current span')
+      await page.locator('.scrubber input').fill('5')
+      await page.locator('.verse.current span', { hasText: '我把星光藏进了口袋' }).waitFor()
+      await button('暂停').click()
+      const cues = requests.filter(s => s.endsWith('/lyrics/sample.wav')).length
+      await page.waitForTimeout(400)
+      assert.equal(await current.textContent(), '我把星光藏进了口袋')
+      const previousVerse = await current.elementHandle()
       await page.locator('.scrubber input').fill('12')
+      await page.locator('.verse.current small').waitFor()
+      assert.equal(await previousVerse.evaluate(el => el.isConnected), false)
+      await previousVerse.dispose()
+      await page.locator('.scrubber input').fill('9')
+      await page.locator('.floating-lyrics').waitFor({ state: 'detached' })
+      await page.locator('.scrubber input').fill('12')
+      await page.locator('.verse.current small').waitFor()
+      assert.equal(await page.locator('.verse.current small').textContent(), 'At the next station')
+      await button('播放').click()
+      assert.equal(requests.filter(s => s.endsWith('/lyrics/sample.wav')).length, cues)
       await button('播放列表').click()
       assert.equal(await page.locator('.playlist .track-time').first().textContent(), '0:50')
       assert.equal(await page.locator('.playlist .track-time').last().textContent(), '--:--')
+      await page.evaluate(() => document.querySelector('audio').pause())
+      await page.waitForFunction(() => document.querySelector('.deck .play').ariaLabel === '播放')
       await page.getByRole('button', { name: /切换到七草日花/ }).click()
+      await page.locator('.verse.current span', { hasText: '灯光闪烁' }).waitFor()
+      assert.equal(await page.evaluate(() => document.querySelector('audio').paused), true)
+      await page.evaluate(() => document.querySelector('audio').play())
       await page.waitForFunction(() => {
         const el = document.querySelector('audio')
         return el.src.endsWith('cover.wav') && !el.paused && el.currentTime >= 11 && el.readyState >= 2
       })
       assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.artist), version.artist + ' · AI')
+      await page.locator('.verse.current span', { hasText: '灯光闪烁' }).waitFor()
+      assert.equal(await page.locator('.verse.current').count(), 1)
+      assert.ok(!requests.some(s => s.endsWith('/lyrics/other.wav')))
       assert.equal(await duration.textContent(), '0:50')
       await page.keyboard.press('Escape')
       await page.waitForTimeout(350)
@@ -295,6 +329,8 @@ async function check(
       await button('下一首').click()
       await page.waitForFunction(() => document.querySelector('audio').src.endsWith('other.wav'))
       await page.waitForFunction(() => document.querySelector('audio').currentTime > 0.1)
+      await page.locator('.floating-lyrics').waitFor({ state: 'detached' })
+      assert.ok(!requests.some(s => s.endsWith('/lyrics/other.wav')))
       assert.ok(await page.evaluate(() => !window.contextCount))
       // Keep an unsent comment and the same audio when switching layouts.
       await button('评论').click()
@@ -302,7 +338,8 @@ async function check(
       const draft = '尚未发送的评论草稿'
       await composer.fill(draft)
       assert.deepEqual(
-        requests.filter((p) => forbidden.test(p)),
+        requests.filter(p => forbidden.test(p) &&
+          p !== '/api/music/lyrics/sample.wav' && p !== '/api/music/lyrics/cover.wav'),
         [],
       )
       await page.setViewportSize({ width: 1280, height: 800 })

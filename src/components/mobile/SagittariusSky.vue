@@ -30,8 +30,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <canvas ref="sky" width="780" height="1688" />
-  <svg viewBox="0 0 390 202" fill="none">
+  <canvas aria-hidden="true" ref="sky" width="780" height="1688" />
+  <svg aria-hidden="true" viewBox="0 0 390 202" fill="none">
     <defs>
       <radialGradient id="starlight">
         <stop stop-color="#fff3d4" stop-opacity=".66" />

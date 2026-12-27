@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { BookOpen, ChevronRight, Github, MessageCircle, NotebookPen, TvMinimalPlay } from 'lucide-vue-next'
 import { getBlogPosts, type BlogPostsResponse } from '@/api/blog'
 import { AdminAuth } from '@/components/auth'
@@ -9,7 +9,11 @@ import { useDeviceSummary } from '@/composables/useDeviceSummary'
 import profile from '@/config/public-profile.json'
 import { PHONE_WALLPAPER, preloadWallpaper, vWallpaper, wallpaper } from '@/config/wallpaper'
 import { useThemeStore } from '@/stores/theme'
+import { useMusicStore } from '@/stores/music'
 import SagittariusSky from './SagittariusSky.vue'
+
+const MobileLyrics = defineAsyncComponent(() => import('./MobileLyrics.vue'))
+const music = useMusicStore()
 
 const emit = defineEmits<{ communityOpen: [] }>()
 defineProps<{ communityOpen: boolean }>()
@@ -101,8 +105,10 @@ const updateDate = computed(() => {
         <ChevronRight :size="16" />
       </a>
     </section>
-    <div class="sky-space" aria-hidden="true">
+    <div class="sky-space">
       <SagittariusSky v-if="theme.isDark" />
+      <MobileLyrics v-if="music.currentSong?.hasLyrics && (music.isPlaying || music.duration > 0)"
+        :key="music.currentSong.filename" :filename="music.currentSong.filename" />
     </div>
     <slot />
     <nav class="glass links" aria-label="站外链接">
@@ -195,6 +201,10 @@ header :deep(button svg) { color: inherit; }
 .headline .muted { min-height: 18px; }
 .headline svg { grid-column: 2; grid-row: 1/3; color: var(--secondary); }
 .sky-space { flex: 1; position: relative; min-height: clamp(74px,18dvh,170px); }
+.sky-space:has(.floating-lyrics:not(.lyrics-leave-active)) :deep(svg) { opacity: .26; }
+@media (prefers-reduced-motion: no-preference) {
+  .sky-space :deep(svg) { transition: opacity .55s; }
+}
 .links { margin-top: 12px; }
 .links a { flex: 1; min-height: 44px; justify-content: center; gap: 7px; font-weight: 600; position: relative; }
 .links a + a::before { content: ''; position: absolute; left: 0; height: 14px; width: 1px; background: var(--stroke); }

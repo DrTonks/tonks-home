@@ -38,6 +38,8 @@ api.interceptors.response.use(
     return response
   },
   (error: AxiosError) => {
+    // Intentional cancellations on navigation or track change are not network failures.
+    if (error.code === 'ERR_CANCELED' || error.config?.signal?.aborted) return Promise.reject(error)
     if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
       console.error('[API] 请求超时')
     } else if (!error.response) {
