@@ -4,6 +4,7 @@ import { useAdminStore } from '@/stores/admin'
 import type { WelcomeActor } from '../../welcome/actor'
 import type { Occasion } from './occasions'
 import { PhoneAudio } from './audio'
+import { ListeningRhythm, reactionCooldown, reactions, sensePauses, type Reaction } from './callReactions'
 import { GUEST_MESSAGE_LENGTH, guestTicket } from './guestChat'
 
 export type Character = 'nichika' | 'priestess'
@@ -54,7 +55,14 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   let speakEnd = 0
   let outputEnd = 0
   let silenceAware = false
-  let reacting = false
+  const manner = reactions[priestess ? 'priestess' : 'nichika']
+  const rhythm = new ListeningRhythm()
+  let reacting: Reaction | undefined
+  let listening = false
+  let turns = 0
+  let interruptedAt = -Infinity
+  let lastGreeting = -Infinity
+  let lastPause = -Infinity
   let awaitingVoice = false
   let timer = 0
   let ringEnd = 0
@@ -65,6 +73,12 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   let audio: PhoneAudio | undefined
   let socket: WebSocket | undefined
   let resumeSong: string | undefined
+  let ownsAudioFocus = false
+  function claimAudioFocus() {
+    ownsAudioFocus = true
+    music.cancelResume = false
+    music.phoneActive = true
+  }
   let closed = false
   const session = new AbortController()
   const status = computed(() => {
@@ -102,6 +116,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
       textSpeech.value = false
     }
     if (session.signal.aborted) return
+    endListening()
     clearTimeout(ringEnd)
     clearTimeout(outputEnd)
     clearInterval(timer)
@@ -116,8 +131,13 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     audio = undefined
     if (presented.value) props.actor?.setVocalTrack(undefined)
     presented.value = false
-    if (resumeSong && music.currentSong?.filename === resumeSong) music.isPlaying = true
-    resumeSong = undefined
+    if (ownsAudioFocus) {
+      music.phoneActive = false
+      if (resumeSong && !music.cancelResume && music.currentStreamUrl === resumeSong) music.isPlaying = true
+      music.cancelResume = false
+      ownsAudioFocus = false
+      resumeSong = undefined
+    }
   }
   function leave() {
     if (closed) return
@@ -169,27 +189,71 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   function stopReaction() {
     if (!reacting) return
     clearTimeout(speakEnd)
-    reacting = false
+    if (reacting.glance) props.actor?.cancelGlance?.()
+    reacting = undefined
     if (expression.value !== 'wait') pose('wait')
+  }
+  function endListening() {
+    listening = false
+    interruptedAt = -Infinity
+    rhythm.clear()
+    stopReaction()
   }
   function muted() {
     return micOff.value || audio?.inputMuted === true
   }
-  function reactToCaller(quiet: boolean) {
-    if (!silenceAware || muted() || document.hidden || audio?.isPlaying || awaitingVoice) return
+  function canReact() {
+    return silenceAware && state.value === 'live' && !document.hidden && !muted()
+      && !audio?.isPlaying && !awaitingVoice
+  }
+  function react(action: Reaction) {
+    if (!canReact()) return
     stopReaction()
-    // Use the existing expression/eye tracks, leaving the jaw on the speaker clock.
-    if (quiet) pose(priestess ? 'think2' : 'think1')
-    else if (priestess) pose('smile1')
-    else props.actor?.glance('yes')
-    clearTimeout(speakEnd)
-    reacting = true
-    speakEnd = window.setTimeout(stopReaction, quiet ? 1900 : 1200)
+    if (action.pose) pose(action.pose)
+    if (action.glance) props.actor?.glance(action.glance)
+    reacting = action
+    speakEnd = window.setTimeout(stopReaction, action.ms)
+  }
+  function listen() {
+    if (listening || !silenceAware || muted() || document.hidden) return
+    listening = true
+    // A transcript can precede the provider's interrupt. Do not animate
+    // over speech, or stop playback just because the microphone got loud.
+    if (!canReact()) return
+    const now = performance.now()
+    if (sensePauses) rhythm.begin(now)
+    if (now - interruptedAt < 900) {
+      react(manner.interrupted)
+      return
+    }
+    stopReaction()
+    const acknowledge = turns % manner.listenEvery === 0
+    turns++
+    if (acknowledge && now - lastGreeting >= reactionCooldown) {
+      lastGreeting = now
+      react(manner.listen)
+    }
+  }
+  function sendMicFrame(chunk: ArrayBuffer) {
+    if (state.value !== 'live' || socket?.readyState !== 1 || socket.bufferedAmount >= 16000) {
+      if (listening) endListening()
+      return
+    }
+    socket.send(chunk)
+    if (!rhythm.active) return
+    if (!canReact()) return endListening()
+    const now = performance.now()
+    const event = rhythm.frame(chunk, now)
+    if (event === 'reset') return endListening()
+    if (event && now - lastPause >= reactionCooldown) {
+      lastPause = now
+      react(manner[event])
+    }
   }
   function reportPresence() {
     if (!silenceAware || socket?.readyState !== 1) return
     const presence = { type: 'presence', muted: muted(), hidden: document.hidden }
-    if (presence.muted || presence.hidden) stopReaction()
+    if (presence.muted || presence.hidden) endListening()
     socket.send(JSON.stringify(presence))
   }
   function waitForOutput(replyId?: string) {
@@ -216,6 +280,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     if (evt.data instanceof ArrayBuffer) {
       if (state.value !== 'live') return
       const voiced = audio?.play(evt.data)
+      if (voiced && (reacting || rhythm.active)) endListening()
       if (awaitingVoice && voiced) {
         awaitingVoice = false
         pose('smile1')
@@ -244,24 +309,42 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         }
         break
       case 'listening':
+        // Older gateways may omit listening_end after discarding a transcript.
+        // A new onset has its own cadence, but shares the reaction cooldown.
+        if (listening) endListening()
+        listen()
+        break
+      case 'listening_end':
+        endListening()
+        break
       case 'quiet':
-        reactToCaller(packet.type === 'quiet')
+        endListening()
+        react(manner.quiet)
         break
       case 'playback_end':
         if (silenceAware && typeof packet.replyId === 'string' && packet.replyId) waitForOutput(packet.replyId)
         break
-      case 'interrupt':
+      case 'interrupt': {
         clearTimeout(outputEnd)
-        stopReaction()
+        // Ordinary completed turns also send interrupt. Require both a
+        // queued voice and confirmed caller speech, in either packet order.
+        const overlap = !!audio?.voiceRemainingMs && silenceAware && !muted() && !document.hidden
+        const heardCaller = listening
+        endListening()
         awaitingVoice = false
         audio?.interrupt()
         if (expression.value !== 'wait') pose('wait')
         live.value = translated.value = ''
+        if (overlap) {
+          interruptedAt = performance.now()
+          if (heardCaller) listen()
+        }
         break
+      }
       case 'thinking':
         clearTimeout(outputEnd)
         clearTimeout(speakEnd)
-        reacting = false
+        endListening()
         awaitingVoice = !chat.value
         live.value = translated.value = ''
         pose('think1')
@@ -371,13 +454,14 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     clearTimeout(ringEnd)
     try {
       ready.value = false
+      // A dial preview is silent. Let an album advance until the user calls,
+      // then remember the exact version that was playing at that moment.
+      if (!ownsAudioFocus) claimAudioFocus()
       if (music.isPlaying) {
-        resumeSong = music.currentSong?.filename
+        resumeSong = music.currentStreamUrl
         music.isPlaying = false
       }
-      audio = new PhoneAudio(chunk => {
-        if (state.value === 'live' && socket?.readyState === 1 && socket.bufferedAmount < 16000) socket.send(chunk)
-      }, fail, reportPresence)
+      audio = new PhoneAudio(sendMicFrame, fail, reportPresence)
       await audio.open()
       // Opening the audio context must stay inside the click. A slow permission
       // prompt can outlive the preflight ticket. Renew it just before connecting.
@@ -414,6 +498,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         if (music.isPlaying) return leave()
         shown()
         if (session.signal.aborted) return
+        claimAudioFocus()
         presented.value = true
         ringEnd = window.setTimeout(leave, 28000)
       }

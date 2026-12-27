@@ -3,15 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { usePhone, type Mode } from './usePhone'
 
 const admin = reactive({ isLoggedIn: true, secret: 'test' })
-const music = { isPlaying: true, currentSong: { filename: 'a' } }
+const music = { isPlaying: true, currentStreamUrl: 'a.mp3', phoneActive: false, cancelResume: false }
 const mic = {
   open: vi.fn(), close: vi.fn(), setOutputRate: vi.fn(), interrupt: vi.fn(), play: vi.fn(),
-  setMuted: vi.fn(), remainingMs: 0, get isPlaying() { return this.remainingMs > 0 },
+  onFrame: vi.fn(), setMuted: vi.fn(), remainingMs: 0, get isPlaying() { return this.remainingMs > 0 },
   voiceEnd: 0, get voiceRemainingMs() { return Math.max(0, this.voiceEnd - performance.now()) },
 }
 vi.mock('@/stores/admin', () => ({ useAdminStore: () => admin }))
 vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
-vi.mock('./audio', () => ({ PhoneAudio: class { constructor() { return mic } } }))
+vi.mock('./audio', () => ({ PhoneAudio: class { constructor(onFrame: typeof mic.onFrame) { mic.onFrame = onFrame; return mic } } }))
 
 const host = createRenderer<object, object>({
   createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
@@ -24,6 +24,7 @@ const shown = vi.fn()
 class Socket {
   static latest?: Socket
   readyState = 1
+  bufferedAmount = 0
   send = vi.fn()
   close = vi.fn()
   onopen?: () => void
@@ -49,12 +50,15 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] })
   vi.clearAllMocks()
   mic.voiceEnd = mic.remainingMs = 0
+  mic.interrupt.mockImplementation(() => { mic.voiceEnd = mic.remainingMs = 0 })
   mic.play.mockReturnValue(true)
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }))
   Socket.latest = undefined
   admin.isLoggedIn = true
   admin.secret = 'test'
   music.isPlaying = false
+  music.phoneActive = music.cancelResume = false
+  music.currentStreamUrl = 'a.mp3'
   let n = 0
   grant.mockImplementation(async () => ({ ok: true, json: async () => ({ ticket: 't' + ++n, seconds: 300 }) }))
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, setInterval }))
@@ -375,6 +379,143 @@ it('suppresses quiet gestures while muted or hidden and forgets presence on hang
     { type: 'presence', muted: false, hidden: true },
     { type: 'presence', muted: false, hidden: false },
   ])
+})
+
+async function openLive(character?: 'priestess') {
+  if (character) grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p', character, seconds: 300 }) })
+  const actor = { pose: vi.fn(), speaking: vi.fn(), setVocalTrack: vi.fn(), glance: vi.fn(), cancelGlance: vi.fn() }
+  const phone = await mount('dial', character ? undefined : actor as unknown as Parameters<typeof usePhone>[0]['actor'], character)
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', silenceAware: true })
+  ws.event({ type: 'interrupt' })
+  return { phone, ws, actor }
+}
+
+function sendPhrase(soft = false) {
+  for (let i = 0; i < 54; i++) {
+    const level = i >= 50 ? 0 : soft && i >= 42 ? 900 : i % 2 === 0 ? 1800 : 3600
+    vi.advanceTimersByTime(40)
+    mic.onFrame(new Int16Array(640).fill(level).buffer)
+  }
+}
+
+it.each([false, true])('lets the playlist advance in the dial preview, connected=%s', async connect => {
+  music.isPlaying = true
+  const phone = await mount('dial')
+  expect(music.phoneActive).toBe(false)
+  expect(music.isPlaying).toBe(true)
+  music.currentStreamUrl = 'next-track.mp3'
+  if (connect) {
+    await phone.accept()
+    expect(music.phoneActive).toBe(true)
+    expect(music.isPlaying).toBe(false)
+  }
+  phone.leave()
+  expect(music.phoneActive).toBe(false)
+  expect(music.isPlaying).toBe(true)
+  expect(music.currentStreamUrl).toBe('next-track.mp3')
+})
+
+it.each(['cancel', 'another performance'])('releases phone focus without resuming after %s', async action => {
+  music.isPlaying = true
+  const phone = await mount('dial')
+  expect(music.phoneActive).toBe(false)
+  await phone.accept()
+  expect(music.phoneActive).toBe(true)
+  expect(music.isPlaying).toBe(false)
+  if (action === 'cancel') music.cancelResume = true
+  else music.currentStreamUrl = 'alternate.mp3'
+  phone.leave()
+  expect(music.phoneActive).toBe(false)
+  expect(music.isPlaying).toBe(false)
+  expect(music.cancelResume).toBe(false)
+})
+
+it.each([undefined, 'priestess'] as const)('uses only confirmed long pauses and removes the action on thinking (%s)', async character => {
+  const { phone, ws, actor } = await openLive(character)
+  sendPhrase()
+  expect(phone.expression.value).toBe('wait')
+  expect(actor.glance).not.toHaveBeenCalled()
+  ws.event({ type: 'listening' })
+  sendPhrase()
+  if (character) expect(phone.expression.value).toBe('think1')
+  else expect(actor.glance.mock.calls).toEqual([['yes'], ['eye_right']])
+  const sent = ws.send.mock.calls.slice(1).map(([frame]) => frame)
+  expect(sent).toHaveLength(108)
+  expect(sent.every(frame => frame instanceof ArrayBuffer && frame.byteLength === 1280)).toBe(true)
+  expect(new Int16Array(sent[0])[0]).toBe(1800)
+  ws.event({ type: 'thinking' })
+  if (!character) expect(actor.cancelGlance).toHaveBeenCalledTimes(2)
+  sendPhrase(true)
+  expect(phone.expression.value).toBe('think1')
+  expect(ws.send.mock.calls.filter(([packet]) => typeof packet === 'string')).toHaveLength(1)
+})
+
+it('recognizes a new phrase when an old gateway drops the previous listening_end', async () => {
+  const { ws, actor } = await openLive()
+  ws.event({ type: 'listening' })
+  sendPhrase()
+  expect(actor.glance.mock.calls.at(-1)).toEqual(['eye_right'])
+  for (let i = 0; i < 170; i++) {
+    vi.advanceTimersByTime(40)
+    mic.onFrame(new ArrayBuffer(1280))
+  }
+  ws.event({ type: 'listening' })
+  sendPhrase(true)
+  expect(actor.glance.mock.calls.at(-1)).toEqual(['eye_left'])
+})
+
+it.each([undefined, 'priestess'] as const)('respects cooldown even across adjacent transcripts (%s)', async character => {
+  const { phone, ws, actor } = await openLive(character)
+  for (const turn of [0, 1, 2]) {
+    ws.event({ type: 'listening' })
+    sendPhrase(true)
+    if (character) expect(phone.expression.value).toBe(turn === 1 ? 'wait' : 'smile2')
+    else expect(actor.glance.mock.calls.filter(([x]) => x === 'eye_left')).toHaveLength(turn === 2 ? 2 : 1)
+    ws.event({ type: 'listening_end' })
+    if (turn === 1) vi.advanceTimersByTime(2200)
+  }
+  expect(phone.expression.value).toBe('wait')
+})
+
+it.each(['mute', 'hidden', 'gap', 'backpressure', 'dropped', 'playback', 'hangup'])('discards stale cadence after %s', async reason => {
+  const { phone, ws, actor } = await openLive()
+  ws.event({ type: 'listening' })
+  expect(actor.glance).toHaveBeenCalledOnce()
+  if (reason === 'mute') {
+    phone.toggleMic()
+    phone.toggleMic()
+  } else if (reason === 'hidden') {
+    for (const hidden of [true, false]) {
+      Object.assign(document, { hidden })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  } else if (reason === 'gap') vi.advanceTimersByTime(500)
+  else if (reason === 'backpressure') {
+    ws.bufferedAmount = 16001
+    mic.onFrame(new ArrayBuffer(1280))
+    ws.bufferedAmount = 0
+  } else if (reason === 'dropped') ws.event({ type: 'listening_end' })
+  else if (reason === 'playback') ws.onmessage?.({ data: new ArrayBuffer(1280) })
+  else phone.leave()
+  sendPhrase()
+  expect(actor.cancelGlance).toHaveBeenCalledOnce()
+  expect(actor.glance).toHaveBeenCalledOnce()
+})
+
+it.each([undefined, 'priestess'] as const)('distinguishes a real interruption in either order from a normal turn (%s)', async character => {
+  const { phone, ws } = await openLive(character)
+  for (const order of [['listening', 'interrupt'], ['interrupt', 'listening']]) {
+    mic.remainingMs = 900
+    mic.voiceEnd = performance.now() + 900
+    for (const type of order) ws.event({ type })
+    expect(phone.expression.value).toBe(character ? 'think1' : 'surp1')
+    vi.advanceTimersByTime(1000)
+    expect(phone.expression.value).toBe('wait')
+    ws.event({ type: 'interrupt' })
+    expect(phone.expression.value).toBe('wait')
+  }
 })
 
 it('never acknowledges interrupted or abandoned playback', async () => {

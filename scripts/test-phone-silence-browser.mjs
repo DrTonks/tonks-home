@@ -54,7 +54,8 @@ async function testCall(character) {
     navigator.mediaDevices.getUserMedia = async options => {
       if (options.video) throw Error('camera not allowed')
       window.silentSource = new AudioContext()
-      const { stream } = window.silentSource.createMediaStreamDestination()
+      window.micOutput = window.silentSource.createMediaStreamDestination()
+      const { stream } = window.micOutput
       window.testMic = stream.getAudioTracks()[0]
       return stream
     }
@@ -119,6 +120,25 @@ async function testCall(character) {
   await expectMotion(priestess ? 'expr_doubt' : 'think1')
   send({ type: 'listening' })
   await expectMotion(priestess ? 'expr_bright' : 'yes')
+  // A synthetic, amplitude-modulated phrase followed by a real PCM pause.
+  // Route it only into the mock microphone. The test never records or calls out.
+  await page.evaluate(async () => {
+    const ctx = window.silentSource
+    await ctx.resume()
+    window.motions = []
+    const phrase = ctx.createBuffer(1, Math.floor(3.2 * ctx.sampleRate), ctx.sampleRate)
+    const samples = phrase.getChannelData(0)
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / ctx.sampleRate
+      samples[i] = (.2 + .09 * Math.cos(2 * Math.PI * 5 * t)) * Math.sin(2 * Math.PI * 220 * t)
+    }
+    const source = ctx.createBufferSource()
+    source.buffer = phrase
+    source.connect(window.micOutput)
+    source.start()
+  })
+  await expectMotion(priestess ? 'expr_focus' : 'eye_right')
+  assert.deepEqual(packets, [])
   await button('静音').click()
   await expectPacket({ type: 'presence', muted: true, hidden: false })
   assert.equal(await page.evaluate(() => window.testMic.enabled), false)
@@ -148,7 +168,10 @@ async function testCall(character) {
   assert.doesNotMatch(await phone.innerText(), /おはよう|早上好/)
   socket.send(samples)
   send({ type: 'playback_end', replyId: 'r1' })
+  await page.evaluate(() => { window.motions = [] })
   send({ type: 'interrupt' })
+  send({ type: 'listening' })
+  await expectMotion(priestess ? 'expr_focus' : 'surp1')
   await phone.locator('.subtitle').waitFor({ state: 'detached' })
   await page.waitForTimeout(950)
   assert.deepEqual(packets, [])
@@ -158,7 +181,7 @@ async function testCall(character) {
   await page.evaluate(() => window.silentSource.close())
   await page.close()
   assert.deepEqual(errors, [])
-  console.log(character, 'drain ms', elapsed, 'synthetic mic frames', frames, 'quiet/listen/mute/interrupt/cleanup passed')
+  console.log(character, 'drain ms', elapsed, 'synthetic mic frames', frames, 'quiet/listen/cadence/mute/interrupt/cleanup passed')
 }
 
 try {

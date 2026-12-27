@@ -10,6 +10,7 @@ export function runtime(signal: AbortSignal): Promise<void>
 export function decodeTexture(blob: Blob): Promise<HTMLImageElement>
 export function defaultLook(signal: AbortSignal): Promise<ActorLook>
 export interface WelcomeActor {
+  cancelGlance?(): void
   glance(name: 'eye_left' | 'eye_right' | 'yes' | 'no'): void
   pose(name: 'wait1' | 'wait2' | 'wait3' | 'wait4' | 'touch' | 'shy1' | 'think2' | 'smile2' | 'surp2' | 'anger1' | 'sad1' | 'wait' | 'surp1' | 'smile3' | 'think1' | 'smile1', lip: 'wait' | 'smile' | 'surp'): void
   speaking(value: boolean): void

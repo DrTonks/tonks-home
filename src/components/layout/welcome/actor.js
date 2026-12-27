@@ -219,7 +219,10 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     }
     speaking(false,true)
   }
-  return { pose, render, extend, glance }
+  function cancelGlance() {
+    if (state.getCurrent(2)) state.setEmptyAnimation(2, .18)
+  }
+  return { pose, render, extend, glance, cancelGlance }
 }
 
 // All outfits share the same renderer, context and clock. Keep the current
@@ -309,6 +312,7 @@ function createActor(canvas, initial, extra, signal) {
   return {
     play, dispose, change,
     glance(name) { rig.glance(name) },
+    cancelGlance() { rig.cancelGlance() },
     pose(...args) {
       currentPose = args
       talking = false
