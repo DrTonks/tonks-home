@@ -133,7 +133,8 @@ input {
   background: linear-gradient(to right,var(--play) var(--fill),var(--stroke) var(--fill)) center/100% 4px no-repeat;
 }
 input::-webkit-slider-thumb { appearance: none; border-radius: 50%; width: 11px; height: 11px; background: var(--play); }
-.playlist { max-height: min(60dvh,540px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.playlist { max-height: min(60dvh,540px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.playlist::-webkit-scrollbar { display: none; }
 li {
   display: flex; align-items: center; gap: 8px; position: relative;
   padding-block: 4px; border-bottom: 1px solid hsl(var(--border));
