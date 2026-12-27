@@ -98,7 +98,9 @@ export const useMusicStore = defineStore('music', () => {
 
   // Only an actively played multi-artist take can invite the duo. Keep the
   // decoded score across pauses. Changing takes invalidates late responses.
+  const stageEnabled = ref(true)
   const duetFile = computed(() => {
+    if (!stageEnabled.value) return undefined
     const song = currentSong.value
     return song?.hasLyrics && isDuetArtist(song.artist) ? song.filename : undefined
   })
@@ -359,6 +361,7 @@ export const useMusicStore = defineStore('music', () => {
     duetPending,
     harmonyGuest,
     harmonySinging,
+    stageEnabled,
     duetFallback,
     nichikaSource,
     currentStreamUrl,

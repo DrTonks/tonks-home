@@ -11,6 +11,7 @@ import { useDeviceStore } from '@/stores/device'
 export function useDevicePoll(normalInterval = 30_000, backoffInterval = 60_000) {
   const store = useDeviceStore()
   const isRefreshing = ref(false)
+  let disposed = false
   let timer: ReturnType<typeof setInterval> | null = null
 
   async function refresh() {
@@ -22,7 +23,7 @@ export function useDevicePoll(normalInterval = 30_000, backoffInterval = 60_000)
       isRefreshing.value = false
     }
     // 根据是否有错误调整下次轮询间隔
-    schedule(store.error ? backoffInterval : normalInterval)
+    if (!disposed) schedule(store.error ? backoffInterval : normalInterval)
   }
 
   function schedule(interval: number) {
@@ -35,6 +36,7 @@ export function useDevicePoll(normalInterval = 30_000, backoffInterval = 60_000)
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     if (timer) {
       clearInterval(timer)
       timer = null

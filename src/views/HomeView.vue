@@ -6,22 +6,19 @@ import { useRouter } from 'vue-router'
 import AvatarCore from '@/components/layout/AvatarCore.vue'
 import { loadWelcomeDialog, resolveWelcome, shouldShowWelcome } from '@/lib/welcomePolicy'
 import { restoresHome } from '@/lib/driftFeed'
-import BackgroundLayer from '@/components/layout/BackgroundLayer.vue'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
-import PetSwitcher from '@/components/layout/PetSwitcher.vue'
+import MobileHome from '@/components/mobile/MobileHome.vue'
+import { mobileLayout } from '@/lib/mobileLayout'
+import { recordHomeVisit } from '@/lib/homeVisit'
 import CRTShutdown from '@/components/layout/CRTShutdown.vue'
 import { Dialog } from '@/components/ui/dialog'
 import { AdminAuth } from '@/components/auth'
-import { GestureToggle } from '@/components/gesture'
 import type { RecommendationCategory } from '@/api/recommendations'
-import { DeviceStatus } from '@/components/device'
-import { BlogUpdates } from '@/components/blog'
+import type { DiaryPage } from '@/api/diary'
 import { useMusicStore } from '@/stores/music'
 import { useThemeStore } from '@/stores/theme'
-import { usePetEnvStore } from '@/stores/petEnv'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
-import { CalendarMonth, TodayCard, UpcomingHolidays, TodoList } from '@/components/calendar'
-import { MusicVinyl, MusicControls } from '@/components/music'
+import MusicControls from '@/components/music/MusicControls.vue'
 import AudioVisualizer from '@/components/music/AudioVisualizer.vue'
 import {
   BACKGROUND_IMAGE_COUNT,
@@ -30,7 +27,19 @@ import {
   getDeferredBackgroundPaths,
   getInitialBackgroundPaths,
 } from '@/config/backgroundImages'
-import { nextWallpaper, PHONE_WALLPAPER, preloadWallpaper, vWallpaper, wallpaper } from '@/config/wallpaper'
+import { nextWallpaper, preloadWallpaper, wallpaper } from '@/config/wallpaper'
+
+const CalendarMonth = defineAsyncComponent(() => import('@/components/calendar/CalendarMonth.vue'))
+const TodayCard = defineAsyncComponent(() => import('@/components/calendar/TodayCard.vue'))
+const UpcomingHolidays = defineAsyncComponent(() => import('@/components/calendar/UpcomingHolidays.vue'))
+const TodoList = defineAsyncComponent(() => import('@/components/calendar/TodoList.vue'))
+const DeviceStatus = defineAsyncComponent(() => import('@/components/device/DeviceStatus.vue'))
+const BlogCommunityDialog = defineAsyncComponent(() => import('@/components/blog/BlogCommunityDialog.vue'))
+const BlogUpdates = defineAsyncComponent(() => import('@/components/blog/BlogUpdates.vue'))
+const BackgroundLayer = defineAsyncComponent(() => import('@/components/layout/BackgroundLayer.vue'))
+const GestureToggle = defineAsyncComponent(() => import('@/components/gesture/GestureToggle.vue'))
+const MusicVinyl = defineAsyncComponent(() => import('@/components/music/MusicVinyl.vue'))
+const PetSwitcher = defineAsyncComponent(() => import('@/components/layout/PetSwitcher.vue'))
 
 const HeatmapPanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.HeatmapPanel))
 const LanguagePanel = defineAsyncComponent(() => import('@/components/heatmap').then(m => m.LanguagePanel))
@@ -43,15 +52,23 @@ function openDriftDiary(day: string) {
 }
 const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
 const desktopStatus = ref<{ openInbox: (category?: RecommendationCategory) => void }>()
+const deferredInbox = ref<{ category?: RecommendationCategory }>()
 function openDriftInbox(category?: RecommendationCategory) {
   if (isCollapsing.value || rageShutdown.value) return
   if (!isExpanded.value) toggle(true)
-  desktopStatus.value?.openInbox(category)
+  if (desktopStatus.value) desktopStatus.value.openInbox(category)
+  else deferredInbox.value = { category }
 }
+watch(desktopStatus, status => {
+  if (status && deferredInbox.value && isExpanded.value && !isCollapsing.value) {
+    status.openInbox(deferredInbox.value.category)
+  }
+  deferredInbox.value = undefined
+})
 const diaryOpen = ref(false)
 const diaryClosing = ref(false)
 const desktopAvatar = ref<HTMLElement>()
-const diaryNotebook = ref<{ canClose: () => boolean }>()
+const diaryNotebook = ref<{ canClose: () => boolean; reading: DiaryPage | null }>()
 function changeDiaryOpen(value: boolean) {
   if (!value && diaryNotebook.value?.canClose() === false) return
   // Keep Reka's content mounted until its exit animation releases focus.
@@ -72,10 +89,11 @@ function restoreDiaryFocus(event: Event) {
 }
 
 // --- 移动端 ---
-const isMobile = ref(window.matchMedia('(max-width: 768px)').matches)
+const phoneMedia = window.matchMedia(mobileLayout)
+const isMobile = ref(phoneMedia.matches)
 const isCompact = ref(window.matchMedia('(max-width: 1200px)').matches) // 小屏/平板紧凑缩放
 function detectMobile() {
-  isMobile.value = window.matchMedia('(max-width: 768px)').matches
+  isMobile.value = phoneMedia.matches
   isCompact.value = window.matchMedia('(max-width: 1200px)').matches
   syncCarousel()
 }
@@ -88,9 +106,19 @@ const backgroundLayerRef = ref<InstanceType<typeof BackgroundLayer> | null>(null
 const router = useRouter()
 const musicStore = useMusicStore()
 const theme = useThemeStore()
-const petEnv = usePetEnvStore()
 const showCRT = ref(false)
 const communityDeepLink = ref(false)
+// Keep an open conversation (including unsent text) across layout changes.
+const communityOpen = ref(false)
+const communityMounted = ref(false)
+function openCommunity() {
+  communityDeepLink.value = false
+  communityMounted.value = true
+  communityOpen.value = true
+}
+watch([isMobile, communityDeepLink], ([mobile, pending]) => {
+  if (mobile && pending) openCommunity()
+})
 
 function onPetRage() {
   showCRT.value = true
@@ -184,10 +212,11 @@ function setRingsTarget(active: boolean) {
   }
 }
 
-watch(() => musicStore.isPlaying, (playing) => {
+watch(isMobile, mobile => { musicStore.stageEnabled = !mobile }, { immediate: true })
+watch(() => musicStore.isPlaying && !isMobile.value, (playing) => {
   if (playing) startSignalCheck()
   else { stopSignalCheck(); setRingsTarget(false) }
-})
+}, { flush: 'post' })
 
 watch(hasSignal, (active) => {
   if (musicStore.isPlaying) setRingsTarget(active)
@@ -246,13 +275,11 @@ function toggle(fromAvatar = false) {
 
   if (isExpanded.value) {
     isCollapsing.value = true
-    petEnv.isCollapsing = true
     setTimeout(() => {
       // Unmounting the pet cancels its rage animation and therefore its completion event.
       if (!showCRT.value) clearRageEffects()
       isExpanded.value = false
       isCollapsing.value = false
-      petEnv.isCollapsing = false
       isAnimating.value = false
     }, COLLAPSE_TOTAL)
     saveExpansion(false)
@@ -279,12 +306,8 @@ function regionCollapseClass(idx: number): string {
 
 function onResize() {
   detectMobile()
-  if (isMobile.value) void preloadWallpaper(PHONE_WALLPAPER)
-  else preloadDesktopBackgrounds()
-  if (isMobile.value) {
-    if (!showCRT.value) clearRageEffects()
-    if (musicStore.isPlaying) musicStore.isPlaying = false
-  }
+  if (!isMobile.value) preloadDesktopBackgrounds()
+  else if (!showCRT.value) clearRageEffects()
 }
 
 // 背景轮播
@@ -380,14 +403,16 @@ function onWallpaperClick(event: MouseEvent) {
   if ((double || called) && !theme.isDark) backgroundLayerRef.value?.triggerRipple(x, y)
 }
 
+let stopVisit: (() => void) | undefined
 onMounted(() => {
+  stopVisit = recordHomeVisit()
   detectMobile()
   window.addEventListener('resize', onResize)
   document.addEventListener('visibilitychange', syncCarousel)
   if (!isMobile.value) {
     preloadDesktopBackgrounds()
     scheduleBackgroundAdvance()
-  } else void preloadWallpaper(PHONE_WALLPAPER)
+  }
   const url = new URL(window.location.href)
   const shouldOpenCommunity = url.searchParams.get('open') === 'community'
   if (shouldOpenCommunity) {
@@ -402,6 +427,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopVisit?.()
   cancelWelcomeTimeout()
   clearTimeout(expandTimer)
   document.removeEventListener('visibilitychange', scheduleRestore)
@@ -419,7 +445,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="relative w-full min-h-dvh overflow-hidden bg-background isolate"
     @mousedown="preventWallpaperSelection" @click="onWallpaperClick">
-    <BackgroundLayer
+    <BackgroundLayer v-if="!isMobile"
       ref="backgroundLayerRef"
       class="select-none"
       :dark="theme.isDark"
@@ -434,11 +460,10 @@ onBeforeUnmount(() => {
     <!-- 睁眼动画（仅亮色；图层在背景之上、内容之下，不遮挡内容） -->
     <img v-if="showEye" :src="eyeSrc" :class="['rage-eye select-none', { sharp: eyeSharp }]" alt="" aria-hidden="true" />
     <!-- Keep the corners visible, but prevent stacked dialogs while the notice loads. -->
-    <div class="contents" :inert="!isMobile && !welcomeReady">
+    <div v-if="!isMobile" class="contents" :inert="!welcomeReady">
       <ThemeToggle />
       <AdminAuth />
       <GestureToggle
-        v-if="!isMobile"
         @palm="!isExpanded && toggle()"
         @pinch="isExpanded && toggle()"
         @snap="musicStore.togglePlay()"
@@ -448,7 +473,8 @@ onBeforeUnmount(() => {
     </div>
     <!-- 折叠期间保持挂载（isExpanded || isCollapsing），卡片坍塌动画结束后一起移除 -->
     <Teleport to="body">
-      <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)" @rage="onPetRage" @rage-start="onRageStart" />
+      <PetSwitcher ref="petRef" v-if="!isMobile && (isExpanded || isCollapsing)"
+        :collapsing="isCollapsing" :reading="diaryNotebook?.reading" @rage="onPetRage" @rage-start="onRageStart" />
     </Teleport>
     <Teleport to="body">
       <CRTShutdown :show="showCRT" />
@@ -458,9 +484,9 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <HomeDrift
         v-if="!isMobile && welcomeReady"
-        :inert="rageShutdown || diaryOpen"
-        :allow-opening="!communityDeepLink && !diaryOpen && !rageShutdown"
-        :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen"
+        :inert="rageShutdown || diaryOpen || communityOpen"
+        :allow-opening="!communityDeepLink && !communityOpen && !diaryOpen && !rageShutdown"
+        :enabled="!(awaitingExpansion && communityDeepLink) && !isExpanded && !isCollapsing && !rageShutdown && !diaryOpen && !communityOpen"
         @diary="openDriftDiary"
         @inbox="openDriftInbox"
       />
@@ -545,6 +571,8 @@ onBeforeUnmount(() => {
           <BlogUpdates
             :article-count="isCompact ? 2 : 3"
             :auto-open-community="communityDeepLink && welcomeReady"
+            :community-open="communityOpen"
+            @community-open="openCommunity"
           />
         </div>
       </div>
@@ -559,7 +587,7 @@ onBeforeUnmount(() => {
         >
           <div class="flex gap-3 items-center">
             <MusicVinyl v-if="!isCompact" @seek="player?.seekSeconds($event)" />
-            <MusicControls ref="player" :is-compact="isCompact" />
+            <div id="desktop-transport" class="contents" />
           </div>
         </div>
       </div>
@@ -577,26 +605,17 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <!-- 移动端：纵向卡片栈 + 背景图（暗色隐藏照片，露出 Galaxy 星空） -->
-    <div
-      v-else
-      data-wallpaper-space
-      class="relative min-h-dvh flex flex-col items-center gap-4 px-4 py-8 sm:py-12"
-    >
-      <div v-if="!theme.isDark" v-wallpaper="wallpaper(PHONE_WALLPAPER)"
-        class="absolute inset-0 -z-10 pointer-events-none" aria-hidden="true" />
-      <template v-if="!rageShutdown">
-        <AvatarCore :size="80" />
-        <div class="w-[calc(100%-2rem)] flex flex-col gap-4 mt-2 [&>*]:!w-full">
-          <DeviceStatus />
-          <TodayCard />
-          <BlogUpdates :auto-open-community="communityDeepLink" />
-        </div>
-      </template>
-    </div>
+    <MobileHome v-else :community-open="communityOpen" @community-open="openCommunity">
+      <div id="mobile-transport" class="contents" />
+    </MobileHome>
+
+    <!-- Only the controls change containers on rotation. The audio stays attached. -->
+    <MusicControls ref="player" :is-compact="isCompact" :mobile="isMobile"
+      :target="isMobile ? '#mobile-transport' : '#desktop-transport'" />
 
       <DiaryNotebook :active="diaryOpen" :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
     </Dialog>
+    <BlogCommunityDialog v-if="communityMounted" v-model:open="communityOpen" />
 
     <!-- 提示文字 -->
     <Transition name="fade">

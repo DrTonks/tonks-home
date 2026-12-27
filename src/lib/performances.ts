@@ -1,5 +1,8 @@
 import type { MusicFile } from '@/api/music'
 
+// Sample rate shared by the per-track envelope and the part-specific score.
+export const MOUTH_FPS = 24
+
 export interface Performance {
   readonly upload?: MusicFile
   readonly isAiCover: boolean

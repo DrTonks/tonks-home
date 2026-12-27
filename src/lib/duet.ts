@@ -1,5 +1,5 @@
 import type { LyricLine } from './lrc'
-import { MOUTH_FPS } from './lip-sync'
+import { MOUTH_FPS } from './performances'
 
 export interface DuetPart {
   lines: LyricLine[]

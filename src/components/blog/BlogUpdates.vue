@@ -10,27 +10,27 @@ import { useThemeStore } from '@/stores/theme'
 import ProjectCard from './ProjectCard.vue'
 import TimelineCard from './TimelineCard.vue'
 import ArticleList from './ArticleList.vue'
-import BlogCommunityDialog from './BlogCommunityDialog.vue'
 
+const emit = defineEmits<{ communityOpen: [] }>()
 const props = withDefaults(
-  defineProps<{ articleCount?: number; autoOpenCommunity?: boolean }>(),
+  defineProps<{ articleCount?: number; autoOpenCommunity?: boolean; communityOpen: boolean }>(),
   { articleCount: 3, autoOpenCommunity: false },
 )
 const data = ref<BlogPostsResponse | null>(null)
 const loading = ref(true)
 const activeTab = ref('article')
-const communityOpen = ref(false)
 const theme = useThemeStore()
 let autoOpenTimer: ReturnType<typeof setTimeout> | null = null
 
 function openCommunity() {
-  communityOpen.value = true
+  if (autoOpenTimer) clearTimeout(autoOpenTimer)
+  emit('communityOpen')
 }
 
 watch(
   () => props.autoOpenCommunity,
   (enabled) => {
-    if (!enabled || communityOpen.value) return
+    if (!enabled || props.communityOpen) return
     if (autoOpenTimer) clearTimeout(autoOpenTimer)
     autoOpenTimer = setTimeout(openCommunity, 1250)
   },
@@ -203,7 +203,6 @@ onMounted(async () => {
       </Transition>
     </Tabs>
   </Card>
-  <BlogCommunityDialog v-model:open="communityOpen" />
 </template>
 
 <style scoped>

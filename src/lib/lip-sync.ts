@@ -1,9 +1,9 @@
-import { performancesFor } from './performances'
+import { MOUTH_FPS, performancesFor } from './performances'
 import type { MusicFile } from '@/api/music'
 
 // One normalized unsigned byte per 1/24 second. Sample the media clock rather
 // than counting frames so that seek, repeat, buffering and hidden tabs stay synced.
-export const MOUTH_FPS = 24
+export { MOUTH_FPS }
 export function sampleMouth(frames: Uint8Array, seconds: number) {
   const position = seconds * MOUTH_FPS
   if (!Number.isFinite(position) || position < 0 || position >= frames.length) return 0

@@ -14,9 +14,15 @@ import Live2DPet from './Live2DPet.vue'
 import { useSongGuest } from './pet/useSongGuest'
 import { duetEntrance } from './pet/usePetPlacement'
 
+import type { DiaryPage } from '@/api/diary'
+import { useDiaryVoice } from './pet/useDiaryVoice'
+
+const props = defineProps<{ collapsing: boolean; reading?: DiaryPage | null }>()
 const emit = defineEmits<{ rage: []; rageStart: [] }>()
 
 const petEnv = usePetEnvStore()
+watch(() => props.collapsing, active => { petEnv.isCollapsing = active }, { immediate: true })
+useDiaryVoice(() => props.reading ?? null)
 const admin = useAdminStore()
 const music = useMusicStore()
 // Preserve the visitor's resident choice (and U's loaded Live2D model).
@@ -52,6 +58,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   portals.disconnect()
+  petEnv.isCollapsing = false
   petEnv.dialogPanel = null
 })
 

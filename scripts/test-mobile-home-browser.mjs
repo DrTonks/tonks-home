@@ -1,0 +1,313 @@
+import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
+
+const runtime = process.env.PLAYWRIGHT_MODULE_PATH
+const { chromium } = await import(runtime ? pathToFileURL(runtime).href : 'playwright')
+const base = new URL(process.argv[2] || 'http://127.0.0.1:5173').origin
+assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname))
+const browser = await chromium.launch({
+  channel: 'msedge',
+  headless: true,
+  args: ['--mute-audio', '--enable-unsafe-swiftshader'],
+})
+// Run on a local dev or preview server. Never send credentials or start a real song.
+const issues = []
+const song = {
+  filename: 'sample.wav',
+  title: '世界上的另一个我',
+  artist: '阿肆, 郭采洁',
+  hasLyrics: true,
+  hasLipSync: true,
+  hasCover: true,
+}
+const version = {
+  ...song,
+  filename: 'cover.wav',
+  versionOf: song.filename,
+  artist: '七草日花, 阿肆',
+  isAiCover: true,
+}
+const music = [song, version, { filename: 'other.wav', title: '小半', artist: '陈粒' }]
+const today = '2026-12-25'
+const entry = { day: today, content: '测试日记，圣诞快乐。', revision: 1 }
+const mock = {
+  '/api/query': {
+    success: true,
+    status: 1,
+    timestamp: Date.now() / 1000,
+    info: { id: 1, name: 'VSCode 编辑器', color: 'awake', desc: '写点新东西。' },
+  },
+  '/api/blog-posts': {
+    success: true,
+    posts: [
+      {
+        title: '开发日志（五）· 对对口型走走路',
+        link: 'https://blog.tonks.top/post/',
+        date: '2026-12-12',
+        category: '代码写作',
+      },
+    ],
+    featuredProject: { title: '主页项目', startDate: today },
+    featuredTimeline: { title: '时光记录', startDate: today },
+  },
+  '/api/music/list': { success: true, music },
+  '/api/diary': { dates: [today], today, entry },
+}
+// Generate a silent 50-second WAV so the real browser can play, switch and seek offline.
+const wav = Buffer.alloc(44 + 8000 * 2 * 50)
+wav.write('RIFF')
+wav.writeUInt32LE(wav.length - 8, 4)
+wav.write('WAVEfmt ', 8)
+wav.writeUInt32LE(16, 16)
+wav.writeUInt16LE(1, 20)
+wav.writeUInt16LE(1, 22)
+wav.writeUInt32LE(8000, 24)
+wav.writeUInt32LE(16000, 28)
+wav.writeUInt16LE(2, 32)
+wav.writeUInt16LE(16, 34)
+wav.write('data', 36)
+wav.writeUInt32LE(wav.length - 44, 40)
+const forbidden =
+  /\/layout\/pet\/|\/src\/(?:api\/petAi|lib\/lip-sync|composables\/usePet|stores\/petEnv)|\/assets\/(?:pet|nichika|priestess|live2d)|\/(?:spine|DesktopPet|Live2DPet|SpinePet|PetSwitcher|WelcomeDialog|pixi-vendor|mediapipe|echarts-vendor)|\.moc3|\/api\/(?:music\/(?:lyrics|mouth)|nichika)|\.(?:bin|atlas|skel)$|\/live2d\//i
+async function check(
+  width,
+  height,
+  theme,
+  {
+    interact = false,
+    deepLink = false,
+    volume = '0',
+    blockedMethod,
+    expectedVolume = Number(volume),
+  } = {},
+) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: theme,
+  })
+  page.setDefaultTimeout(7500)
+  const requests = []
+  let failOnce = interact
+  page.on('pageerror', (e) => {
+    console.error(e)
+    issues.push(e.message)
+  })
+  // Vue production builds can report an uncaught storage error through console.error.
+  page.on('console', (message) => {
+    if (message.type() === 'error' && message.text().includes('Volume unavailable')) {
+      issues.push(message.text())
+    }
+  })
+  await page.addInitScript(
+    ({ theme, volume, blockedMethod }) => {
+      localStorage.setItem('theme', theme)
+      localStorage.setItem('home_expanded', '1')
+      localStorage.setItem('music_volume', volume)
+      if (blockedMethod) {
+        const original = Storage.prototype[blockedMethod]
+        Storage.prototype[blockedMethod] = function (key, ...args) {
+          if (key === 'music_volume') throw new DOMException('Volume unavailable', 'SecurityError')
+          return original.call(this, key, ...args)
+        }
+      }
+      window.sampleCount = window.contextCount = 0
+      const sample = AnalyserNode.prototype.getByteFrequencyData
+      AnalyserNode.prototype.getByteFrequencyData = function (data) {
+        window.sampleCount++
+        return sample.call(this, data)
+      }
+      window.AudioContext = class extends AudioContext {
+        constructor(...args) {
+          super(...args)
+          window.contextCount++
+        }
+      }
+    },
+    { theme, volume, blockedMethod },
+  )
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    requests.push(path)
+    if (url.origin !== new URL(base).origin) return route.abort()
+    if (path === '/community/articles.json') return route.fulfill({ json: [] })
+    if (mock[path]) return route.fulfill({ json: mock[path] })
+    if (path.startsWith('/api/'))
+      return route.fulfill({ json: { code: 0, comments: [], data: [], count: 0, items: [] } })
+    if (path.startsWith('/music/cover/'))
+      return route.fulfill({
+        contentType: 'image/jpeg',
+        body: await (await page.request.get(base + '/assets/avatar.jpg')).body(),
+      })
+    if (path.endsWith('.wav')) {
+      if (failOnce && path === '/music/sample.wav') {
+        failOnce = false
+        return route.fulfill({ status: 404 })
+      }
+      const start = Number((route.request().headers().range || '').match(/bytes=(\d+)/)?.[1] || 0)
+      return route.fulfill({
+        status: 206,
+        body: wav.subarray(start),
+        contentType: 'audio/wav',
+        headers: {
+          'Accept-Ranges': 'bytes',
+          'Content-Range': 'bytes ' + start + '-' + (wav.length - 1) + '/' + wav.length,
+        },
+      })
+    }
+    return route.continue()
+  })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  try {
+    await page.goto(deepLink ? base + '/?open=community' : base, { waitUntil: 'domcontentloaded' })
+    if (deepLink) {
+      const composer = page.locator('#community-composer')
+      await composer.waitFor({ timeout: 25000 })
+      assert.ok(!new URL(page.url()).searchParams.has('open'))
+      await page.keyboard.press('Escape')
+      await composer.waitFor({ state: 'detached' })
+    }
+    await button('播放').waitFor({ timeout: 25000 })
+    await page.waitForTimeout(800)
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.body.scrollWidth <= innerWidth &&
+          document.querySelectorAll('audio').length === 1,
+      ),
+    )
+    assert.equal(await page.locator('audio').evaluate((el) => el.volume), expectedVolume)
+    if (width > 960) {
+      const bulletin = await page.locator('.bulletin').boundingBox()
+      const deck = await page.locator('.deck').boundingBox()
+      assert.ok(bulletin.x + bulletin.width <= deck.x && deck.x + deck.width <= width)
+    }
+    assert.equal(await page.locator('.state strong').textContent(), 'VSCode 编辑器')
+    assert.equal(await page.getByText('打开终端', { exact: true }).count(), 0)
+    assert.ok(!requests.some((s) => s === '/music/sample.wav'))
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.querySelector('.links').getBoundingClientRect().bottom <=
+          document.querySelector('.app-footer').getBoundingClientRect().top,
+      ),
+    )
+    if (interact) {
+      await button('项目').click()
+      assert.ok((await page.locator('.headline').getAttribute('href')).endsWith('/projects/'))
+      await button('时光机').click()
+      assert.ok((await page.locator('.headline').getAttribute('href')).endsWith('/timeline/'))
+      await button('取消静音').click()
+      assert.equal(await page.locator('audio').evaluate((el) => el.volume), 0.7)
+      await button('播放').click()
+      await page.waitForFunction(() => document.querySelector('audio').error)
+      await button('播放').click()
+      await page.waitForFunction(() => document.querySelector('audio').currentTime > 0.1)
+      // Media keys and lock-screen interruptions do not call store.togglePlay().
+      await page.evaluate(() => document.querySelector('audio').pause())
+      await button('播放').waitFor()
+      await page.evaluate(() => document.querySelector('audio').play())
+      await button('暂停').waitFor()
+      await page.locator('.scrubber input').fill('12')
+      await button('播放列表').click()
+      await page.getByRole('button', { name: /切换到七草日花/ }).click()
+      await page.waitForFunction(() => {
+        const el = document.querySelector('audio')
+        return el.src.endsWith('cover.wav') && !el.paused && el.currentTime >= 11
+      })
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(350)
+      await button('打开日记').click()
+      await page
+        .getByText(/圣诞快乐/)
+        .first()
+        .waitFor()
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(500)
+      await page.evaluate(() => {
+        window.firstAudio = document.querySelector('audio')
+      })
+      for (const landscape of [
+        { width: 844, height: 390 },
+        { width: 1024, height: 430 },
+      ]) {
+        await page.setViewportSize(landscape)
+        await page.waitForTimeout(350)
+        assert.ok(await page.locator('.mobile-home .deck').isVisible())
+      }
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(350)
+      assert.ok(
+        await page.evaluate(
+          () =>
+            window.firstAudio === document.querySelector('audio') &&
+            !window.firstAudio.paused &&
+            window.firstAudio.currentTime >= 12,
+        ),
+      )
+      await button('下一首').click()
+      await page.waitForFunction(() => document.querySelector('audio').src.endsWith('other.wav'))
+      await page.waitForFunction(() => document.querySelector('audio').currentTime > 0.1)
+      assert.ok(await page.evaluate(() => !window.contextCount))
+      // Keep an unsent comment and the same audio when switching layouts.
+      await button('评论').click()
+      const composer = page.locator('#community-composer')
+      const draft = '尚未发送的评论草稿'
+      await composer.fill(draft)
+      assert.deepEqual(
+        requests.filter((p) => forbidden.test(p)),
+        [],
+      )
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.waitForFunction(() => window.sampleCount > 1)
+      assert.equal(await composer.inputValue(), draft)
+      await page.setViewportSize({ width, height })
+      await page.waitForSelector('.mobile-home')
+      assert.equal(await composer.inputValue(), draft)
+      await page.keyboard.press('Escape')
+      await composer.waitFor({ state: 'detached' })
+      await button('暂停').waitFor()
+      assert.ok(
+        await page.evaluate(
+          () => document.querySelector('audio') === window.firstAudio && !window.firstAudio.paused,
+        ),
+      )
+      await button('暂停').click()
+      await page.locator('.theme-toggle').click()
+      await page.waitForSelector('.mobile-home.night')
+    }
+    if (!interact) {
+      assert.equal(await page.evaluate(() => window.contextCount), 0)
+      assert.deepEqual(
+        requests.filter((p) => forbidden.test(p)),
+        [],
+      )
+    }
+    console.log(width, height, theme, 'OK')
+  } catch (e) {
+    console.error(
+      width,
+      theme,
+      e.message.slice(0, 450),
+      (await page.locator('body').innerText()).slice(0, 380),
+    )
+    issues.push(e.message)
+  } finally {
+    await page.close()
+  }
+}
+try {
+  await Promise.all([
+    check(390, 844, 'light', { interact: true, blockedMethod: 'setItem' }),
+    check(393, 852, 'dark', { deepLink: true, blockedMethod: 'getItem', expectedVolume: 0.7 }),
+    check(320, 568, 'light', { volume: 'NaN', expectedVolume: 0.7 }),
+    check(844, 390, 'dark', { volume: '0.35' }),
+    check(970, 420, 'dark', { volume: '4', expectedVolume: 0.7 }),
+    check(1024, 430, 'light'),
+  ])
+  assert.equal(issues.length, 0)
+} finally {
+  await browser.close()
+}

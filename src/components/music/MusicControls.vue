@@ -16,6 +16,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import SingerSwitch from './SingerSwitch.vue'
+import MobilePlayer from '../mobile/MobilePlayer.vue'
 import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
@@ -23,7 +24,7 @@ import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { cn, formatTime } from '@/lib/utils'
 
-defineProps<{ isCompact?: boolean }>()
+const props = defineProps<{ isCompact?: boolean; mobile?: boolean; target?: string }>()
 const store = useMusicStore()
 const admin = useAdminStore()
 const hasSingers = computed(() => store.originalSong && store.performancesFor(store.originalSong.filename).length > 0)
@@ -41,14 +42,22 @@ const duration = ref(0)
 const showList = ref(false)
 
 // 音量控制
-const volume = ref(Number(localStorage.getItem('music_volume') ?? 0.7))
-const isMuted = ref(false)
+const defaultVolume = 0.7
+function readVolume() {
+  try {
+    const stored = localStorage.getItem('music_volume')
+    const value = Number(stored)
+    if (stored?.trim() && Number.isFinite(value) && value >= 0 && value <= 1) return value
+  } catch { /* Storage may be disabled. */ }
+  return defaultVolume
+}
+const volume = ref(readVolume())
 
 function setVolume(v: number) {
+  if (!Number.isFinite(v)) return
   volume.value = Math.min(1, Math.max(0, v))
   if (audio.value) audio.value.volume = volume.value
-  localStorage.setItem('music_volume', String(volume.value))
-  isMuted.value = volume.value === 0
+  try { localStorage.setItem('music_volume', String(volume.value)) } catch { /* Session only. */ }
 }
 
 const showVolume = ref(false)
@@ -146,6 +155,16 @@ function showPlaybackNotice(message: string) {
   if (message) noticeTimer = setTimeout(() => { store.playbackNotice = '' }, 3000)
 }
 
+// Lock-screen controls and OS interruptions can change playback without
+// touching the store. An old pause event can also arrive after a source swap.
+function syncNativePlayback() {
+  const element = audio.value
+  if (!element || element.ended || element.error || !store.currentStreamUrl ||
+      element.getAttribute('src') !== store.currentStreamUrl) return
+  const playing = !element.paused
+  if (store.isPlaying !== playing) store.isPlaying = playing
+}
+
 function onMediaError() {
   const filename = store.currentSong?.filename
   const element = audio.value
@@ -193,6 +212,11 @@ onMounted(() => {
       if (!playing || !src) {
         if (!element.paused) element.pause()
         return
+      }
+      if (element.error && src === oldSrc) {
+        // Retry a failed URL only on the next explicit play, never in a loop.
+        showPlaybackNotice('')
+        element.load()
       }
       element.play().catch((error) => {
         if (revision !== playbackRevision || audio.value !== element) return
@@ -260,11 +284,15 @@ function seekSeconds(value: number) {
 // 音频可视化：连接 AudioContext + 播放时自动恢复
 const { connect, disconnect, resume: resumeCtx } = useAudioAnalyzer()
 onMounted(() => {
-  store.fetchList() // 播放器统一加载列表，唱片组件只读同一 store
-  if (audio.value) {
-    audio.value.volume = volume.value
+  void store.fetchList(false, '曲库暂时不可用，请重试')
+  if (audio.value) audio.value.volume = volume.value
+  // Once routed via Web Audio, the element must stay connected until unmount.
+  // A mobile-only visit can just use the native player.
+  watch(() => props.mobile, mobile => {
+    if (mobile || !audio.value || typeof AudioContext === 'undefined') return
     connect(audio.value)
-  }
+    if (store.isPlaying) void resumeCtx()
+  }, { immediate: true })
 })
 onBeforeUnmount(() => {
   ++playbackRevision
@@ -280,7 +308,9 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
 </script>
 
 <template>
-  <Card class="w-[clamp(240px,18vw,320px)] p-4 !overflow-visible">
+  <Teleport defer :to="target ?? 'body'" :disabled="!target">
+  <MobilePlayer v-if="mobile" :muted="volume === 0" @unmute="setVolume(defaultVolume)" @seek="seekSeconds" />
+  <Card v-else class="w-[clamp(240px,18vw,320px)] p-4 !overflow-visible">
     <!-- 歌名（花体）/ 歌手 -->
     <div class="text-center min-h-[2.5em] flex flex-col justify-center" :class="hasSingers ? 'mb-0' : 'mb-3'">
       <p class="font-script text-xl font-semibold text-brand-sky-deep line-clamp-1">
@@ -331,7 +361,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
           aria-label="音量"
           @click="toggleVolumePopover"
         >
-          <VolumeX v-if="isMuted || volume === 0" class="h-3.5 w-3.5" />
+          <VolumeX v-if="volume === 0" class="h-3.5 w-3.5" />
           <Volume1 v-else-if="volume < 0.5" class="h-3.5 w-3.5" />
           <Volume2 v-else class="h-3.5 w-3.5" />
         </Button>
@@ -478,16 +508,19 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
       </div>
     </Transition>
 
-    <audio
-      ref="audio"
-      preload="none"
-      @timeupdate="onTimeUpdate"
-      @seeked="onTimeUpdate"
-      @loadedmetadata="onLoadedMetadata"
-      @ended="onEnded"
-      @error="onMediaError"
-    />
   </Card>
+  </Teleport>
+  <audio
+    ref="audio"
+    preload="none"
+    @play="syncNativePlayback"
+    @pause="syncNativePlayback"
+    @timeupdate="onTimeUpdate"
+    @seeked="onTimeUpdate"
+    @loadedmetadata="onLoadedMetadata"
+    @ended="onEnded"
+    @error="onMediaError"
+  />
 </template>
 
 <style scoped>

@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import AdminLoginDialog from './AdminLoginDialog.vue'
 
+defineProps<{ inline?: boolean }>()
 const admin = useAdminStore()
 
 const showLogin = ref(false)
@@ -27,7 +28,7 @@ function confirmLogout() {
 
 <template>
   <!-- 角落按钮 -->
-  <div class="absolute bottom-6 left-6 z-40">
+  <div :class="inline ? 'inline-flex' : 'absolute bottom-6 left-6 z-40'">
     <Button
       v-if="!admin.isLoggedIn"
       variant="ghost"

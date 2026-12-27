@@ -162,7 +162,7 @@ watch(open, (visible) => {
   if (!visible) return
   section.value = 'comments'
   if (admin.isLoggedIn) void loadApplications()
-})
+}, { immediate: true })
 
 watch(
   () => admin.isLoggedIn,

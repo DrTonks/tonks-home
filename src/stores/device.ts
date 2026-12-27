@@ -9,22 +9,26 @@ export const useDeviceStore = defineStore('device', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
+  // A breakpoint change may mount the next poller before this request settles.
+  let queryRevision = 0
   async function fetchQuery() {
+    const revision = ++queryRevision
     loading.value = true
     error.value = null
     try {
-      currentStatus.value = await getQuery()
-    } catch (e: any) {
-      error.value = e.message
+      const result = await getQuery()
+      if (revision === queryRevision) currentStatus.value = result
+    } catch (err) {
+      if (revision === queryRevision) error.value = err instanceof Error ? err.message : '无法获取设备状态'
     } finally {
-      loading.value = false
+      if (revision === queryRevision) loading.value = false
     }
   }
 
   async function fetchStatusList() {
     try {
       statusList.value = await getStatusList()
-    } catch (e: any) {
+    } catch (e) {
       console.error('fetchStatusList failed:', e)
     }
   }
@@ -32,7 +36,7 @@ export const useDeviceStore = defineStore('device', () => {
   async function fetchOnlineCount() {
     try {
       onlineCount.value = await getOnlineCount()
-    } catch (e: any) {
+    } catch (e) {
       console.error('fetchOnlineCount failed:', e)
     }
   }

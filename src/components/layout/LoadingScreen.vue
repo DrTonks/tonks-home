@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { loadWelcomeDialog, resolveWelcome } from '@/lib/welcomePolicy'
 import { preloadDrift } from '@/lib/driftFeed'
+import { mobileLayout } from '@/lib/mobileLayout'
 import { getInitialBackgroundPaths } from '@/config/backgroundImages'
 import { PHONE_WALLPAPER, preloadWallpaper } from '@/config/wallpaper'
 import { preloadSiteImage } from '@/config/cdn'
@@ -26,7 +27,7 @@ const glowColor = isDark ? 'rgba(255,255,255,0.08)' : 'hsl(var(--color-sky) / 0.
 const emit = defineEmits<{ done: [] }>()
 
 // 预加载关键资源
-const isMobile = window.matchMedia('(max-width: 768px)').matches
+const isMobile = window.matchMedia(mobileLayout).matches
 
 const PRELOAD_IMAGES = [
   '/assets/avatar.jpg',
@@ -45,7 +46,7 @@ const PRELOAD_IMAGES = [
 ]
 
 async function preloadImages() {
-  const paths = isMobile ? [PHONE_WALLPAPER] : getInitialBackgroundPaths(isDark)
+  const paths = isMobile ? (isDark ? [] : [PHONE_WALLPAPER]) : getInitialBackgroundPaths(isDark)
   await Promise.all([
     ...paths.map(preloadWallpaper),
     ...PRELOAD_IMAGES.map(path => new Promise<void>(resolve => preloadSiteImage(path, resolve))),
@@ -63,6 +64,7 @@ async function preloadHomeChunk() {
       import('@/views/HomeView.vue'),
       // Desktop keeps both chart components ready before the reveal.
       !isMobile && import('@/components/heatmap'),
+      !isMobile && import('@/components/layout/BackgroundLayer.vue'),
       !isMobile && import('@/components/layout/MagicRings.vue'),
     ])
   } catch { /* will retry on navigation */ }

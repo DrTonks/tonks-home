@@ -80,6 +80,21 @@
   }
 }
 
+/* Flow with the mobile cards, including on short devices that need to scroll. */
+:global(#app:has(.mobile-home) .app-footer) {
+  position: relative;
+  margin-top: calc(-34px - env(safe-area-inset-bottom));
+  bottom: auto;
+  padding: 0 4px;
+}
+:global(#app:has(.mobile-home) .app-footer__content) {
+  padding: 0;
+  color: #193550;
+  opacity: .8;
+  font-size: clamp(8px, 2.3vw, 10px);
+}
+:global(#app:has(.mobile-home.night) .app-footer__content) { color: #bbccdf; }
+
 @media (prefers-reduced-motion: reduce) {
   .app-footer__content,
   .app-footer a {

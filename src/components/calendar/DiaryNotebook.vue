@@ -7,7 +7,6 @@ import CommunityEmojiPicker from '@/components/blog/CommunityEmojiPicker.vue'
 import CommunityEmojiText from '@/components/blog/CommunityEmojiText.vue'
 import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { readDiary, readDiaryPage, saveDiary, type DiaryPage } from '@/api/diary'
-import { useDiaryVoice } from '@/components/layout/pet/useDiaryVoice'
 import { useAdminStore } from '@/stores/admin'
 
 const props = defineProps<{ initialDay?: string; active: boolean }>()
@@ -35,7 +34,7 @@ const index = computed(() => dates.value.indexOf(entry.value?.day ?? ''))
 const older = computed(() => dates.value[index.value + 1])
 const newer = computed(() => dates.value[index.value - 1])
 const locked = computed(() => loading.value || !!draft.value)
-useDiaryVoice(() => props.active && !locked.value && !indexOpen.value && !error.value ? entry.value : null)
+const reading = computed(() => props.active && !locked.value && !indexOpen.value && !error.value ? entry.value : null)
 const controller = new AbortController()
 let startTouch: Touch | undefined
 
@@ -52,7 +51,7 @@ function canClose() {
   return !saving.value && (!draft.value || draft.value.content === originalText.value ||
     window.confirm('放弃尚未保存的日记修改？'))
 }
-defineExpose({ canClose })
+defineExpose({ canClose, reading })
 
 async function load(day = '') {
   loading.value = true
