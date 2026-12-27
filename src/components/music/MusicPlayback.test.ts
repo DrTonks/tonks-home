@@ -75,6 +75,35 @@ it('keeps the record slide direction across wraps and playlist selections', () =
   expect(store.slideDirection).toBe(1)
 })
 
+it('uses the visible take for both covers and only edits the file that owns it', async () => {
+  const store = useMusicStore()
+  const original = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Original', artist: 'A', hasCover: true, coverVersion: 1 }
+  const upload = { ...original, filename: 'alternate.mp3', versionOf: original.filename, coverVersion: 2 }
+  vi.mocked(getMusicList).mockResolvedValue({ success: true, music: [original, upload] })
+  await store.fetchList()
+  const select = (id?: string) => {
+    store.selectPerformance(original.filename, id)
+    const cover = store.coverFor(original)
+    expect(store.currentCover).toBe(cover.url ?? '')
+    return cover
+  }
+  expect(select()).toEqual({ url: '/music/cover/ECLIPSE_4a41e344.mp3?v=1', filename: original.filename, performanceId: undefined })
+  const bundled = store.performancesFor(original.filename)[0]!
+  expect(bundled.coverUrl).toBeTruthy()
+  expect(select(bundled.id)).toEqual({ url: bundled.coverUrl, filename: original.filename, performanceId: bundled.id })
+  const withArt = { ...original, performanceCoverVersions: { [bundled.id]: 12 } }
+  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [withArt, upload] })
+  await store.fetchList()
+  expect(store.currentCover).toBe('/music/cover/ECLIPSE_4a41e344.mp3?performanceId=nichika&v=12')
+  expect(store.currentSong?.coverUrl).toBe(store.currentCover)
+  expect(select('upload:alternate.mp3')).toEqual({ url: '/music/cover/alternate.mp3?v=2', filename: upload.filename, performanceId: undefined })
+  vi.mocked(getMusicList).mockResolvedValue({ success: true, music: [original, { ...upload, hasCover: false }] })
+  await store.fetchList()
+  expect(store.currentCover).toBe('')
+  expect(store.coverFor(original).filename).toBe(upload.filename)
+  expect(select().filename).toBe(original.filename)
+})
+
 async function sing() {
   usePetEnvStore().activePetType = 'live2d'
   let render!: () => void

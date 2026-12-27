@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Library } from 'lucide-vue-next'
 import { useMusicStore } from '@/stores/music'
 import { Card } from '@/components/ui/card'
@@ -92,12 +92,6 @@ const discSpinning = ref(false)
 const changingRecord = ref(false)
 let spinDelayTimer: ReturnType<typeof setTimeout> | null = null
 
-const coverUrl = computed(() =>
-  store.currentPerformance?.coverUrl ?? (store.currentSong?.hasCover
-    ? `${store.getCoverUrl(store.currentSong.filename)}?v=${store.currentSong.coverVersion || 0}`
-    : null),
-)
-
 watch(
   () => store.isPlaying,
   (playing) => {
@@ -143,7 +137,7 @@ onBeforeUnmount(() => {
               class="shared-record"
               :size="discSize"
               :spinning="discSpinning"
-              :cover-url="coverUrl"
+              :cover-url="store.currentCover"
               :track="store.currentStreamUrl"
               :direction="store.slideDirection"
               @changing="changingRecord = $event"

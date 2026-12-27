@@ -13,6 +13,7 @@ export interface MusicFile {
   hasCover?: boolean
   coverUrl?: string | null
   coverVersion?: number | null
+  performanceCoverVersions?: Record<string, number>
 }
 
 export interface MusicListResponse {
@@ -43,9 +44,15 @@ export function uploadMusic(file: File, title?: string, artist?: string, lyrics?
 }
 
 /** 为存量歌曲新增或替换封面（管理员） */
-export function uploadMusicCover(filename: string, cover: File) {
+export function uploadMusicCover(filename: string, cover: File, performanceId?: string) {
   const formData = new FormData()
-  formData.append('filename', filename)
+  // Old servers must reject a bundled override rather than edit the original.
+  if (performanceId !== undefined) {
+    formData.append('groupFilename', filename)
+    formData.append('performanceId', performanceId)
+  } else {
+    formData.append('filename', filename)
+  }
   formData.append('cover', cover)
   return api
     .post('/music/cover/upload', formData, {

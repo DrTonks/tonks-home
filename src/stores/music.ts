@@ -35,6 +35,9 @@ export const useMusicStore = defineStore('music', () => {
 
   // Keep the queue keyed by the uploaded original. Changing singers never
   // duplicates a track. Uploads use their own stream, lyrics and mouth track.
+  function uploadedCover(file: MusicFile) {
+    return file.hasCover ? getMusicCoverUrl(file.filename) + '?v=' + (file.coverVersion ?? 0) : undefined
+  }
   const versions = ref<MusicFile[]>([])
   const groups = computed(() => {
     const map = new Map<string, Performance[]>()
@@ -46,7 +49,7 @@ export const useMusicStore = defineStore('music', () => {
         id: 'upload:' + upload.filename, artist: upload.artist, upload,
         audioUrl: getMusicStreamUrl(upload.filename),
         isAiCover: upload.isAiCover === true,
-        coverUrl: upload.hasCover ? getMusicCoverUrl(upload.filename) + '?v=' + (upload.coverVersion ?? 0) : undefined,
+        coverUrl: uploadedCover(upload),
       })
       map.set(key, group)
     }
@@ -95,15 +98,32 @@ export const useMusicStore = defineStore('music', () => {
       artist: take.artist,
       durationSeconds: performanceDuration(take),
       isAiCover: take.isAiCover,
-      hasCover: true,
-      coverUrl: take.coverUrl,
+      hasCover: !!currentCover.value,
+      coverUrl: currentCover.value,
       hasLipSync: true,
       lipSyncVersion: take.mouthUrl,
     }
   })
 
-  const currentCover = computed(() => currentPerformance.value?.coverUrl ?? (currentSong.value?.hasCover
-    ? getMusicCoverUrl(currentSong.value.filename) + '?v=' + (currentSong.value.coverVersion ?? 0) : ''))
+  function coverFor(song: MusicFile) {
+    const take = performanceFor(song.filename)
+    if (!take || take.upload) {
+      const file = take?.upload ?? song
+      return { filename: file.filename, url: uploadedCover(file), performanceId: undefined }
+    }
+    // Bundled identifiers are scoped to one original, even when two versions
+    // share an artist and the same default artwork.
+    const filename = song.filename
+    const performanceId = take.id
+    const version = song.performanceCoverVersions?.[performanceId]
+    const url = typeof version === 'number'
+      ? getMusicCoverUrl(filename) + '?performanceId=' + encodeURIComponent(performanceId) + '&v=' + version
+      : take.coverUrl
+    return { filename, url, performanceId }
+  }
+  const currentCover = computed(() =>
+    originalSong.value ? coverFor(originalSong.value).url ?? '' : '',
+  )
   const currentAiCover = computed(() => currentPerformance.value?.isAiCover ??
     (!!currentSong.value && isUploadedAiCover(currentSong.value)))
 
@@ -320,8 +340,8 @@ export const useMusicStore = defineStore('music', () => {
     return res
   }
 
-  async function uploadCover(filename: string, cover: File) {
-    const res = await uploadMusicCover(filename, cover)
+  async function uploadCover(filename: string, cover: File, performanceId?: string) {
+    const res = await uploadMusicCover(filename, cover, performanceId)
     if (res.success) await fetchList(true, '封面上传成功，请刷新曲库。')
     return res
   }
@@ -384,10 +404,6 @@ export const useMusicStore = defineStore('music', () => {
     return getMusicStreamUrl(filename)
   }
 
-  function getCoverUrl(filename: string) {
-    return getMusicCoverUrl(filename)
-  }
-
   return {
     songs,
     currentIndex,
@@ -439,6 +455,6 @@ export const useMusicStore = defineStore('music', () => {
     wasPromoted,
     reorder,
     getStreamUrl,
-    getCoverUrl,
+    coverFor,
   }
 })

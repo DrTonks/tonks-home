@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, ref, useId, watch, type ComponentPublicInstance } from 'vue'
 import {
   Play,
   Pause,
@@ -36,12 +36,20 @@ function focusTitle(event: Event) {
   heading.value?.focus({ preventScroll: true })
 }
 const filter = ref('')
+const list = ref<HTMLElement>()
+async function showNewSong(filename: string) {
+  // A stale list can follow a successful upload. Keep the current search in that case.
+  if (!store.songs.some(song => song.filename === filename)) return
+  filter.value = ''
+  await nextTick()
+  const index = tracks.value.findIndex(({ song }) => song.filename === filename)
+  if (!list.value || index < 0) return
+  if (index === 0) list.value.scrollTop = 0
+  else list.value.querySelectorAll('li')[index]?.scrollIntoView({ block: 'nearest' })
+}
 const tracks = computed(() =>
   store.songs
-    .map((song, idx) => {
-      const take = store.performanceFor(song.filename)
-      return { song, idx, take, media: take?.upload ?? song }
-    })
+    .map((song, idx) => ({ song, idx, cover: store.coverFor(song) }))
     .filter(({ song }) =>
       [
         song.title,
@@ -76,7 +84,7 @@ function moveTrack(idx: number, dir: -1 | 1) {
   void store.reorder(order)
 }
 
-function pickCover(filename: string) {
+function pickCover(filename: string, performanceId?: string) {
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp'
@@ -90,7 +98,8 @@ function pickCover(filename: string) {
     coverUploadingFor.value = filename
     error.value = ''
     try {
-      await store.uploadCover(filename, file)
+      const result = await store.uploadCover(filename, file, performanceId)
+      if (!result.success) error.value = '封面上传失败，请稍后重试'
     } catch (cause) {
       console.warn('[music] cover upload failed', cause)
       error.value = '封面上传失败，请确认管理员登录状态后重试'
@@ -194,15 +203,14 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
               上传歌曲
             </Button>
           </div>
-          <div class="tracks">
-            <p
-              v-if="error"
-              class="mb-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
-              role="alert"
-            >
-              {{ error }}
-            </p>
-
+          <p
+            v-if="error"
+            class="mb-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+            role="alert"
+          >
+            {{ error }}
+          </p>
+          <div ref="list" class="tracks">
             <div
               v-if="store.loading"
               class="grid place-items-center gap-2 py-12 text-muted-foreground"
@@ -221,7 +229,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
             <p v-else-if="!tracks.length">没有匹配的歌曲</p>
             <ul v-else aria-label="歌曲列表">
               <li
-                v-for="{ song, idx, take, media } in tracks"
+                v-for="{ song, idx, cover: { url, filename, performanceId } } in tracks"
                 :key="song.filename"
                 :class="{ chosen: song.filename === store.originalSong?.filename }"
               >
@@ -236,22 +244,26 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                   v-if="admin.isLoggedIn"
                   type="button"
                   class="group relative grid h-12 w-12 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  :aria-label="
-                    media.hasCover ? `替换《${media.title}》的封面` : `为《${media.title}》上传封面`
-                  "
-                  :disabled="coverUploadingFor === media.filename"
-                  @click.stop="pickCover(media.filename)"
+                  :aria-label="url ? `替换《${song.title}》当前版本的封面` : `为《${song.title}》上传封面`"
+                  :title="url ? '替换当前版本封面' : '上传封面'"
+                  :disabled="!!coverUploadingFor"
+                  @click.stop="pickCover(filename, performanceId)"
                 >
                   <img
                     loading="lazy"
-                    v-if="media.hasCover"
-                    :src="`${store.getCoverUrl(media.filename)}?v=${media.coverVersion || 0}`"
+                    v-if="url"
+                    :src="url"
                     alt=""
-                    class="h-full w-full object-cover transition-opacity group-hover:opacity-70"
+                    class="h-full w-full object-cover transition-opacity group-hover:opacity-50 group-focus-visible:opacity-50"
                   />
-                  <ImagePlus v-else class="h-5 w-5" aria-hidden="true" />
+                  <ImagePlus
+                    v-if="coverUploadingFor !== filename"
+                    class="absolute h-5 w-5"
+                    :class="url && 'rounded bg-black/70 p-0.5 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'"
+                    aria-hidden="true"
+                  />
                   <LoaderCircle
-                    v-if="coverUploadingFor === media.filename"
+                    v-if="coverUploadingFor === filename"
                     class="absolute h-5 w-5 animate-spin text-primary"
                     aria-hidden="true"
                   />
@@ -263,8 +275,8 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                 >
                   <img
                     loading="lazy"
-                    v-if="take?.coverUrl || media.hasCover"
-                    :src="take?.coverUrl ?? `${store.getCoverUrl(media.filename)}?v=${media.coverVersion || 0}`"
+                    v-if="url"
+                    :src="url"
                     alt=""
                     class="h-full w-full object-cover"
                   />
@@ -385,7 +397,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
     </DialogContent>
   </Dialog>
 
-  <MusicUploadDialog v-model:open="showUpload" />
+  <MusicUploadDialog v-model:open="showUpload" @new-song="showNewSong" />
 </template>
 
 <style scoped>

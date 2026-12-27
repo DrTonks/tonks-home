@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 
 const open = defineModel<boolean>('open')
+const emit = defineEmits<{ newSong: [filename: string] }>()
 
 const store = useMusicStore()
 
@@ -74,6 +75,7 @@ function pickCover() {
     const file = input.files?.[0]
     if (!file) return
     if (file.size > 5 * 1024 * 1024) {
+      uploadCover.value = null
       coverError.value = '封面图片不能超过 5MB'
       return
     }
@@ -84,7 +86,7 @@ function pickCover() {
 }
 
 async function doUpload() {
-  if (!uploadFile.value || readingLyrics.value) return
+  if (!uploadFile.value || readingLyrics.value || coverError.value || isUploading.value) return
   uploadError.value = ''
   const parent = store.songs.find(s => s.filename === versionOf.value)
   if (parent) {
@@ -105,8 +107,10 @@ async function doUpload() {
       isAiCover.value,
       versionOf.value,
     )
-    if (result.success) open.value = false
-    else if (result.code === 'invalid lyrics') {
+    if (result.success) {
+      if (result.file?.filename && !result.file.versionOf && !parent) emit('newSong', result.file.filename)
+      open.value = false
+    } else if (result.code === 'invalid lyrics') {
       uploadError.value = '请检查歌词格式和起止时间，使用 2 MB 以内的 UTF-8 或带 BOM 的 UTF-16 文件，并至少保留一句歌词。'
     } else uploadError.value = '上传失败，请检查歌曲和歌手是否重复。'
   } catch {
@@ -198,7 +202,10 @@ async function doUpload() {
               {{ uploadCover ? uploadCover.name : '选择 JPG / PNG / WebP 图片' }}
             </span>
           </button>
-          <p v-if="coverError" class="text-xs text-destructive" role="alert">{{ coverError }}</p>
+          <p v-if="coverError" class="text-xs text-destructive" role="alert">
+            {{ coverError }}
+            <button type="button" class="underline" @click="coverError = ''">不传封面</button>
+          </p>
         </div>
       </div>
       <p v-if="uploadError" role="alert" class="text-sm text-destructive">{{ uploadError }}</p>
@@ -206,7 +213,7 @@ async function doUpload() {
         <DialogClose as-child>
           <Button variant="ghost">取消</Button>
         </DialogClose>
-        <Button :disabled="!uploadFile || readingLyrics || isUploading || (!!versionOf && !uploadArtist.trim())" @click="doUpload">
+        <Button :disabled="!uploadFile || !!coverError || readingLyrics || isUploading || (!!versionOf && !uploadArtist.trim())" @click="doUpload">
           {{ isUploading ? '上传中…' : '上传' }}
         </Button>
       </DialogFooter>
