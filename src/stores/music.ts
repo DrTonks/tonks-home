@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef, computed, watch } from 'vue'
 import { isDuetArtist, parseDuetLrc, type Duet } from '@/lib/duet'
 import { parseLRC, type LyricLine } from '@/lib/lrc'
+import { formatTime } from '@/lib/utils'
 import {
   getMusicList,
   getLyrics,
@@ -13,7 +14,7 @@ import {
   uploadMusicCover,
   type MusicFile,
 } from '@/api/music'
-import { performancesFor as bundled, type Performance } from '@/lib/performances'
+import { performancesFor as bundled, performanceDuration, isUploadedAiCover, type Performance } from '@/lib/performances'
 
 export type ShuffleMode = 'off' | 'on'
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -24,7 +25,10 @@ export const useMusicStore = defineStore('music', () => {
   const slideDirection = ref<1 | -1>(1)
   const isPlaying = ref(false)
   const currentTime = ref(0) // 播放进度（秒），由 MusicControls 同步 —— 供 LRC 歌词等复用
+  // Only decoded media can seek. List estimates are for display before playback.
   const duration = ref(0)
+  const phoneActive = ref(false)
+  const cancelResume = ref(false)
   const loading = ref(false)
   const shuffleMode = ref<ShuffleMode>('off')
   const repeatMode = ref<RepeatMode>('all')
@@ -89,12 +93,32 @@ export const useMusicStore = defineStore('music', () => {
     return {
       ...song,
       artist: take.artist,
+      durationSeconds: performanceDuration(take),
+      isAiCover: take.isAiCover,
       hasCover: true,
       coverUrl: take.coverUrl,
       hasLipSync: true,
       lipSyncVersion: take.mouthUrl,
     }
   })
+
+  const currentCover = computed(() => currentPerformance.value?.coverUrl ?? (currentSong.value?.hasCover
+    ? getMusicCoverUrl(currentSong.value.filename) + '?v=' + (currentSong.value.coverVersion ?? 0) : ''))
+  const currentAiCover = computed(() => currentPerformance.value?.isAiCover ??
+    (!!currentSong.value && isUploadedAiCover(currentSong.value)))
+
+  function displayedDuration(song: MusicFile | null = originalSong.value) {
+    if (!song) return 0
+    if (song.filename === originalSong.value?.filename && duration.value > 0) return duration.value
+    const take = performanceFor(song.filename)
+    const value = take ? performanceDuration(take) : song.durationSeconds
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+  }
+
+  function durationText(song?: MusicFile) {
+    const value = displayedDuration(song)
+    return value ? formatTime(value) : '--:--'
+  }
 
   // Only an actively played multi-artist take can invite the duo. Keep the
   // decoded score across pauses. Changing takes invalidates late responses.
@@ -258,6 +282,22 @@ export const useMusicStore = defineStore('music', () => {
     isPlaying.value = true
   }
 
+  // Both layouts operate on the same queue, including after a rotation.
+  const playMode = computed(() => {
+    if (repeatMode.value === 'one') return 'repeat-one'
+    return shuffleMode.value === 'on' ? 'shuffle' : 'repeat-all'
+  })
+  const playModeLabel = computed(() => ({
+    'repeat-all': '列表循环',
+    shuffle: '随机播放',
+    'repeat-one': '单曲循环',
+  })[playMode.value])
+  function cyclePlayMode() {
+    const current = playMode.value
+    shuffleMode.value = current === 'repeat-all' ? 'on' : 'off'
+    repeatMode.value = current === 'repeat-all' ? 'off' : current === 'shuffle' ? 'one' : 'all'
+  }
+
   function toggleShuffle() {
     shuffleMode.value = shuffleMode.value === 'off' ? 'on' : 'off'
   }
@@ -365,6 +405,11 @@ export const useMusicStore = defineStore('music', () => {
     duetFallback,
     nichikaSource,
     currentStreamUrl,
+    currentCover,
+    currentAiCover,
+    durationText,
+    phoneActive,
+    cancelResume,
     performancesFor,
     performanceFor,
     selectPerformance,
@@ -375,6 +420,9 @@ export const useMusicStore = defineStore('music', () => {
     loading,
     shuffleMode,
     repeatMode,
+    playMode,
+    playModeLabel,
+    cyclePlayMode,
     isEmpty,
     fetchList,
     play,

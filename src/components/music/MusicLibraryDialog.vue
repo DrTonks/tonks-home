@@ -158,7 +158,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                 :value="store.currentTime"
                 @input="emit('seek', Number(($event.target as HTMLInputElement).value))"
               />
-              <time>{{ time(store.duration) }}</time>
+              <time>{{ store.durationText() }}</time>
             </div>
           </div>
           <div class="keys">
@@ -285,6 +285,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                   </p>
                 </div>
 
+                <span class="track-time">{{ store.durationText(song) }}</span>
                 <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col">
                   <button
                     type="button"
@@ -704,6 +705,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
   .index input:focus { outline: 2px solid Highlight; }
 }
 .tracks {
+  container-type: inline-size;
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -716,6 +718,15 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
 .tracks::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--sub) 48%, transparent);
   border-radius: 8px;
+}
+.track-time {
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+@container (max-width: 460px) {
+  .track-time { display: none; }
 }
 .tracks li {
   position: relative;

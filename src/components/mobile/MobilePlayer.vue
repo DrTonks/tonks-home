@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { AudioLines, ListMusic, Pause, Play, RefreshCw, SkipBack, SkipForward, VolumeX } from 'lucide-vue-next'
+import { AudioLines, ListMusic, Pause, Play, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, VolumeX } from 'lucide-vue-next'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { formatTime } from '@/lib/utils'
 import { isUploadedAiCover } from '@/lib/performances'
@@ -11,10 +11,11 @@ defineProps<{ muted: boolean }>()
 const emit = defineEmits<{ seek: [seconds: number]; unmute: [] }>()
 const store = useMusicStore()
 const open = ref(false)
+const modeIcon = computed(() => ({
+  'repeat-all': Repeat, 'repeat-one': Repeat1, shuffle: Shuffle,
+})[store.playMode])
 const song = computed(() => store.currentSong)
-const ai = computed(() => store.currentPerformance?.isAiCover ?? (!!song.value && isUploadedAiCover(song.value)))
-const cover = computed(() => store.currentPerformance?.coverUrl ?? (song.value?.hasCover
-  ? store.getCoverUrl(song.value.filename) + '?v=' + (song.value.coverVersion || 0) : ''))
+const cover = computed(() => store.currentCover)
 const failedCover = ref('')
 const progress = computed(() => store.duration ? Math.min(100, 100 * store.currentTime / store.duration) : 0)
 
@@ -37,7 +38,7 @@ function seek(event: Event) {
       <div class="title">
         <b>{{ song?.title || (store.loading ? '加载曲库…' : '暂无歌曲') }}</b>
         <span v-if="store.playbackNotice" role="status">{{ store.playbackNotice }}</span>
-        <span v-else-if="song"><span>{{ song.artist }}</span><small v-if="ai">AI</small></span>
+        <span v-else-if="song"><span>{{ song.artist }}</span><small v-if="store.currentAiCover">AI</small></span>
       </div>
       <template v-if="song">
         <button aria-label="上一首" @click="store.prev"><SkipBack /></button>
@@ -57,23 +58,34 @@ function seek(event: Event) {
         <input type="range" min="0" :max="store.duration || 1" step="0.1" :value="store.currentTime"
           :disabled="!store.duration" aria-label="播放进度" :aria-valuetext="formatTime(store.currentTime)"
           :style="{ '--fill': progress + '%' }" @input="seek" />
-        <span>{{ formatTime(store.duration) }}</span>
+        <span>{{ store.durationText() }}</span>
+        <button v-if="song" class="mode" :class="{ changed: store.playMode !== 'repeat-all' }"
+          :aria-label="'播放模式 ' + store.playModeLabel" @click="store.cyclePlayMode">
+          <component :is="modeIcon" :size="18" />
+        </button>
         <DialogTrigger as-child>
           <button aria-label="播放列表" :disabled="!song"><ListMusic :size="19" /></button>
         </DialogTrigger>
       </div>
-      <DialogContent class="w-[92vw] max-w-md rounded-3xl p-5 gap-2">
-        <DialogTitle>播放列表</DialogTitle>
-        <DialogDescription>{{ store.songs.length }} 首歌曲</DialogDescription>
+      <DialogContent class="w-[94vw] max-w-md grid-cols-1 rounded-3xl px-4 pt-2 pb-4 gap-1">
+        <div class="playlist-head">
+          <DialogTitle>播放列表</DialogTitle>
+          <DialogDescription>{{ store.songs.length }} 首</DialogDescription>
+          <button type="button" :aria-label="'播放模式 ' + store.playModeLabel" @click="store.cyclePlayMode">
+            <component :is="modeIcon" :size="15" />
+            <span aria-live="polite">{{ store.playModeLabel }}</span>
+          </button>
+        </div>
         <ol class="playlist">
           <li v-for="(item,index) in store.songs" :key="item.filename" :class="{ active: store.currentIndex === index }">
-            <button type="button" :aria-current="store.currentIndex === index" @click="pick(index)">
+            <button class="pick" type="button" :aria-current="store.currentIndex === index" @click="pick(index)">
               <AudioLines v-if="store.currentIndex === index" :size="16" />
               <span v-else>{{ String(index+1).padStart(2,'0') }}</span>
               <b>{{ item.title }}</b>
               <span v-if="!store.performancesFor(item.filename).length">{{ item.artist }}{{ isUploadedAiCover(item) ? ' · AI' : '' }}</span>
             </button>
-            <SingerSwitch v-if="store.performancesFor(item.filename).length" :song="item" />
+            <SingerSwitch v-if="store.performancesFor(item.filename).length" :song="item" compact />
+            <span class="track-time">{{ store.durationText(item) }}</span>
           </li>
         </ol>
       </DialogContent>
@@ -107,26 +119,47 @@ img { width: 64%; aspect-ratio: 1; object-fit: cover; border-radius: 50%; }
   @keyframes spin-vinyl { to { transform: rotate(360deg); } }
 }
 .title { flex: 1; min-width: 0; margin: 0 2px 0 10px; }
-.title b, .title span span, .playlist button > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title b, .title span span, .pick > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title b { font-size: 16px; }
 .title > span { margin-top: 4px; gap: 4px; font-size: 12px; color: var(--secondary); }
 small { font-size: 10px; padding: 0 3px; border: 1px solid; border-radius: 4px; line-height: 1.28; }
-.scrubber { font: 12px/1 system-ui; font-variant-numeric: tabular-nums; color: var(--secondary); gap: 9px; }
+.scrubber { font: 12px/1 system-ui; font-variant-numeric: tabular-nums; color: var(--secondary); gap: 5px; }
 .scrubber button { color: var(--ink); }
+.scrubber .mode.changed { color: var(--accent); }
+.playlist-head { display: flex; align-items: center; gap: 7px; padding-right: 38px; }
+.playlist-head button { margin-left: auto; color: hsl(var(--primary)); font-size: 12px; gap: 5px; white-space: nowrap; }
 input {
   flex: 1; min-width: 0; height: 42px; appearance: none; accent-color: var(--play);
   background: linear-gradient(to right,var(--play) var(--fill),var(--stroke) var(--fill)) center/100% 4px no-repeat;
 }
 input::-webkit-slider-thumb { appearance: none; border-radius: 50%; width: 11px; height: 11px; background: var(--play); }
 .playlist { max-height: min(60dvh,540px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-li { padding-block: 4px; border-bottom: 1px solid hsl(var(--border)); }
+li {
+  display: flex; align-items: center; gap: 8px; position: relative;
+  padding-block: 4px; border-bottom: 1px solid hsl(var(--border));
+}
 li.active { color: hsl(var(--primary)); }
-li button { width: 100%; gap: 10px; text-align: left; }
-li button b { flex: 1; }
-li button span { font-size: 12px; color: hsl(var(--muted-foreground)); max-width: 42%; }
-li :deep(.singers) { margin-left: 25px; max-width: calc(100% - 25px); }
-li :deep(.singers button) { min-height: 36px; }
+.pick { flex: 1; min-width: 0; gap: 8px; text-align: left; font-size: 14px; }
+.pick::after { content: ''; position: absolute; inset: 0; }
+.pick > :first-child { flex: none; width: 17px; }
+.pick b { flex: 1; }
+.pick span, .track-time { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.pick span { max-width: 46%; }
+.track-time { flex: none; min-width: 4ch; font-variant-numeric: tabular-nums; text-align: right; }
+/* Keep the singer controls above the row hit area. Extra takes scroll inside the rail. */
+li :deep(.singers) {
+  position: relative; flex: none; max-width: 51%; font-size: 11px; scrollbar-width: none;
+}
+li :deep(.singers button) { min-height: 36px; min-width: 44px; padding-inline: 5px; gap: 3px; }
+li :deep(.singers button span) { overflow: hidden; text-overflow: ellipsis; }
+li :deep(.singers button small) { flex: none; }
+li :deep(.singers:has(button:nth-of-type(3)) button) { flex: none; max-width: 76%; }
 @media (max-width: 365px) {
+  .track-time { display: none; }
+  .pick { font-size: 13px; gap: 4px; }
+  .playlist-head { gap: 5px; }
+  .playlist-head :deep(h2) { font-size: 16px; }
+  li :deep(.singers button) { padding-inline: 4px; }
   .deck { padding-inline: 10px; }
   .title { margin-left: 6px; }
   .title b { font-size: 14px; }

@@ -5,9 +5,23 @@ import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/comp
 import { isUploadedAiCover } from '@/lib/performances'
 import { useMusicStore } from '@/stores/music'
 
-const props = defineProps<{ song: MusicFile; player?: boolean }>()
+const props = defineProps<{ song: MusicFile; player?: boolean; compact?: boolean }>()
 const music = useMusicStore()
 const selected = computed(() => music.performanceFor(props.song.filename))
+const takes = computed(() => music.performancesFor(props.song.filename))
+
+// When all versions share a duet partner, show who changes on the narrow
+// switch. The accessible labels and now-playing line keep both singers.
+const compactNames = computed(() => {
+  if (!props.compact || !takes.value.length) return undefined
+  const names = [props.song, ...takes.value].map(song =>
+    song.artist.split(/[,，]/).map(name => name.trim()).filter(Boolean))
+  if (!names.every(pair => pair.length === 2)) return undefined
+  const common = names[0].find(artist => names.every(pair => pair.includes(artist)))
+  if (!common) return undefined
+  const labels = names.map(pair => pair.find(artist => artist !== common))
+  return !labels.includes(undefined) && new Set(labels).size === labels.length ? labels : undefined
+})
 </script>
 
 <template>
@@ -18,16 +32,16 @@ const selected = computed(() => music.performanceFor(props.song.filename))
       :title="isUploadedAiCover(song) ? 'AI 翻唱' : undefined"
       :aria-label="`切换到${song.artist}${isUploadedAiCover(song) ? ' AI 翻唱' : '原唱'}`"
       @click.stop="music.selectPerformance(song.filename, undefined)"
-    >{{ song.artist || '原唱' }}<small v-if="!player && isUploadedAiCover(song)">AI</small></button>
+    ><span>{{ compactNames?.[0] || song.artist || '原唱' }}</span><small v-if="!player && isUploadedAiCover(song)">AI</small></button>
     <TooltipProvider>
-      <Tooltip v-for="take in music.performancesFor(song.filename)" :key="take.id" :disabled="!player || !take.isAiCover">
+      <Tooltip v-for="(take, index) in takes" :key="take.id" :disabled="!player || !take.isAiCover">
         <TooltipTrigger as-child>
           <button
             type="button"
             :aria-pressed="selected?.id === take.id"
             :aria-label="`切换到${take.artist}${take.isAiCover ? ' AI 翻唱' : ''}`"
             @click.stop="music.selectPerformance(song.filename, take.id)"
-          >{{ take.artist }}<small v-if="!player && take.isAiCover">AI</small></button>
+          ><span>{{ compactNames?.[index + 1] || take.artist }}</span><small v-if="!player && take.isAiCover">AI</small></button>
         </TooltipTrigger>
         <TooltipContent v-if="player && take.isAiCover" side="top" :side-offset="30">AI 翻唱</TooltipContent>
       </Tooltip>

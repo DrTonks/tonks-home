@@ -14,6 +14,7 @@ const browser = await chromium.launch({
 const issues = []
 const song = {
   filename: 'sample.wav',
+  durationSeconds: 55,
   title: '世界上的另一个我',
   artist: '阿肆, 郭采洁',
   hasLyrics: true,
@@ -23,6 +24,7 @@ const song = {
 const version = {
   ...song,
   filename: 'cover.wav',
+  durationSeconds: 53,
   versionOf: song.filename,
   artist: '七草日花, 阿肆',
   isAiCover: true,
@@ -179,6 +181,10 @@ async function check(
       ),
     )
     assert.equal(await page.locator('audio').evaluate((el) => el.volume), expectedVolume)
+    const duration = page.locator('.scrubber span').last()
+    assert.equal(await duration.textContent(), '0:55')
+    assert.equal(await page.locator('.scrubber input').isDisabled(), true)
+    assert.equal(await page.evaluate(() => navigator.mediaSession?.metadata ?? null), null)
     if (width > 960) {
       const bulletin = await page.locator('.bulletin').boundingBox()
       const deck = await page.locator('.deck').boundingBox()
@@ -194,6 +200,31 @@ async function check(
           document.querySelector('.app-footer').getBoundingClientRect().top,
       ),
     )
+    await button('播放列表').click()
+    const playlist = page.locator('.playlist')
+    await playlist.waitFor()
+    await page.waitForTimeout(260)
+    const rows = await playlist.locator('li').evaluateAll(items => items.map(item => {
+      const title = item.querySelector('b').getBoundingClientRect()
+      const singers = item.querySelector('.singers')?.getBoundingClientRect()
+      return {
+        height: item.offsetHeight, overflow: item.scrollWidth - item.clientWidth,
+        aligned: !singers || (singers.left >= title.right && singers.top < title.bottom && singers.bottom > title.top),
+      }
+    }))
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].height, rows[1].height)
+    assert.ok(rows.every(row => row.aligned && row.overflow <= 1))
+    assert.deepEqual(await playlist.locator('.singers button span').allTextContents(), ['郭采洁', '七草日花'])
+    await button('播放模式 列表循环').click()
+    await button('播放模式 随机播放').click()
+    await button('播放模式 单曲循环').waitFor()
+    await page.keyboard.press('Escape')
+    await playlist.waitFor({ state: 'detached' })
+    await button('播放模式 单曲循环').click()
+    await button('播放模式 列表循环').waitFor()
+    // A cover also ends in .wav because its path contains the song filename.
+    assert.deepEqual(requests.filter(path => music.some(track => path === '/music/' + track.filename)), [])
     if (interact) {
       await button('项目').click()
       assert.ok((await page.locator('.headline').getAttribute('href')).endsWith('/projects/'))
@@ -205,18 +236,32 @@ async function check(
       await page.waitForFunction(() => document.querySelector('audio').error)
       await button('播放').click()
       await page.waitForFunction(() => document.querySelector('audio').currentTime > 0.1)
+      assert.equal(await duration.textContent(), '0:50')
+      assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.artist), song.artist)
       // Media keys and lock-screen interruptions do not call store.togglePlay().
       await page.evaluate(() => document.querySelector('audio').pause())
       await button('播放').waitFor()
       await page.evaluate(() => document.querySelector('audio').play())
       await button('暂停').waitFor()
+      await button('播放模式 列表循环').click()
+      await button('播放模式 随机播放').click()
+      await page.evaluate(() => { document.querySelector('audio').currentTime = 49.9 })
+      await page.waitForFunction(() => {
+        const el = document.querySelector('audio')
+        return !el.paused && el.src.endsWith('sample.wav') && el.currentTime < 3
+      })
+      await button('播放模式 单曲循环').click()
       await page.locator('.scrubber input').fill('12')
       await button('播放列表').click()
+      assert.equal(await page.locator('.playlist .track-time').first().textContent(), '0:50')
+      assert.equal(await page.locator('.playlist .track-time').last().textContent(), '--:--')
       await page.getByRole('button', { name: /切换到七草日花/ }).click()
       await page.waitForFunction(() => {
         const el = document.querySelector('audio')
-        return el.src.endsWith('cover.wav') && !el.paused && el.currentTime >= 11
+        return el.src.endsWith('cover.wav') && !el.paused && el.currentTime >= 11 && el.readyState >= 2
       })
+      assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.artist), version.artist + ' · AI')
+      assert.equal(await duration.textContent(), '0:50')
       await page.keyboard.press('Escape')
       await page.waitForTimeout(350)
       await button('打开日记').click()

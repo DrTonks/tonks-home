@@ -16,6 +16,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import SingerSwitch from './SingerSwitch.vue'
+import { useMusicSession } from './useMusicSession'
 import MobilePlayer from '../mobile/MobilePlayer.vue'
 import { useMusicStore } from '@/stores/music'
 import { useAdminStore } from '@/stores/admin'
@@ -39,6 +40,7 @@ function moveTrack(idx: number, dir: -1 | 1) {
 const audio = ref<HTMLAudioElement | null>(null)
 const currentTime = ref(0)
 const duration = ref(0)
+const media = useMusicSession(audio, seekSeconds)
 const showList = ref(false)
 
 // 音量控制
@@ -117,26 +119,6 @@ function onVolumeTrackMouseDown(e: MouseEvent) {
   document.addEventListener('mouseup', cleanup)
 }
 
-// 播放模式：列表循环(默认) → 随机 → 单曲循环 → 列表循环 …
-type PlayMode = 'repeat-all' | 'shuffle' | 'repeat-one'
-const playMode = computed<PlayMode>(() => {
-  if (store.repeatMode === 'one') return 'repeat-one'
-  if (store.shuffleMode === 'on') return 'shuffle'
-  return 'repeat-all'
-})
-function cyclePlayMode() {
-  if (playMode.value === 'repeat-all') {
-    store.shuffleMode = 'on'
-    store.repeatMode = 'off'
-  } else if (playMode.value === 'shuffle') {
-    store.shuffleMode = 'off'
-    store.repeatMode = 'one'
-  } else {
-    store.shuffleMode = 'off'
-    store.repeatMode = 'all'
-  }
-}
-
 const progressPercent = computed(() =>
   duration.value > 0 ? (currentTime.value / duration.value) * 100 : 0,
 )
@@ -158,23 +140,25 @@ function showPlaybackNotice(message: string) {
 // Lock-screen controls and OS interruptions can change playback without
 // touching the store. An old pause event can also arrive after a source swap.
 function syncNativePlayback() {
-  const element = audio.value
-  if (!element || element.ended || element.error || !store.currentStreamUrl ||
-      element.getAttribute('src') !== store.currentStreamUrl) return
+  const element = media.currentAudio()
+  if (!element || element.ended || element.error) return
+  if (!element.paused && store.phoneActive) element.pause()
   const playing = !element.paused
   if (store.isPlaying !== playing) store.isPlaying = playing
+  media.syncState()
 }
 
 function onMediaError() {
   const filename = store.currentSong?.filename
-  const element = audio.value
-  if (!element || !filename || element.getAttribute('src') !== store.currentStreamUrl) return
+  const element = media.currentAudio()
+  if (!element || !filename) return
   if (store.currentPerformance) {
     // A failed decoder can report zero before the original stream is restored.
     pendingSeek ??= currentTime.value
     showPlaybackNotice('该版本暂时无法播放，已切回原版')
     store.selectPerformance(store.originalSong?.filename ?? filename, undefined)
   } else {
+    media.clear()
     store.isPlaying = false
     showPlaybackNotice('歌曲加载失败，请稍后重试')
   }
@@ -199,8 +183,8 @@ onMounted(() => {
         } else {
           pendingSeek = undefined
           setClock(0)
-          duration.value = store.duration = 0
         }
+        duration.value = store.duration = 0
         if (!sameSong || store.currentPerformance) showPlaybackNotice('')
         element.preload = sameSong ? 'metadata' : 'none'
         if (src) element.src = src
@@ -229,13 +213,15 @@ onMounted(() => {
 })
 
 function onTimeUpdate() {
-  const element = audio.value
+  const element = media.currentAudio()
   if (element?.readyState && pendingSeek === undefined && !element.error) setClock(element.currentTime)
 }
 function onLoadedMetadata() {
-  const element = audio.value
-  if (!element?.readyState) return
-  duration.value = store.duration = element.duration
+  const element = media.currentAudio()
+  if (!element?.readyState || element.error) return
+  const seconds = element.duration
+  duration.value = store.duration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  if (!duration.value) return
   // Some browsers ignore currentTime until metadata is ready. A newer scrub
   // (or another switch) supersedes the first request while the file is loading.
   if (pendingSeek !== undefined) {
@@ -244,9 +230,11 @@ function onLoadedMetadata() {
     if (Math.abs(element.currentTime - target) > 0.05) element.currentTime = target
     setClock(target)
   }
+  media.syncPosition()
 }
 function onEnded() {
-  if (pendingSeek !== undefined || !audio.value?.readyState) return
+  if (pendingSeek !== undefined || !audio.value?.readyState || !media.currentAudio()) return
+  media.syncState()
   // With only one track, next() leaves the source unchanged. Replay it
   // explicitly so the guest can't keep singing over a stopped player.
   const single = store.songs.length === 1 && (store.repeatMode === 'all' || store.shuffleMode === 'on')
@@ -329,6 +317,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
         type="range"
         min="0"
         :max="duration || 0"
+        :disabled="!duration"
         :value="currentTime"
         step="0.1"
         class="w-full h-1 appearance-none rounded-full cursor-pointer
@@ -345,7 +334,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
       />
       <div class="flex justify-between text-[10px] text-muted-foreground/70 tabular-nums">
         <span>{{ formatTime(currentTime) }}</span>
-        <span>{{ formatTime(duration) }}</span>
+        <span>{{ store.durationText() }}</span>
       </div>
     </div>
 
@@ -428,12 +417,12 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
         variant="ghost"
         size="icon-sm"
         class="h-8 w-8 transition-colors"
-        :class="playMode !== 'repeat-all' ? 'text-primary' : 'text-muted-foreground'"
-        :aria-label="`播放模式: ${playMode === 'repeat-all' ? '列表循环' : playMode === 'shuffle' ? '随机' : '单曲循环'}`"
-        @click="cyclePlayMode"
+        :class="store.playMode !== 'repeat-all' ? 'text-primary' : 'text-muted-foreground'"
+        :aria-label="'播放模式 ' + store.playModeLabel"
+        @click="store.cyclePlayMode"
       >
-        <Repeat v-if="playMode === 'repeat-all'" class="h-3.5 w-3.5" />
-        <Shuffle v-else-if="playMode === 'shuffle'" class="h-3.5 w-3.5" />
+        <Repeat v-if="store.playMode === 'repeat-all'" class="h-3.5 w-3.5" />
+        <Shuffle v-else-if="store.playMode === 'shuffle'" class="h-3.5 w-3.5" />
         <Repeat1 v-else class="h-3.5 w-3.5" />
       </Button>
     </div>
@@ -480,6 +469,7 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
               <span v-if="store.performancesFor(song.filename).length" class="text-primary"> · 可换歌手</span>
             </p>
           </div>
+          <span class="shrink-0 text-[10px] tabular-nums text-muted-foreground">{{ store.durationText(song) }}</span>
           <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col -my-1">
             <button
               class="p-0.5 text-muted-foreground transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-30"
@@ -514,9 +504,12 @@ watch(() => store.isPlaying, (p) => { if (p) resumeCtx() })
     ref="audio"
     preload="none"
     @play="syncNativePlayback"
+    @playing="media.playing"
     @pause="syncNativePlayback"
     @timeupdate="onTimeUpdate"
-    @seeked="onTimeUpdate"
+    @seeked="onTimeUpdate(); media.syncPosition()"
+    @ratechange="media.syncPosition"
+    @durationchange="onLoadedMetadata"
     @loadedmetadata="onLoadedMetadata"
     @ended="onEnded"
     @error="onMediaError"

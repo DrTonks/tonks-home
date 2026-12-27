@@ -9,6 +9,7 @@ import { useSongGuest } from '../layout/pet/useSongGuest'
 import { useSpineSinging } from '../layout/pet/useSpineSinging'
 import { useSpeechBubble } from '../layout/pet/useSpeechBubble'
 import MusicControls from './MusicControls.vue'
+import type { useMusicSession } from './useMusicSession'
 
 vi.mock('@/api/music', async original => ({
   ...await original<typeof import('@/api/music')>(), getLyrics: vi.fn(), deleteMusic: vi.fn(), getMusicList: vi.fn(),
@@ -158,6 +159,7 @@ function mountPlayer() {
   })
   const { setupState } = vm.$ as unknown as { setupState: {
     audio: typeof audio
+    media: ReturnType<typeof useMusicSession>
     seek: (event: { target: { value: string } }) => void
     onTimeUpdate: () => void
     onLoadedMetadata: () => void
@@ -324,6 +326,89 @@ describe('switching performances on the current audio element', () => {
     return { player, audio, store, original, select, metadata }
   }
 
+  it('publishes only after playback and follows lock-screen commands, metadata and calls', async () => {
+    const actions = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      metadata: null as MediaMetadata | null,
+      playbackState: 'none' as MediaSessionPlaybackState,
+      setActionHandler(action: MediaSessionAction, fn: MediaSessionActionHandler | null) {
+        if (fn) actions.set(action, fn)
+        else actions.delete(action)
+      },
+      setPositionState: vi.fn(),
+    }
+    Object.assign(document, { baseURI: 'https://example.org/' })
+    vi.stubGlobal('navigator', { mediaSession: session })
+    vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value) } })
+    const { player, audio, store, metadata, select } = setup()
+    const run = (action: MediaSessionAction, args: Partial<MediaSessionActionDetails> = {}) =>
+      actions.get(action)!({ action, ...args })
+    expect(actions.size).toBe(0)
+    player.media.playing()
+    expect(session.metadata?.artist).toBe('Aimer')
+    expect(session.playbackState).toBe('playing')
+    run('seekto', { seekTime: 56 })
+    run('seekforward', { seekOffset: 7 })
+    run('seekbackward')
+    expect(store.currentTime).toBe(53)
+    run('seekto', { seekTime: 333 })
+    expect(store.currentTime).toBe(240)
+    expect(session.setPositionState).toHaveBeenLastCalledWith(expect.objectContaining({ position: 240 }))
+    run('pause')
+    await nextTick()
+    expect(store.isPlaying).toBe(false)
+    await select('nichika')
+    expect(store.duration).toBe(0)
+    expect(session.metadata?.artist).toBe('七草日花 · AI')
+    expect(session.metadata?.artwork[0]?.src).toContain('nichika-stage.jpg')
+    run('seekto', { seekTime: 6 })
+    expect(store.currentTime).toBe(240)
+    metadata(234)
+    expect(store.currentTime).toBe(234)
+    store.songs.push({ filename: 'other.mp3', title: 'Other', artist: 'B' })
+    store.phoneActive = true
+    run('play')
+    run('nexttrack')
+    run('seekto', { seekTime: 12 })
+    expect([store.currentIndex, store.currentTime, store.isPlaying]).toEqual([0, 234, false])
+    store.isPlaying = true // The call has taken focus while the audio element is still playing.
+    run('pause')
+    expect(store.cancelResume).toBe(true)
+    expect(store.isPlaying).toBe(false)
+    store.phoneActive = false
+    run('play')
+    expect(store.isPlaying).toBe(true)
+    run('nexttrack')
+    await nextTick()
+    expect(session.metadata?.title).toBe('Other')
+    run('previoustrack')
+    await nextTick()
+    expect(audio.src).toBe(store.currentStreamUrl)
+    expect(session.metadata?.title).toBe('Eclipse')
+    store.stop()
+    await nextTick()
+    expect(session.metadata).toBeNull()
+    expect(actions.size).toBe(0)
+    expect(session.playbackState).toBe('none')
+  })
+
+  it('isolates unsupported media actions and releases the rest on unmount', () => {
+    const session = {
+      setActionHandler: vi.fn((action: string) => {
+        if (action === 'nexttrack') throw new Error('not available')
+      }),
+      setPositionState() { throw new Error('unavailable') },
+    }
+    vi.stubGlobal('navigator', { mediaSession: session })
+    const { player } = setup()
+    player.media.playing()
+    expect(session.setActionHandler).toHaveBeenCalledWith('seekto', expect.any(Function))
+    unmount!()
+    unmount = undefined
+    expect(session.setActionHandler).toHaveBeenCalledWith('seekto', null)
+    expect(session.setActionHandler).not.toHaveBeenCalledWith('nexttrack', null)
+  })
+
   it('does not interrupt resident lyrics when switching to or reselecting the singing voice', async () => {
     const { audio, store, select, metadata } = setup()
     usePetEnvStore().activePetType = 'nichika'
@@ -355,7 +440,9 @@ describe('switching performances on the current audio element', () => {
     expect(audio.src).not.toBe(original)
     expect(audio.src).toBe(store.currentStreamUrl)
     expect(audio.preload).toBe('metadata')
-    expect([store.duration, store.currentTime]).toEqual([240, 52.75])
+    // Keep the exact seek target, but don't enable seeking against the previous recording's length.
+    expect([store.duration, store.currentTime]).toEqual([0, 52.75])
+    expect(store.durationText()).toBe('3:54')
     audio.currentTime = 0
     player.onTimeUpdate()
     expect(store.currentTime).toBe(52.75)

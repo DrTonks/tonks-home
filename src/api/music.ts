@@ -6,6 +6,7 @@ export interface MusicFile {
   artist: string
   versionOf?: string
   isAiCover?: boolean
+  durationSeconds?: number | null
   hasLyrics?: boolean
   hasLipSync?: boolean
   lipSyncVersion?: string | null

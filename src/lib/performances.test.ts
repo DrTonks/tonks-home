@@ -16,6 +16,22 @@ beforeEach(() => {
   useMusicStore().songs = [song, other]
 })
 
+it('estimates only the selected recording and lets real metadata take precedence', async () => {
+  const store = useMusicStore()
+  const upload = { ...other, versionOf: song.filename, durationSeconds: 88.4 }
+  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [song, upload] })
+  await store.fetchList()
+  expect(store.durationText()).toBe('--:--')
+  store.selectPerformance(song.filename, 'upload:' + upload.filename)
+  expect(store.durationText()).toBe('1:28')
+  expect(store.duration).toBe(0)
+  store.selectPerformance(song.filename, 'nichika')
+  expect(store.durationText()).toBe('3:54')
+  store.duration = 235.1
+  expect(store.durationText()).toBe('3:55')
+  expect(store.durationText({ ...other, durationSeconds: -1 })).toBe('--:--')
+})
+
 it('keeps recordings tied to the original including after reorder, never to a name or index', async () => {
   const store = useMusicStore()
   expect(store.firstAlternateTitle).toBe(song.title)
