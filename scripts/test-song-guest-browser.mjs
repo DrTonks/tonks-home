@@ -13,11 +13,15 @@ const browser = await chromium.launch({
   channel: 'msedge', headless: true, args: ['--enable-unsafe-swiftshader', '--mute-audio'],
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(45000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  const song = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Eclipse', artist: 'Aimer', hasLyrics: true }
+  const song = { filename: 'original.mp3', title: 'Eclipse', artist: 'Aimer', hasLyrics: true }
+  const cover = {
+    ...song, filename: 'alternate.mp3', artist: '七草日花', versionOf: song.filename, isAiCover: true,
+  }
   // The resident waits for a real audio signal. Supply a quiet tone instead
   // of depending on the private MP3 or a particular release's file hash.
   const rate = 8000
@@ -44,14 +48,14 @@ try {
       tomorrow: { date: '2026-12-25', text: '晴', code: 0, low: 8, high: 20 },
       cached_at: new Date().toISOString(),
     } })
-    if (url.pathname.endsWith('/music/list')) return route.fulfill({ json: { success: true, music: [song] } })
-    if (url.pathname === `/music/${song.filename}` || /^\/assets\/performances\/eclipse-nichika-[\da-f]+\.mp3$/.test(url.pathname)) {
+    if (url.pathname.endsWith('/music/list')) return route.fulfill({ json: { success: true, music: [song, cover] } })
+    if (url.pathname === `/music/${song.filename}` || url.pathname === `/music/${cover.filename}`) {
       return route.fulfill({ body: tone, contentType: 'audio/wav' })
     }
     if (url.pathname.includes('/music/lyrics/')) {
       return route.fulfill({ body: '[00:00.00]测试歌词\n[03:54.00]尾声', contentType: 'text/plain' })
     }
-    if (/^\/(api|community|music)\//.test(url.pathname)) {
+    if (/^\/(api|community|music|images)\//.test(url.pathname) || route.request().method() !== 'GET') {
       return route.fulfill({ json: { data: [], items: [], code: 0, music: [] } })
     }
     return route.continue()
@@ -82,6 +86,7 @@ try {
   }
   await main.waitFor()
   await singer.waitFor()
+  assert.equal(await page.locator('.singers.player button').count(), 2)
   await page.waitForTimeout(1600)
   // The invitation and the resident's first lyric must be visible together.
   const play = page.locator('[aria-label="播放/暂停"]').first()
@@ -94,6 +99,7 @@ try {
   assert.equal(await guest.locator('.lyric-main').count(), 0)
   await singer.click()
   await guest.locator('.lyric-main').waitFor()
+  assert.equal(new URL(await page.locator('audio').evaluate(el => el.src)).pathname, '/music/' + cover.filename)
   await page.waitForFunction(() => document.querySelectorAll('.lyric-main').length === 1)
   await original.click()
   await guest.waitFor({ state: 'detached' })

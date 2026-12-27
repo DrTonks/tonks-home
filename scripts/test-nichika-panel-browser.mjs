@@ -13,11 +13,15 @@ const browser = await chromium.launch({
   channel: 'msedge', headless: true, args: ['--enable-unsafe-swiftshader', '--mute-audio'],
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(45000)
   const errors = []
   page.on('pageerror', e => { console.error(e.message); errors.push(e.message) })
-  const song = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Eclipse', artist: 'Aimer', hasLyrics: true }
+  const song = { filename: 'original.mp3', title: 'Eclipse', artist: 'Aimer', hasLyrics: true }
+  const cover = {
+    ...song, filename: 'alternate.mp3', artist: '七草日花', versionOf: song.filename, isAiCover: true,
+  }
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.origin !== origin) return route.abort()
@@ -29,11 +33,11 @@ try {
       tomorrow: { date: '2026-12-25', text: '晴', code: 0, low: 8, high: 20 },
       cached_at: new Date().toISOString(),
     } })
-    if (url.pathname.endsWith('/music/list')) return route.fulfill({ json: { success: true, music: [song] } })
+    if (url.pathname.endsWith('/music/list')) return route.fulfill({ json: { success: true, music: [song, cover] } })
     if (url.pathname.includes('/music/lyrics/')) {
       return route.fulfill({ body: '[00:00.00]测试歌词\n[03:54.00]尾声', contentType: 'text/plain' })
     }
-    if (/^\/(api|community|music)\//.test(url.pathname)) {
+    if (/^\/(api|community|music|images)\//.test(url.pathname) || route.request().method() !== 'GET') {
       return route.fulfill({ json: { data: [], items: [], code: 0, music: [] } })
     }
     return route.continue()
@@ -63,6 +67,7 @@ try {
     }
     const panel = page.locator(name === 'community' ? '.qq-community-window' : '[data-pet-panel="' + name + '"]')
     await panel.waitFor()
+    if (name === 'records') assert.equal(await panel.locator('.singers button').count(), 2)
     await page.waitForTimeout(800)
     const start = await pet.boundingBox()
     const x = start.x + start.width / 2

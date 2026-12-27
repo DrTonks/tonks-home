@@ -10,13 +10,10 @@ assert.ok(['localhost', '127.0.0.1'].includes(new URL(origin).hostname))
 const policy = await readFile(new URL('../src/lib/welcomePolicy.ts', import.meta.url), 'utf8')
 const version = policy.match(/WELCOME_VERSION\s*=\s*['"]([^'"]+)/)?.[1]
 assert.ok(version)
-const bundled = JSON.parse(
-  await readFile(new URL('../src/lib/performance-catalogue.json', import.meta.url)),
-)
 const originalArt = await readFile(new URL('../public/assets/avatar.jpg', import.meta.url))
 const newArt = await readFile(new URL('../public/emojis/v1/laopu/think.jpg', import.meta.url))
 
-// Serve 30 seconds of silent mono PCM even when a bundled track is selected.
+// Serve 30 seconds of silent mono PCM for all versions.
 const wav = Buffer.alloc(44 + 8000 * 30, 128)
 wav.write('RIFF')
 wav.writeUInt32LE(wav.length - 8, 4)
@@ -31,14 +28,13 @@ wav.writeUInt16LE(8, 34)
 wav.write('data', 36)
 wav.writeUInt32LE(wav.length - 44, 40)
 
-async function check(admin, savedVersions = {}) {
+async function check(admin) {
   const eclipse = {
     filename: 'ECLIPSE_4a41e344.mp3',
     title: 'Eclipse',
     artist: 'Aimer',
     hasCover: true,
     coverVersion: 3,
-    performanceCoverVersions: { ...savedVersions },
   }
   const xiaoban = {
     filename: 'xiaoban_de7cfddb.mp3',
@@ -68,30 +64,34 @@ async function check(admin, savedVersions = {}) {
     artist: '乙',
     versionOf: fresh.filename,
   }
-  const eclipseTake = bundled[eclipse.filename][0]
-  const xiaobanTake = bundled[xiaoban.filename][0]
-  assert.equal(eclipseTake.id, xiaobanTake.id)
-  const bundledTarget = { groupFilename: eclipse.filename, performanceId: eclipseTake.id }
-  const bundledUrl =
-    '/music/cover/' +
-    encodeURIComponent(eclipse.filename) +
-    '?performanceId=' +
-    encodeURIComponent(eclipseTake.id) +
-    '&v=12'
+  function cover(song, filename) {
+    return {
+      ...song,
+      filename,
+      versionOf: song.filename,
+      artist: '七草日花',
+      isAiCover: true,
+      coverVersion: 11,
+    }
+  }
+  const eclipseTake = cover(eclipse, 'eclipse-nichika.mp3')
+  const xiaobanTake = cover(xiaoban, 'xiaoban-nichika.mp3')
   const archive = Array.from({ length: 14 }, (_, i) => ({
     filename: 'archive-' + i + '.mp3',
     title: '存档 ' + i,
     artist: '试音',
   }))
-  const music = [eclipse, xiaoban, duet, alternate, fresh, blank, ...archive]
+  const music = [eclipse, eclipseTake, xiaoban, xiaobanTake, duet, alternate, fresh, blank, ...archive]
   const uploads = []
   let rejectNextFileUpload = true
+  let rejectNextReplacement = true
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     colorScheme: admin ? 'dark' : 'light',
     serviceWorkers: 'block',
   })
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(45000)
   await page.route('**/*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -108,30 +108,44 @@ async function check(admin, savedVersions = {}) {
       music.unshift(file)
       return route.fulfill({ json: { success: true, file } })
     }
+    if (path === '/api/music/replace') {
+      assert.ok(admin)
+      assert.match(request.headers()['content-type'], /^multipart\/form-data;/)
+      const form = await new Response(request.postDataBuffer(), {
+        headers: request.headers(),
+      }).formData()
+      assert.equal(form.get('filename'), eclipseTake.filename)
+      assert.equal(form.get('groupFilename'), eclipse.filename)
+      assert.equal(form.get('file').size, wav.length)
+      assert.equal(form.get('lyrics').name, 'new.srt')
+      if (rejectNextReplacement) {
+        rejectNextReplacement = false
+        return route.fulfill({ json: { success: false, code: 'invalid audio' } })
+      }
+      const replaced = eclipseTake.filename
+      eclipseTake.filename = 'replacement.wav'
+      return route.fulfill({
+        json: { success: true, replaced, filename: eclipseTake.filename, music },
+      })
+    }
+    if (path === '/api/music/delete') {
+      assert.ok(admin)
+      assert.deepEqual(request.postDataJSON(), { filename: eclipseTake.filename, groupFilename: eclipse.filename })
+      const index = music.indexOf(eclipseTake)
+      assert.ok(index >= 0)
+      music.splice(index, 1)
+      return route.fulfill({ json: { success: true, deleted: eclipseTake.filename } })
+    }
     if (path === '/api/music/cover/upload') {
       const form = await new Response(request.postDataBuffer(), {
         headers: request.headers(),
       }).formData()
       if (!admin || request.method() !== 'POST' || !form.get('cover')?.size)
         return route.fulfill({ status: 400 })
-      if (form.has('groupFilename') || form.has('performanceId')) {
-        const groupFilename = form.get('groupFilename')
-        const performanceId = form.get('performanceId')
-        if (
-          form.has('filename') ||
-          groupFilename !== eclipse.filename ||
-          performanceId !== eclipseTake.id
-        )
-          return route.fulfill({ status: 400 })
-        uploads.push({ groupFilename, performanceId })
-        eclipse.performanceCoverVersions[performanceId] = 12
-        return route.fulfill({
-          json: { success: true, groupFilename, performanceId, coverVersion: 12 },
-        })
-      }
+      assert.ok(!form.has('groupFilename') && !form.has('performanceId'))
       const file = music.find((song) => song.filename === form.get('filename'))
       if (!file) return route.fulfill({ status: 400 })
-      if (rejectNextFileUpload) {
+      if (file === eclipse && rejectNextFileUpload) {
         rejectNextFileUpload = false
         return route.fulfill({ status: 200, json: { success: false } })
       }
@@ -141,19 +155,12 @@ async function check(admin, savedVersions = {}) {
       return route.fulfill({ json: { success: true } })
     }
     if (path.startsWith('/music/cover/')) {
-      if (url.searchParams.has('performanceId')) {
-        if (
-          path + url.search !== bundledUrl ||
-          eclipse.performanceCoverVersions[eclipseTake.id] !== 12
-        )
-          return route.fulfill({ status: 404 })
-        return route.fulfill({ contentType: 'image/jpeg', body: newArt })
-      }
+      assert.ok(!url.searchParams.has('performanceId'))
       const filename = decodeURIComponent(path.slice('/music/cover/'.length))
       const updated = uploads.some((upload) => upload.filename === filename)
       return route.fulfill({ contentType: 'image/jpeg', body: updated ? newArt : originalArt })
     }
-    if (path.endsWith('.mp3')) return route.fulfill({ contentType: 'audio/wav', body: wav })
+    if (/\.(mp3|wav)$/.test(path)) return route.fulfill({ contentType: 'audio/wav', body: wav })
     if (/^\/(api|community|music|images)\//.test(path) || request.method() !== 'GET')
       return route.fulfill({ json: { code: 0, data: [], music: [], items: [] } })
     return route.continue()
@@ -177,15 +184,11 @@ async function check(admin, savedVersions = {}) {
   const editor = (song) => row(song).getByRole('button', { name: /封面/ })
   const disc = page.locator('.record-room .record-window:not(.exchanging) .vinyl-label')
 
-  function coverUrl(song, take) {
-    if (take === eclipseTake && song.performanceCoverVersions[take.id]) return bundledUrl
-    return (
-      take.coverUrl ??
-      (take.hasCover ? '/music/cover/' + take.filename + '?v=' + (take.coverVersion ?? 0) : '')
-    )
+  function coverUrl(take) {
+    return take.hasCover ? '/music/cover/' + take.filename + '?v=' + (take.coverVersion ?? 0) : ''
   }
   async function verify(song, take) {
-    const url = coverUrl(song, take)
+    const url = coverUrl(take)
     const current = row(song)
     await page.locator('.record-room .screen').getByText(take.artist, { exact: false }).waitFor()
     assert.equal(await editor(song).count(), Number(admin), song.title + ' · ' + take.artist)
@@ -215,23 +218,20 @@ async function check(admin, savedVersions = {}) {
     const refreshed = page.waitForResponse(origin + '/api/music/list')
     await chooseFile(editor(song))
     await refreshed
-    assert.deepEqual(
-      uploads.at(-1),
-      take === eclipseTake ? bundledTarget : { filename: take.filename },
-    )
+    assert.deepEqual(uploads.at(-1), { filename: take.filename })
     await row(song)
-      .locator('img[src="' + coverUrl(song, take) + '"]')
+      .locator('img[src="' + coverUrl(take) + '"]')
       .waitFor()
     await verify(playing, selected)
   }
 
   await verify(eclipse, eclipse)
-  // Both bundled takes share an artist ID and a default image. Only Eclipse is overridden.
+  // Matching artists and titles never cause two recordings to share cover edits.
   await select(xiaoban, xiaobanTake)
   await select(eclipse, eclipseTake)
   if (admin) await upload(eclipse, eclipseTake)
-  assert.equal(await row(eclipse).locator('img').getAttribute('src'), bundledUrl)
-  assert.equal(await row(xiaoban).locator('img').getAttribute('src'), xiaobanTake.coverUrl)
+  assert.equal(await row(eclipse).locator('img').getAttribute('src'), coverUrl(eclipseTake))
+  assert.equal(await row(xiaoban).locator('img').getAttribute('src'), coverUrl(xiaobanTake))
   await select(eclipse, eclipse)
   assert.equal(
     await row(eclipse).locator('img').getAttribute('src'),
@@ -263,8 +263,8 @@ async function check(admin, savedVersions = {}) {
   if (admin) await upload(fresh, blank)
   await select(fresh, fresh)
   await select(eclipse, eclipseTake)
-  const fileTargets = [eclipse, alternate, duet, blank].map(({ filename }) => ({ filename }))
-  assert.deepEqual(uploads, admin ? [bundledTarget, ...fileTargets] : [])
+  const fileTargets = [eclipseTake, eclipse, alternate, duet, blank].map(({ filename }) => ({ filename }))
+  assert.deepEqual(uploads, admin ? fileTargets : [])
   if (admin) {
     // The new first song must be visible after a filtered, scrolled upload.
     const search = page.getByRole('searchbox', { name: '搜索歌曲、歌手' })
@@ -302,16 +302,68 @@ async function check(admin, savedVersions = {}) {
       ),
     )
     await verify(eclipse, eclipseTake)
+
+    // Replacing an active recording is independent from uploading a new song.
+    const replaceButton = row(eclipse).getByRole('button', { name: /替换.*的音频/ })
+    const deletion = row(eclipse).getByRole('button', { name: /删除.*的版本/ })
+    const editorDialog = page.locator('.record-delete')
+    const radio = (file) => editorDialog.locator('input[type="radio"][value="' + file.filename + '"]')
+    await replaceButton.click()
+    const confirm = editorDialog.getByRole('button', { name: '确认替换' })
+    assert.ok(await confirm.isDisabled())
+    await radio(eclipseTake).check()
+    assert.ok(await confirm.isDisabled())
+    const audioFile = { name: 'local.wav', buffer: wav, mimeType: 'audio/wav' }
+    await editorDialog.getByLabel('新音频').setInputFiles(audioFile)
+    assert.ok(await confirm.isEnabled())
+    await radio(eclipse).check()
+    assert.ok(await confirm.isDisabled(), 'changing target must clear attached files')
+    await radio(eclipseTake).check()
+    await editorDialog.getByLabel('新音频').setInputFiles(audioFile)
+    await editorDialog.getByLabel('新歌词').setInputFiles({
+      name: 'new.srt', buffer: Buffer.from('1\n00:00:01,000 --> 00:00:02,000\n测试\n'), mimeType: 'text/plain',
+    })
+    const previous = await audio.getAttribute('src')
+    await confirm.click()
+    await editorDialog.getByRole('alert').waitFor()
+    assert.equal(await audio.getAttribute('src'), previous)
+    await confirm.click()
+    await editorDialog.waitFor({ state: 'hidden' })
+    assert.equal(eclipseTake.filename, 'replacement.wav')
+    await page.locator('audio[src$="/music/replacement.wav"]').waitFor({ state: 'attached' })
+    await verify(eclipse, eclipseTake)
+    await deletion.click()
+    const remove = editorDialog.getByRole('button', { name: '确认删除' })
+    assert.ok(await remove.isDisabled())
+    await radio(eclipse).check()
+    await editorDialog.getByText(/接替主版本/).waitFor()
+    await radio(eclipseTake).check()
+    await remove.click()
+    await editorDialog.waitFor({ state: 'hidden' })
+    await verify(eclipse, eclipse)
+    assert.equal(await row(eclipse).locator('.singers').count(), 0)
+    assert.equal(await row(xiaoban).locator('.singers button').count(), 2)
+    await page.locator('.song-guest').waitFor({ state: 'detached' })
+    await deletion.click()
+    await editorDialog.getByText(/删除整首歌曲/).waitFor()
+    await editorDialog.getByRole('button', { name: '取消' }).click()
+    await editorDialog.waitFor({ state: 'hidden' })
+    await row(fresh).getByRole('button', { name: /播放《/ }).click()
+    await row(eclipse).getByRole('button', { name: /播放《/ }).click()
+    await verify(eclipse, eclipse)
+    await page.waitForTimeout(450)
+    assert.equal(await page.locator('.song-guest').count(), 0)
+  } else {
+    assert.equal(await tracks.getByRole('button', { name: /替换.*的音频|删除.*的版本/ }).count(), 0)
   }
   await page.close()
   console.log(admin ? 'Admin library covers passed' : 'Visitor library covers passed')
-  return eclipse.performanceCoverVersions
 }
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--mute-audio'] })
 try {
-  const savedVersions = await check(true)
-  await check(false, savedVersions)
+  await check(true)
+  await check(false)
 } finally {
   await browser.close()
 }
