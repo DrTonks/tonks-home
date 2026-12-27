@@ -5,12 +5,12 @@ import { usePriestessPhone } from './usePriestessPhone'
 
 const admin = reactive({ isLoggedIn: true, secret: 'local-test' })
 const versions = ref<string[]>([])
-const bundled = ref<string[]>([])
+const remasters = ref<string[]>([])
 const music = reactive({
   isPlaying: false, songs: [{ filename: 'song.mp3' }],
   performancesFor: () => [
     ...versions.value.map(filename => ({ upload: { filename } })),
-    ...bundled.value.map(id => ({ id })),
+    ...remasters.value.map(recordingId => ({ upload: { filename: recordingId + '-new.mp3', recordingId } })),
   ],
 })
 const env = reactive({ petModal: undefined as string | undefined, activePetType: 'static', isCollapsing: false, dialogActive: false, isQuestionActive: false, nichikaInteracting: false, nichikaOnStage: false })
@@ -50,7 +50,7 @@ beforeEach(() => {
   record = null
   focusedEditor.mockReset()
   versions.value = []
-  bundled.value = []
+  remasters.value = []
   admin.isLoggedIn = true
   admin.secret = 'local-test'
   env.nichikaInteracting = env.nichikaOnStage = false
@@ -251,12 +251,12 @@ it('leaves a denied grant alone, even after focus changes', async () => {
   expect(p.phone.value).toBeUndefined()
 })
 
-it.each(['uploaded', 'bundled'])('checks a new %s version when the main playlist is unchanged', async type => {
+it.each(['uploaded', 'remastered'])('checks a new %s version when the main playlist is unchanged', async type => {
   const p = await mount(false)
   await vi.advanceTimersByTimeAsync(15_000)
   expect(p.phone.value).toBeUndefined()
   if (type === 'uploaded') versions.value = ['alternate.mp3']
-  else bundled.value = ['nichika']
+  else remasters.value = ['nichika']
   await nextTick()
   await vi.advanceTimersByTimeAsync(12_000)
   expect(p.phone.value?.occasion).toBe('new_song')

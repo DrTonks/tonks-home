@@ -37,8 +37,9 @@ export function useSongGuest() {
     env.nichikaOnStage = false
   }
 
-  watch([() => music.originalSong?.filename, () => music.nichikaSource,
-    () => music.isPlaying, () => music.singerSelection, () => music.duet, () => music.duetPending],
+  const hasAlternate = computed(() => !!music.originalSong && music.hasNichikaVersion(music.originalSong.filename))
+  watch([() => music.originalSong?.recordingId ?? music.originalSong?.filename, () => music.nichikaSource,
+    () => music.isPlaying, () => music.singerSelection, () => music.duet, () => music.duetPending, hasAlternate],
   ([name, singer, playing, revision], [previous, previousSinger, wasPlaying, lastRevision, previousDuet]) => {
     const switched = name !== previous
     const picked = lastRevision !== undefined && revision !== lastRevision
@@ -53,7 +54,7 @@ export function useSongGuest() {
       env.nichikaOnStage = !!music.duet && playing
       return
     }
-    if (!name || (!singer && !music.performancesFor(name).some(take => take.artist.trim() === '七草日花'))) return leave()
+    if (!name || (!singer && !hasAlternate.value)) return leave()
 
     if (!singer) {
       // Deleting the playing duet also restores the original, without a manual pick.

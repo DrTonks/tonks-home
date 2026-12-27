@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, effectScope, nextTick, ref, shallowRef, ssrContextKey } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { deleteMusic, getLyrics, getMusicList, uploadMusic, uploadMusicCover, type MusicFile } from '@/api/music'
+import { replaceMusicAudio, deleteMusic, getLyrics, getMusicList, uploadMusic, uploadMusicCover, type MusicFile } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { usePetEnvStore } from '@/stores/petEnv'
 import { useLive2DSinging } from '../layout/pet/live2d/useLive2DSinging'
@@ -13,7 +13,7 @@ import type { useMusicSession } from './useMusicSession'
 
 vi.mock('@/api/music', async original => ({
   ...await original<typeof import('@/api/music')>(), getLyrics: vi.fn(), deleteMusic: vi.fn(), getMusicList: vi.fn(),
-  uploadMusic: vi.fn(), uploadMusicCover: vi.fn(),
+  uploadMusic: vi.fn(), uploadMusicCover: vi.fn(), replaceMusicAudio: vi.fn(),
 }))
 const media = { currentTime: 3, paused: false, ended: false, seeking: false, readyState: 4 }
 vi.mock('@/composables/useAudioAnalyzer', () => ({
@@ -87,16 +87,14 @@ it('uses the visible take for both covers and only edits the file that owns it',
     expect(store.currentCover).toBe(cover.url ?? '')
     return cover
   }
-  expect(select()).toEqual({ url: '/music/cover/ECLIPSE_4a41e344.mp3?v=1', filename: original.filename, performanceId: undefined })
-  const bundled = store.performancesFor(original.filename)[0]!
-  expect(bundled.coverUrl).toBeTruthy()
-  expect(select(bundled.id)).toEqual({ url: bundled.coverUrl, filename: original.filename, performanceId: bundled.id })
-  const withArt = { ...original, performanceCoverVersions: { [bundled.id]: 12 } }
-  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [withArt, upload] })
+  expect(select()).toEqual({ url: '/music/cover/ECLIPSE_4a41e344.mp3?v=1', filename: original.filename })
+  const take = store.performancesFor(original.filename)[0]!
+  expect(select(take.id)).toEqual({ url: take.coverUrl, filename: upload.filename })
+  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [original, { ...upload, coverVersion: 12 }] })
   await store.fetchList()
-  expect(store.currentCover).toBe('/music/cover/ECLIPSE_4a41e344.mp3?performanceId=nichika&v=12')
-  expect(store.currentSong?.coverUrl).toBe(store.currentCover)
-  expect(select('upload:alternate.mp3')).toEqual({ url: '/music/cover/alternate.mp3?v=2', filename: upload.filename, performanceId: undefined })
+  expect(store.currentCover).toBe('/music/cover/alternate.mp3?v=12')
+  await store.fetchList()
+  expect(select('upload:alternate.mp3')).toEqual({ url: '/music/cover/alternate.mp3?v=2', filename: upload.filename })
   vi.mocked(getMusicList).mockResolvedValue({ success: true, music: [original, { ...upload, hasCover: false }] })
   await store.fetchList()
   expect(store.currentCover).toBe('')
@@ -128,13 +126,14 @@ describe('Live2D as a listener', () => {
   it('withdraws the microphone and lyrics, then resumes even when the signal stays high', async () => {
     const filename = 'ECLIPSE_4a41e344.mp3'
     useMusicStore().songs[0]!.filename = filename
+    useMusicStore().versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, hasCover: true, lipSyncVersion: 'voice-1', durationSeconds: 234.81 }]
     usePetEnvStore().activePetType = 'live2d'
     const { greeting } = scope.run(useSongGuest)!
     const { singing, bubble, spawnNotes, store } = await sing()
     expect(greeting.value).toBeTruthy()
     expect(singing.isSinging.value).toBe(true)
     expect(bubble.original.value).toBe('First')
-    store.selectPerformance(filename, 'nichika')
+    store.selectPerformance(filename, 'upload:cover.mp3')
     await nextTick()
     expect(singing.isSinging.value).toBe(false)
     expect(bubble.visible.value).toBe(false)
@@ -156,7 +155,8 @@ describe('Live2D as a listener', () => {
     const filename = 'ECLIPSE_4a41e344.mp3'
     const music = useMusicStore()
     music.songs[0]!.filename = filename
-    music.selectPerformance(filename, 'nichika')
+    music.versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, hasCover: true, lipSyncVersion: 'voice-1', durationSeconds: 234.81 }]
+    music.selectPerformance(filename, 'upload:cover.mp3')
     const { singing, spawnNotes } = await sing()
     expect(singing.isSinging.value).toBe(false)
     expect(getLyrics).not.toHaveBeenCalled()
@@ -251,6 +251,97 @@ describe('deleting a recording without losing playback', () => {
     return { store, audio }
   }
 
+  it.each([group, b.filename, c.filename])('replaces only the target while playing %s', async choice => {
+    const { store, audio } = await setup(choice === group ? undefined : choice)
+    const file = new File(['new'], 'new.mp3')
+    const fresh = { ...b, filename: 'fresh.mp3' }
+    vi.mocked(replaceMusicAudio).mockResolvedValueOnce({
+      success: true, filename: fresh.filename, replaced: b.filename, music: [a, fresh, c, next],
+    })
+    await store.replaceAudio(b.filename, group, file)
+    await nextTick()
+    expect(store.currentSong?.filename).toBe(choice === b.filename ? fresh.filename : choice)
+    expect(store.isPlaying).toBe(true)
+    expect(audio.currentTime).toBe(34)
+    expect(audio.load).toHaveBeenCalledTimes(choice === b.filename ? 1 : 0)
+    const root = { ...a, filename: 'new-root.mp3' }
+    vi.mocked(replaceMusicAudio).mockResolvedValueOnce({
+      success: true, filename: root.filename, replaced: group,
+      music: [root, { ...fresh, versionOf: root.filename }, { ...c, versionOf: root.filename }, next],
+    })
+    await store.replaceAudio(group, group, file)
+    await nextTick()
+    expect(store.originalSong?.filename).toBe(root.filename)
+    expect(store.currentSong?.filename).toBe(choice === group ? root.filename : choice === b.filename ? fresh.filename : choice)
+    expect(audio.load).toHaveBeenCalledTimes(choice === c.filename ? 0 : 1)
+    expect(audio.currentTime).toBe(34)
+  })
+
+  it.each([
+    [group, b.filename], [group, group], [b.filename, b.filename],
+  ] as const)('follows an early list refresh replacing %s while playing %s', async (target, choice) => {
+    const store = useMusicStore()
+    const refresh = store.fetchList
+    list([next, a, b])
+    await refresh()
+    if (choice !== group) store.selectPerformance(group, 'upload:' + choice)
+    const { audio } = mountPlayer()
+    audio.currentTime = store.currentTime = 34
+
+    const root = target === group ? { ...a, filename: 'new.mp3', recordingId: group } : a
+    const take = target === group ? { ...b, versionOf: root.filename } : { ...b, filename: 'new.mp3', recordingId: b.filename }
+    const music = [next, root, take]
+    function check() {
+      expect(store.currentIndex).toBe(1)
+      expect(store.currentSong?.filename).toBe(choice === group ? root.filename : take.filename)
+      expect(store.isPlaying).toBe(true)
+      expect(audio.currentTime).toBe(34)
+      expect(audio.load).toHaveBeenCalledTimes(target === choice ? 1 : 0)
+    }
+    vi.mocked(replaceMusicAudio).mockImplementationOnce(async () => {
+      list(music)
+      await refresh()
+      await nextTick()
+      check()
+      return { success: true, filename: 'new.mp3', replaced: target, music }
+    })
+    await store.replaceAudio(target, group, new File(['new'], 'new.mp3'))
+    await nextTick()
+    check()
+  })
+
+  it('keeps the selected stream on a rejected audio replacement', async () => {
+    const { store, audio } = await setup(c.filename)
+    vi.mocked(replaceMusicAudio).mockResolvedValueOnce({ success: false, code: 'conflict' } as Awaited<ReturnType<typeof replaceMusicAudio>>)
+    await expect(store.replaceAudio(c.filename, group, new File([], 'new.mp3'))).rejects.toThrow('刷新')
+    expect(store.currentSong?.filename).toBe(c.filename)
+    expect(audio.load).not.toHaveBeenCalled()
+  })
+
+  it.each([group, b.filename, c.filename])('follows promotion before the delete response while playing %s', async choice => {
+    const refresh = useMusicStore().fetchList
+    const { store, audio } = await setup(choice === group ? undefined : choice)
+    const music = [next, promoted, { ...c, versionOf: b.filename }]
+    function check() {
+      expect(store.currentIndex).toBe(1)
+      expect(store.currentSong?.filename).toBe(choice === group ? b.filename : choice)
+      expect(store.isPlaying).toBe(true)
+      expect(audio.currentTime).toBe(34)
+      expect(audio.load).toHaveBeenCalledTimes(choice === group ? 1 : 0)
+    }
+    vi.mocked(deleteMusic).mockImplementationOnce(async () => {
+      list(music)
+      await refresh()
+      await nextTick()
+      check()
+      list(music)
+      return { success: true, promoted: b.filename }
+    })
+    await store.remove(group, group)
+    await nextTick()
+    check()
+  })
+
   it.each([group, b.filename, c.filename])('retains the clock after promoting B while playing %s', async choice => {
     const { store, audio } = await setup(choice === group ? undefined : choice)
     list([promoted, { ...c, versionOf: b.filename }, next])
@@ -337,6 +428,7 @@ describe('switching performances on the current audio element', () => {
   function setup() {
     const store = useMusicStore()
     store.songs[0] = { filename, artist: 'Aimer', title: 'Eclipse', hasLyrics: true }
+    store.versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, hasCover: true, lipSyncVersion: 'voice-1', durationSeconds: 234.81 }]
     const player = mountPlayer()
     const { audio } = player
     player.onLoadedMetadata()
@@ -386,10 +478,10 @@ describe('switching performances on the current audio element', () => {
     run('pause')
     await nextTick()
     expect(store.isPlaying).toBe(false)
-    await select('nichika')
+    await select('upload:cover.mp3')
     expect(store.duration).toBe(0)
     expect(session.metadata?.artist).toBe('七草日花 · AI')
-    expect(session.metadata?.artwork[0]?.src).toContain('nichika-stage.jpg')
+    expect(session.metadata?.artwork[0]?.src).toContain('/music/cover/cover.mp3')
     run('seekto', { seekTime: 6 })
     expect(store.currentTime).toBe(240)
     metadata(234)
@@ -438,7 +530,7 @@ describe('switching performances on the current audio element', () => {
     expect(session.setActionHandler).not.toHaveBeenCalledWith('nexttrack', null)
   })
 
-  it('does not interrupt resident lyrics when switching to or reselecting the singing voice', async () => {
+  it('loads the new recording’s own lyrics once and keeps them on reselect', async () => {
     const { audio, store, select, metadata } = setup()
     usePetEnvStore().activePetType = 'nichika'
     const { greeting } = scope.run(useSongGuest)!
@@ -446,18 +538,21 @@ describe('switching performances on the current audio element', () => {
     scope.run(() => useSpineSinging(bubble, () => false))
     await vi.advanceTimersByTimeAsync(7600)
     expect(bubble.original.value).toBe('First')
-    const line = bubble.revision.value
-    await select('nichika')
+    await select('upload:cover.mp3')
     metadata()
     expect(greeting.value).toBe('')
+    await nextTick()
+    const line = bubble.revision.value
+    expect(bubble.original.value).toBe('First')
     const picked = store.singerSelection
-    await select('nichika')
+    await select('upload:cover.mp3')
     expect(store.singerSelection).toBe(picked)
     expect(audio.load).toHaveBeenCalledOnce()
     expect(audio.currentTime).toBe(3)
     expect(greeting.value).toBe('')
     expect(bubble.revision.value).toBe(line)
-    expect(getLyrics).toHaveBeenCalledOnce()
+    expect(getLyrics).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(getLyrics).mock.calls[1]?.[0]).toBe('cover.mp3')
   })
 
   it('keeps exact native time and a paused player, including a newer scrub before metadata', async () => {
@@ -465,7 +560,7 @@ describe('switching performances on the current audio element', () => {
     store.isPlaying = false
     await nextTick()
     audio.currentTime = 52.75
-    await select('nichika')
+    await select('upload:cover.mp3')
     expect(audio.src).not.toBe(original)
     expect(audio.src).toBe(store.currentStreamUrl)
     expect(audio.preload).toBe('metadata')
@@ -491,14 +586,14 @@ describe('switching performances on the current audio element', () => {
     let fail!: (error: Error) => void
     audio.play.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
     audio.currentTime = 73.5
-    await select('nichika')
+    await select('upload:cover.mp3')
     audio.currentTime = 0
     await select()
-    await select('nichika')
+    await select('upload:cover.mp3')
     fail(new DOMException('Old load failed', 'NotSupportedError'))
     await nextTick()
     metadata()
-    expect(store.currentPerformance?.id).toBe('nichika')
+    expect(store.currentPerformance?.id).toBe('upload:cover.mp3')
     expect([store.currentTime, audio.currentTime]).toEqual([73.5, 73.5])
     expect(store.isPlaying).toBe(true)
     expect(audio.play).toHaveBeenCalledTimes(3)
@@ -508,7 +603,7 @@ describe('switching performances on the current audio element', () => {
   it('restores the original once on error, preserving time and showing brief feedback', async () => {
     const { store, audio, player, original, select, metadata } = setup()
     audio.currentTime = 38
-    await select('nichika')
+    await select('upload:cover.mp3')
     audio.currentTime = 0
     player.onMediaError()
     await nextTick()
@@ -528,16 +623,16 @@ describe('switching performances on the current audio element', () => {
   it('does not confuse autoplay policy with a failed stream', async () => {
     const { store, audio, select } = setup()
     audio.play.mockRejectedValueOnce(new DOMException('User gesture required', 'NotAllowedError'))
-    await select('nichika')
+    await select('upload:cover.mp3')
     await nextTick()
     expect(store.isPlaying).toBe(false)
-    expect(store.currentPerformance?.id).toBe('nichika')
+    expect(store.currentPerformance?.id).toBe('upload:cover.mp3')
     expect(store.playbackNotice).toBe('')
   })
 
   it('actually restarts a one-track list and stops if a replay fails', async () => {
     const { store, audio, player, select, metadata } = setup()
-    await select('nichika')
+    await select('upload:cover.mp3')
     metadata()
     audio.currentTime = 240
     audio.play.mockClear()
@@ -554,7 +649,7 @@ describe('switching performances on the current audio element', () => {
   it('drops pending progress on another song and leaves it alone on a reorder', async () => {
     const { store, audio, select, metadata } = setup()
     store.songs.push({ filename: 'other.mp3', title: 'Other', artist: 'Other' })
-    await select('nichika')
+    await select('upload:cover.mp3')
     store.songs.reverse()
     store.currentIndex = 1
     await nextTick()

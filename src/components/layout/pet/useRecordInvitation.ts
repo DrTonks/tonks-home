@@ -53,12 +53,16 @@ export function useRecordInvitation({ music, bubble, panel, busy }: {
     const observer = new MutationObserver(() => { if (!open()) cancel() })
     observer.observe(room, { attributeFilter: ['data-pet-panel', 'data-state'] })
     const stop = watch(blocked, cancel, { once: true })
+    const stopTitle = watch(() => music.firstAlternateTitle, () => {
+      if (own !== undefined) cancel()
+    })
     window.addEventListener('blur', cancel)
     document.addEventListener('visibilitychange', cancel)
     room.addEventListener('input', cancel)
     cleanup(() => {
       cancel()
       stop()
+      stopTitle()
       observer.disconnect()
       window.removeEventListener('blur', cancel)
       document.removeEventListener('visibilitychange', cancel)

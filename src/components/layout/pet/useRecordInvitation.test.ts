@@ -152,3 +152,15 @@ it.each([true, false])('drops only the invitation on return (newer speech %s)', 
     expect(hide).toHaveBeenCalledTimes(newer ? 0 : 1)
   } finally { scope.stop() }
 })
+
+it('withdraws a library invitation when its recording is removed', async () => {
+  const { open, scope, visible, music } = mount()
+  try {
+    await open()
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(visible.value).toBe(true)
+    music.firstAlternateTitle = undefined
+    await nextTick()
+    expect(visible.value).toBe(false)
+  } finally { scope.stop() }
+})

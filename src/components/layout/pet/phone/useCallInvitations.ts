@@ -25,10 +25,9 @@ export function useCallInvitations(options: {
   const credentials = () => options.enabled() && admin.isLoggedIn ? admin.secret : ''
   const occupied = computed(() => music.isPlaying || options.busy())
   const recordings = computed(() => ({
-    songs: music.songs.map(s => s.filename),
+    songs: music.songs.map(s => s.recordingId ?? s.filename),
     versions: music.songs.flatMap(s => music.performancesFor(s.filename)
-      // A remaster of a bundled singer may replace the URL without adding a take.
-      .map(take => take.upload?.filename ?? `bundled:${s.filename}:${take.id}`)),
+      .map(take => take.upload.recordingId ?? take.upload.filename)),
   }))
   let calendar: typeof import('./occasions') | undefined
   let tried = ''

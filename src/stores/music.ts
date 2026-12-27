@@ -8,13 +8,14 @@ import {
   getLyrics,
   uploadMusic,
   deleteMusic,
+  replaceMusicAudio,
   reorderMusic,
   getMusicStreamUrl,
   getMusicCoverUrl,
   uploadMusicCover,
   type MusicFile,
 } from '@/api/music'
-import { performancesFor as bundled, performanceDuration, isUploadedAiCover, type Performance } from '@/lib/performances'
+import { isUploadedAiCover, type Performance } from '@/lib/performances'
 
 export type ShuffleMode = 'off' | 'on'
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -44,7 +45,7 @@ export const useMusicStore = defineStore('music', () => {
     for (const upload of versions.value) {
       const key = upload.versionOf
       if (!key) continue
-      const group = map.get(key) ?? [...bundled(key)]
+      const group = map.get(key) ?? []
       group.push({
         id: 'upload:' + upload.filename, artist: upload.artist, upload,
         audioUrl: getMusicStreamUrl(upload.filename),
@@ -56,7 +57,7 @@ export const useMusicStore = defineStore('music', () => {
     return map
   })
   function performancesFor(filename: string): readonly Performance[] {
-    return groups.value.get(filename) ?? bundled(filename)
+    return groups.value.get(filename) ?? []
   }
   const choices = ref(new Map<string, string>())
   // Re-selecting a paused singer should also invite them back after a timeout.
@@ -73,8 +74,12 @@ export const useMusicStore = defineStore('music', () => {
     return id ? performancesFor(filename).find(item => item.id === id) : undefined
   }
 
+  function hasNichikaVersion(filename: string) {
+    return performancesFor(filename).some(t => t.artist.trim() === '七草日花')
+  }
   const firstAlternateTitle = computed(() =>
-    songs.value.find(song => performancesFor(song.filename).some(t => t.artist.trim() === '七草日花') && performanceFor(song.filename)?.artist.trim() !== '七草日花')?.title,
+    songs.value.find(song => hasNichikaVersion(song.filename) &&
+      performanceFor(song.filename)?.artist.trim() !== '七草日花')?.title,
   )
   const currentPerformance = computed(() =>
     originalSong.value ? performanceFor(originalSong.value.filename) : undefined,
@@ -88,38 +93,11 @@ export const useMusicStore = defineStore('music', () => {
     currentPerformance.value?.audioUrl ??
       (originalSong.value ? getMusicStreamUrl(originalSong.value.filename) : ''),
   )
-  const currentSong = computed<MusicFile | null>(() => {
-    const song = originalSong.value
-    const take = currentPerformance.value
-    if (!song || !take) return song
-    if (take.upload) return take.upload
-    return {
-      ...song,
-      artist: take.artist,
-      durationSeconds: performanceDuration(take),
-      isAiCover: take.isAiCover,
-      hasCover: !!currentCover.value,
-      coverUrl: currentCover.value,
-      hasLipSync: true,
-      lipSyncVersion: take.mouthUrl,
-    }
-  })
+  const currentSong = computed(() => currentPerformance.value?.upload ?? originalSong.value)
 
   function coverFor(song: MusicFile) {
-    const take = performanceFor(song.filename)
-    if (!take || take.upload) {
-      const file = take?.upload ?? song
-      return { filename: file.filename, url: uploadedCover(file), performanceId: undefined }
-    }
-    // Bundled identifiers are scoped to one original, even when two versions
-    // share an artist and the same default artwork.
-    const filename = song.filename
-    const performanceId = take.id
-    const version = song.performanceCoverVersions?.[performanceId]
-    const url = typeof version === 'number'
-      ? getMusicCoverUrl(filename) + '?performanceId=' + encodeURIComponent(performanceId) + '&v=' + version
-      : take.coverUrl
-    return { filename, url, performanceId }
+    const file = performanceFor(song.filename)?.upload ?? song
+    return { filename: file.filename, url: uploadedCover(file) }
   }
   const currentCover = computed(() =>
     originalSong.value ? coverFor(originalSong.value).url ?? '' : '',
@@ -131,7 +109,7 @@ export const useMusicStore = defineStore('music', () => {
     if (!song) return 0
     if (song.filename === originalSong.value?.filename && duration.value > 0) return duration.value
     const take = performanceFor(song.filename)
-    const value = take ? performanceDuration(take) : song.durationSeconds
+    const value = (take?.upload ?? song).durationSeconds
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
   }
 
@@ -218,36 +196,59 @@ export const useMusicStore = defineStore('music', () => {
     }, 5000)
   }
 
+  function applyList(music: MusicFile[], renamed = promotion) {
+    // A GET can see a replacement before the POST returns. Resolve both the
+    // group and its selected take by recording ID against the old live list.
+    const byRecording = new Map(music.map(song => [song.recordingId ?? song.filename, song]))
+    function updated(song: MusicFile) {
+      return byRecording.get(song.recordingId ?? song.filename) ??
+        (renamed?.from === song.filename ? music.find(item => item.filename === renamed.to) : undefined)
+    }
+    function updatedGroup(song: MusicFile) {
+      const original = updated(song)
+      if (original) return original
+      // A refresh can see a promotion before the delete response. A surviving
+      // take identifies the new group even if another admin added its new head.
+      for (const { upload } of performancesFor(song.filename)) {
+        const survivor = updated(upload)
+        if (!survivor) continue
+        if (!survivor.versionOf) return survivor
+        return music.find(item => item.filename === survivor.versionOf && !item.versionOf)
+      }
+    }
+    const current = originalSong.value
+    const active = current && updatedGroup(current)
+    if (current && active && current.filename !== active.filename) {
+      promotion = { from: current.filename, to: active.filename }
+    }
+    const selected = new Map<string, string>()
+    for (const song of songs.value) {
+      const choice = performanceFor(song.filename)
+      if (!choice) continue
+      const group = updatedGroup(song)
+      const take = updated(choice.upload)
+      if (group && take?.versionOf === group.filename) selected.set(group.filename, 'upload:' + take.filename)
+    }
+    choices.value = selected
+    versions.value = music.filter(song => song.versionOf)
+    songs.value = music.filter(song => !song.versionOf)
+    if (current) {
+      currentIndex.value = songs.value.findIndex(song => song.filename === active?.filename)
+      if (currentIndex.value < 0) isPlaying.value = false
+    }
+    // 首次加载: 选第一首
+    if (songs.value.length > 0 && currentIndex.value < 0) {
+      currentIndex.value = 0
+    }
+  }
+
   async function fetchList(quiet = false, failureNotice?: string) {
     const request = ++listRequest
     loading.value = !quiet
     try {
       const res = await getMusicList()
       if (request === listRequest && res.success) {
-        let prevFilename = originalSong.value?.filename
-        versions.value = res.music.filter(song => song.versionOf)
-        songs.value = res.music.filter(song => !song.versionOf)
-        // A different admin may have uploaded the promoted take since our
-        // last listing. Resolve the live selection when this response arrives.
-        if (promotion) {
-          const { from, to } = promotion
-          if (prevFilename === from) prevFilename = to
-          const choice = choices.value.get(from)
-          if (choice && choice !== 'upload:' + to) choices.value.set(to, choice)
-        }
-        for (const name of choices.value.keys()) {
-          if (!songs.value.some(song => song.filename === name) || !performanceFor(name)) choices.value.delete(name)
-        }
-        if (prevFilename && !songs.value.some((s) => s.filename === prevFilename)) {
-          currentIndex.value = -1
-          isPlaying.value = false
-        } else if (prevFilename) {
-          currentIndex.value = songs.value.findIndex((s) => s.filename === prevFilename)
-        }
-        // 首次加载: 选第一首
-        if (songs.value.length > 0 && currentIndex.value < 0) {
-          currentIndex.value = 0
-        }
+        applyList(res.music)
       } else if (request === listRequest && failureNotice) showRefreshNotice(failureNotice)
     } catch (cause) {
       if (!failureNotice) throw cause
@@ -340,8 +341,8 @@ export const useMusicStore = defineStore('music', () => {
     return res
   }
 
-  async function uploadCover(filename: string, cover: File, performanceId?: string) {
-    const res = await uploadMusicCover(filename, cover, performanceId)
+  async function uploadCover(filename: string, cover: File) {
+    const res = await uploadMusicCover(filename, cover)
     if (res.success) await fetchList(true, '封面上传成功，请刷新曲库。')
     return res
   }
@@ -350,12 +351,41 @@ export const useMusicStore = defineStore('music', () => {
     return promotion?.from === from && promotion?.to === to
   }
 
+  function verifyTarget(filename: string, group: string) {
+    if (!songs.value.some(s => s.filename === group) ||
+        (filename !== group && !performancesFor(group).some(t => t.upload.filename === filename))) {
+      throw new Error('版本列表已变化，请刷新后再试。')
+    }
+  }
+
+  async function replaceAudio(filename: string, group: string, file: File, lyrics?: File | null) {
+    verifyTarget(filename, group)
+    const res = await replaceMusicAudio(filename, group, file, lyrics)
+    if (!res.success) {
+      const errors: Record<string, string> = {
+        'not authorized': '请重新登录管理员账号。',
+        conflict: '版本列表已变化，请刷新后再试。',
+        'invalid audio': '音频损坏或格式不受支持，已保留原版本。',
+        'invalid lyrics': '歌词无法解析，已保留原版本。',
+      }
+      throw new Error(errors[res.code ?? ''] ?? '未能确认替换结果，请刷新曲库。')
+    }
+    if (res.replaced !== filename || !res.filename || !Array.isArray(res.music)) {
+      throw new Error('未能确认替换结果，请刷新曲库。')
+    }
+    // Swapping the group key also re-parents every alternate. Reconcile in
+    // one tick so a selected sibling never briefly plays the original.
+    ++listRequest
+    loading.value = false
+    applyList(res.music, { from: filename, to: res.filename })
+    return res
+  }
+
   async function remove(filename: string, groupFilename?: string) {
     const group = groupFilename ?? filename
-    const takes = performancesFor(group)
-    if (!songs.value.some(s => s.filename === group) || !!groupFilename !== !!takes.length ||
-        (filename === group ? bundled(group).length > 0 : !takes.some(t => t.upload?.filename === filename))) {
-      throw new Error('版本列表已变化或该版本为内置资源，请重新选择。')
+    verifyTarget(filename, group)
+    if (!!groupFilename !== !!performancesFor(group).length) {
+      throw new Error('版本列表已变化，请刷新后再试。')
     }
     const res = await deleteMusic(filename, groupFilename)
     if (!res.success) {
@@ -406,6 +436,9 @@ export const useMusicStore = defineStore('music', () => {
 
   return {
     songs,
+    versions,
+    hasNichikaVersion,
+    replaceAudio,
     currentIndex,
     slideDirection,
     currentSong,

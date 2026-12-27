@@ -27,6 +27,7 @@ function mount() {
     { filename, title: 'Eclipse', artist: 'Aimer' },
     { filename: 'another.mp3', title: 'Eclipse', artist: 'Aimer' },
   ]
+  store.versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, hasCover: true, lipSyncVersion: 'voice-1' }]
   store.currentIndex = 0
   const { guest, greeting } = scope.run(useSongGuest)!
   return { store, env, guest, greeting }
@@ -55,6 +56,27 @@ it('only offers a registered original once and keeps the original audio & reside
   expect(guest.value).toBe(false)
 })
 
+it.each(['expired', 'dismissed'])('keeps an offer closed (%s) when replacing the original audio', async state => {
+  const { store, guest, greeting } = mount()
+  store.play(0)
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  if (state === 'expired') vi.advanceTimersByTime(7600)
+  else store.selectPerformance(filename, undefined)
+  await nextTick()
+  expect(guest.value).toBe(false)
+  store.songs[0] = { ...store.songs[0]!, filename: 'new.mp3', recordingId: filename }
+  store.versions[0]!.versionOf = 'new.mp3'
+  await nextTick()
+  expect(guest.value).toBe(false)
+  expect(greeting.value).toBe('')
+  store.next()
+  await nextTick()
+  store.prev()
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+})
+
 it('invites on a cross-track original pick, but respects dismissing the same offer', async () => {
   const { store, guest } = mount()
   store.play(1)
@@ -69,7 +91,7 @@ it('invites on a cross-track original pick, but respects dismissing the same off
 
 it('waits for play while paused, accepts a repeat pick, returns on resume and leaves at the end', async () => {
   const { store, guest, greeting } = mount()
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   expect(store.isPlaying).toBe(false)
   expect(guest.value).toBe(true)
@@ -78,7 +100,7 @@ it('waits for play while paused, accepts a repeat pick, returns on resume and le
   expect(guest.value).toBe(true)
   vi.advanceTimersByTime(1)
   expect(guest.value).toBe(false)
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   expect(greeting.value).toBe(hello)
   vi.advanceTimersByTime(12001)
@@ -107,7 +129,7 @@ it('cancels the offer deadline on selection, yields to the original on rollback 
   store.play(0)
   await nextTick()
   vi.advanceTimersByTime(6000)
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   vi.advanceTimersByTime(15000)
   expect(guest.value).toBe(true)
@@ -115,7 +137,7 @@ it('cancels the offer deadline on selection, yields to the original on rollback 
   await nextTick()
   expect(env.listeningToNichika).toBe(false)
   expect(guest.value).toBe(false)
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   store.next()
   await nextTick()
@@ -126,7 +148,7 @@ it('cancels the offer deadline on selection, yields to the original on rollback 
 it('shares the greeting with resident Nichika and releases pending timers on collapse', async () => {
   const { store, env, guest, greeting } = mount()
   env.activePetType = 'nichika'
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   expect(guest.value).toBe(false)
   expect(greeting.value).toBe(hello)
@@ -142,7 +164,7 @@ it('yields the initial invitation immediately when Nichika begins singing', asyn
   store.play(0)
   await nextTick()
   expect(greeting.value).toBe(hello)
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   expect(guest.value).toBe(true)
   expect(greeting.value).toBe('')
@@ -159,7 +181,7 @@ it('never reintroduces an active guest after the offer expires or the visitor ch
   vi.advanceTimersByTime(7600)
   for (let pass = 0; pass < 2; pass++) {
     expect(guest.value).toBe(false)
-    store.selectPerformance(filename, 'nichika')
+    store.selectPerformance(filename, 'upload:cover.mp3')
     await nextTick()
     expect(guest.value).toBe(true)
     expect(greeting.value).toBe('')
@@ -170,7 +192,7 @@ it('never reintroduces an active guest after the offer expires or the visitor ch
 
 it('hands off the paused greeting on play', async () => {
   const { store, greeting } = mount()
-  store.selectPerformance(filename, 'nichika')
+  store.selectPerformance(filename, 'upload:cover.mp3')
   await nextTick()
   expect(greeting.value).toBe(hello)
   store.togglePlay()
@@ -255,6 +277,23 @@ it('waits for play on first load, then greets again on returning from another tr
   await nextTick()
   expect(guest.value).toBe(true)
   expect(greeting.value).toBe(hello)
+  store.togglePlay()
+  await nextTick()
+  expect(greeting.value).toBe('')
+})
+
+it('withdraws an active offer when its alternate disappears without changing the current stream', async () => {
+  const { store, env, greeting } = mount()
+  store.play(0)
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  store.versions = []
+  await nextTick()
+  expect(greeting.value).toBe('')
+  expect(env.nichikaOnStage).toBe(false)
+  expect(store.firstAlternateTitle).toBeUndefined()
+  store.togglePlay()
+  await nextTick()
   store.togglePlay()
   await nextTick()
   expect(greeting.value).toBe('')

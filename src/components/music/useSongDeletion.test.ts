@@ -5,6 +5,7 @@ import { useSongDeletion } from './useSongDeletion'
 const store = {
   performancesFor: vi.fn<() => Performance[]>(),
   remove: vi.fn(),
+  replaceAudio: vi.fn(),
 }
 vi.mock('@/stores/music', () => ({ useMusicStore: () => store }))
 
@@ -17,6 +18,7 @@ const cover: Performance = {
 describe('version deletion dialog', () => {
   beforeEach(() => {
     store.performancesFor.mockReturnValue([cover])
+    store.replaceAudio.mockReset().mockResolvedValue({ success: true })
     store.remove.mockReset().mockResolvedValue({ success: true })
   })
 
@@ -49,18 +51,97 @@ describe('version deletion dialog', () => {
     expect(store.remove).toHaveBeenCalledWith(song.filename, song.filename)
   })
 
-  it('protects both the built-in take and its lyrics provider but allows new uploads', async () => {
-    store.performancesFor.mockReturnValue([{ ...cover, id: 'built-in', upload: undefined }, cover])
+  it('rejects an unknown target even for a formerly bundled song', async () => {
     const dialog = useSongDeletion()
-    dialog.request(song)
-    for (const id of ['built-in', song.filename, 'invalid']) {
-      dialog.choice.value = id
-      await dialog.confirm()
-    }
+    dialog.request({ ...song, filename: 'ECLIPSE_4a41e344.mp3' })
+    dialog.choice.value = 'invalid'
+    await dialog.confirm()
     expect(store.remove).not.toHaveBeenCalled()
     dialog.choice.value = 'b.mp3'
     await dialog.confirm()
-    expect(store.remove).toHaveBeenCalledWith('b.mp3', song.filename)
+    expect(store.remove).toHaveBeenCalledWith('b.mp3', 'ECLIPSE_4a41e344.mp3')
+  })
+
+  it('requires a singer and a new audio file, resets files on a singer change and never deletes', async () => {
+    const dialog = useSongDeletion()
+    dialog.request(song, 'replace')
+    expect(dialog.canConfirm.value).toBe(false)
+    dialog.choice.value = 'b.mp3'
+    await dialog.confirm()
+    expect(store.replaceAudio).not.toHaveBeenCalled()
+    const audio = new File(['music'], 'new.MP3')
+    const lyrics = new File(['lyrics'], 'new.lrc')
+    dialog.audio.value = audio
+    dialog.lyrics.value = lyrics
+    expect(dialog.canConfirm.value).toBe(true)
+    dialog.choice.value = song.filename
+    expect(dialog.audio.value).toBeNull()
+    expect(dialog.lyrics.value).toBeNull()
+    expect(dialog.canConfirm.value).toBe(false)
+    dialog.audio.value = audio
+    const pending = dialog.confirm()
+    dialog.cancel()
+    await dialog.confirm()
+    await pending
+    expect(store.replaceAudio.mock.calls).toEqual([[song.filename, song.filename, audio, null]])
+    expect(store.remove).not.toHaveBeenCalled()
+    expect(dialog.open.value).toBe(false)
+    expect(dialog.audio.value).toBeNull()
+  })
+
+  it('keeps both files when replacing an alternate fails and clears them on cancel', async () => {
+    const dialog = useSongDeletion()
+    dialog.request(song, 'replace')
+    dialog.choice.value = 'b.mp3'
+    const audio = new File(['music'], 'new.flac')
+    const lyrics = new File(['lyrics'], 'new.srt')
+    dialog.audio.value = audio
+    dialog.lyrics.value = lyrics
+    store.replaceAudio.mockRejectedValueOnce(new Error('版本列表已变化'))
+    await dialog.confirm()
+    expect(store.replaceAudio).toHaveBeenCalledWith('b.mp3', song.filename, audio, lyrics)
+    expect(dialog.error.value).toContain('版本列表已变化')
+    expect(dialog.open.value).toBe(true)
+    expect(dialog.audio.value).toBe(audio)
+    expect(dialog.lyrics.value).toBe(lyrics)
+    dialog.cancel()
+    expect(dialog.audio.value).toBeNull()
+    expect(dialog.lyrics.value).toBeNull()
+  })
+
+  it('prevents a replacement with invalid audio or lyrics on a single track', async () => {
+    store.performancesFor.mockReturnValue([])
+    const dialog = useSongDeletion()
+    dialog.request(song, 'replace')
+    dialog.audio.value = new File([], 'empty.mp3')
+    await dialog.confirm()
+    expect(dialog.fileError.value).toContain('非空')
+    dialog.audio.value = new File(['music'], 'voice.mp3')
+    dialog.lyrics.value = new File(['words'], 'wrong.txt')
+    await dialog.confirm()
+    expect(dialog.fileError.value).toContain('LRC')
+    expect(store.replaceAudio).not.toHaveBeenCalled()
+    dialog.lyrics.value = null
+    await dialog.confirm()
+    expect(store.replaceAudio).toHaveBeenCalledWith(song.filename, song.filename, expect.any(File), null)
+    expect(store.remove).not.toHaveBeenCalled()
+  })
+
+  it('drops attachments and late errors when the admin session ends mid-upload', async () => {
+    store.performancesFor.mockReturnValue([])
+    store.replaceAudio.mockRejectedValueOnce(new Error('early session'))
+    const dialog = useSongDeletion()
+    dialog.request(song, 'replace')
+    dialog.audio.value = new File(['music'], 'voice.mp3')
+    dialog.lyrics.value = new File(['lyrics'], 'song.lrc')
+    const pending = dialog.confirm()
+    expect(dialog.busy.value).toBe(true)
+    dialog.open.value = false
+    expect(dialog.audio.value).toBeNull()
+    expect(dialog.lyrics.value).toBeNull()
+    await pending
+    expect(dialog.error.value).toBe('')
+    expect(dialog.canConfirm.value).toBe(false)
   })
 
   it('keeps single-song confirmation simple and blocks resubmission while deleting', async () => {

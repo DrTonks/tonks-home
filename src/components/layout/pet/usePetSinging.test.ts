@@ -249,10 +249,11 @@ describe('uploaded duet score', () => {
   it('dismisses the duet guest when deleting a playing take even if a solo alternate remains', async () => {
     const music = useMusicStore()
     const original = { filename: 'ECLIPSE_4a41e344.mp3', title: 'Eclipse', artist: 'Aimer' }
+    const solo = { ...original, artist: "七草日花", filename: "solo.mp3", versionOf: original.filename }
     const take = { ...song, versionOf: original.filename }
     vi.mocked(getMusicList)
-      .mockResolvedValueOnce({ success: true, music: [original, take] })
-      .mockResolvedValueOnce({ success: true, music: [original] })
+      .mockResolvedValueOnce({ success: true, music: [original, solo, take] })
+      .mockResolvedValueOnce({ success: true, music: [original, solo] })
     vi.mocked(getLyrics).mockResolvedValueOnce(lrc)
     vi.mocked(deleteMusic).mockResolvedValueOnce({ success: true, deleted: take.filename })
     await music.fetchList()
@@ -530,9 +531,10 @@ describe('listening to Nichika', () => {
   it('puts the microphone away during a walk and resumes on the same signal', async () => {
     const filename = 'ECLIPSE_4a41e344.mp3'
     useMusicStore().songs[0]!.filename = filename
+    useMusicStore().versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, lipSyncVersion: 'voice-1' }]
     const { state, stroll, singing, store } = await mountPet()
     await stroll()
-    store.selectPerformance(filename, 'nichika')
+    store.selectPerformance(filename, 'upload:cover.mp3')
     await nextTick()
     frame(1600)
     singing.tryResumeSinging()
@@ -552,7 +554,8 @@ describe('listening to Nichika', () => {
     const filename = 'ECLIPSE_4a41e344.mp3'
     const music = useMusicStore()
     music.songs[0]!.filename = filename
-    music.selectPerformance(filename, 'nichika')
+    music.versions = [{ filename: 'cover.mp3', versionOf: filename, title: 'Eclipse', artist: '七草日花', isAiCover: true, hasLyrics: true, lipSyncVersion: 'voice-1' }]
+    music.selectPerformance(filename, 'upload:cover.mp3')
     const { state, pause, store } = await mountPet()
     expect(state.singingNotes.value.length).toBeGreaterThan(0)
     expect(state.singingState.value).toBeNull()

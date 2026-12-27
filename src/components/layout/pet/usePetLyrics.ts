@@ -21,6 +21,11 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   const interlude = ref<string | null>(null)
   const lyrics = shallowRef<LyricLine[]>([])
   const cues = computed(() => musicNoteCues(lyrics.value, !!store.currentSong?.hasLyrics, store.duet, 'priestess'))
+  // 日花独唱时常驻桌宠只听歌，保留上一份已解析的歌词供切回时使用。
+  const listening = computed(() => !!store.nichikaSource)
+  const residentSong = computed(() => listening.value ? undefined : store.currentSong)
+  let loadedFile: string | undefined
+  let loadedVersion: string | undefined
   let generation = 0
   let loading = false
   let lastKey = ''
@@ -55,7 +60,7 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   }
 
   function update() {
-    if (!state.singingState.value || state.rageActive.value || !store.isPlaying) {
+    if (listening.value || !state.singingState.value || state.rageActive.value || !store.isPlaying) {
       clearInterlude()
       return
     }
@@ -80,17 +85,21 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
   }
 
   watch(
-    [() => !!state.singingState.value, () => store.currentSong?.filename, () => !!store.currentSong?.hasLyrics,
-      () => store.duet, () => store.currentSong?.lyricsVersion],
-    ([singing, filename, hasLyrics, duet, version], [, oldFilename, hadLyrics, oldDuet, oldVersion]) => {
-      if (filename !== oldFilename || hasLyrics !== hadLyrics || duet !== oldDuet || version !== oldVersion) {
+    [() => !!state.singingState.value, () => residentSong.value?.filename,
+      () => !!residentSong.value?.hasLyrics, () => store.duet, () => residentSong.value?.lyricsVersion, listening],
+    ([singing, filename, hasLyrics, duet, version, listener], [, , , oldDuet]) => {
+      if (listener || !filename || filename !== loadedFile || !hasLyrics || duet !== oldDuet || version !== loadedVersion) {
         ++generation
         loading = false
-        lyrics.value = []
+        if (!listener) {
+          loadedFile = filename
+          loadedVersion = version
+          lyrics.value = []
+        }
         clearInterlude()
         hideLyrics()
       }
-      if (!singing) {
+      if (!singing || listener) {
         clearInterlude()
         hideLyrics()
         return

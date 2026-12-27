@@ -5,6 +5,7 @@ export interface MusicFile {
   title: string
   artist: string
   versionOf?: string
+  recordingId?: string
   isAiCover?: boolean
   durationSeconds?: number | null
   hasLyrics?: boolean
@@ -14,7 +15,6 @@ export interface MusicFile {
   hasCover?: boolean
   coverUrl?: string | null
   coverVersion?: number | null
-  performanceCoverVersions?: Record<string, number>
 }
 
 export interface MusicListResponse {
@@ -45,21 +45,27 @@ export function uploadMusic(file: File, title?: string, artist?: string, lyrics?
 }
 
 /** 为存量歌曲新增或替换封面（管理员） */
-export function uploadMusicCover(filename: string, cover: File, performanceId?: string) {
+export function uploadMusicCover(filename: string, cover: File) {
   const formData = new FormData()
-  // Old servers must reject a bundled override rather than edit the original.
-  if (performanceId !== undefined) {
-    formData.append('groupFilename', filename)
-    formData.append('performanceId', performanceId)
-  } else {
-    formData.append('filename', filename)
-  }
+  formData.append('filename', filename)
   formData.append('cover', cover)
   return api
     .post('/music/cover/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     .then((r) => r.data)
+}
+
+/** 独立端点，旧服务器不会把替换误当成新增。 */
+export function replaceMusicAudio(filename: string, groupFilename: string, file: File, lyrics?: File | null) {
+  const form = new FormData()
+  form.append('filename', filename)
+  form.append('groupFilename', groupFilename)
+  form.append('file', file)
+  if (lyrics) form.append('lyrics', lyrics)
+  return api.post<MusicListResponse & { code?: string; replaced: string; filename: string }>(
+    '/music/replace', form, { timeout: 120000, headers: { 'Content-Type': 'multipart/form-data' } },
+  ).then(r => r.data)
 }
 
 /** 封面与音频一样保留 /music 前缀，由 Vite/生产代理转发。 */

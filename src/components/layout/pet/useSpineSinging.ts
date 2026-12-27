@@ -37,7 +37,7 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
       })
     }, { immediate: true })
 
-  // Bundled recordings share an LRC; uploaded takes have their own file.
+  // Each recording has its own timeline, including takes in the same group.
   watch([track, () => music.currentSong?.hasLyrics, () => music.duet, () => music.currentSong?.lyricsVersion],
     ([name, hasLyrics, , version], _, cleanup) => {
       if (!name || !hasLyrics || name !== music.currentSong?.filename || music.duetPending) return

@@ -1,5 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
-import performances from './src/lib/performance-catalogue.json'
+import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
@@ -30,15 +29,9 @@ export default defineConfig(({ mode, command }) => {
       audio.set(file, mp3)
     }
   }
-  // Only include registered takes. Local audition files must stay private.
-  const frames: Record<string, number> = {}
-  for (const { mouthUrl } of Object.values(performances).flat()) {
-    frames[mouthUrl] = statSync(new URL('./public' + mouthUrl, import.meta.url)).size
-  }
   return {
     define: {
       'import.meta.env.WELCOME_CLIPS': JSON.stringify(clips),
-      __PERFORMANCE_FRAMES__: JSON.stringify(frames),
     },
     plugins: [vue(), searchPlugin(), {
       name: 'welcome-recordings',

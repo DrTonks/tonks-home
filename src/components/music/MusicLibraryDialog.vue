@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Disc3,
+  FileUp,
   ImagePlus,
   LoaderCircle,
   Trash2,
@@ -109,7 +110,7 @@ function moveTrack(idx: number, dir: -1 | 1) {
   void store.reorder(order)
 }
 
-function pickCover(filename: string, performanceId?: string) {
+function pickCover(filename: string) {
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp'
@@ -123,7 +124,7 @@ function pickCover(filename: string, performanceId?: string) {
     coverUploadingFor.value = filename
     error.value = ''
     try {
-      const result = await store.uploadCover(filename, file, performanceId)
+      const result = await store.uploadCover(filename, file)
       if (!result.success) error.value = '封面上传失败，请稍后重试'
     } catch (cause) {
       console.warn('[music] cover upload failed', cause)
@@ -136,28 +137,39 @@ function pickCover(filename: string, performanceId?: string) {
 }
 
 const {
-  open: deleteOpen, busy, error: deleteError, title: deleteTitle, versions, choice, selected, multiple,
-  request: requestDelete, cancel: cancelDelete, confirm: confirmDelete,
+  open: editOpen, busy, error: editError, title: editTitle, versions, choice, selected, multiple,
+  replacing, audio, lyrics, fileError, canConfirm,
+  request: requestEdit, cancel: cancelEdit, confirm: confirmEdit,
 } = useSongDeletion()
-const hasDeletable = computed(() => versions.value.some(v => !v.locked))
-const deleteHeading = ref<HTMLElement>()
-const deleteNoticeId = useId()
-let deleteTrigger: HTMLElement | null = null
+const editHeading = ref<HTMLElement>()
+const editNoticeId = useId()
+let editTrigger: HTMLElement | null = null
 
-function showDelete(song: MusicFile, event: MouseEvent) {
-  deleteTrigger = event.currentTarget as HTMLElement
+function showEdit(song: MusicFile, event: MouseEvent, action: 'delete' | 'replace') {
+  editTrigger = event.currentTarget as HTMLElement
   error.value = ''
-  requestDelete(song)
+  requestEdit(song, action)
 }
 
-function restoreDeleteFocus(event: Event) {
+function pickReplacement(event: Event, kind: 'audio' | 'lyrics') {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  // Keep the selection in the dialog state so the same file can be reselected.
+  input.value = ''
+  if (!file || !editOpen.value || busy.value) return
+  if (kind === 'audio') audio.value = file
+  else lyrics.value = file
+}
+
+function restoreEditFocus(event: Event) {
   event.preventDefault()
-  const target = deleteTrigger?.isConnected ? deleteTrigger : heading.value
+  const target = editTrigger?.isConnected ? editTrigger : heading.value
   target?.focus({ preventScroll: true })
-  deleteTrigger = null
+  editTrigger = null
 }
 
-watch([open, () => admin.isLoggedIn], cancelDelete)
+// A pending upload may finish, but no file selection survives this dialog or login.
+watch([open, () => admin.secret], () => { editOpen.value = false }, { flush: 'sync' })
 </script>
 
 <template>
@@ -262,7 +274,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
             <p v-else-if="!tracks.length">没有匹配的歌曲</p>
             <ul v-else aria-label="歌曲列表">
               <li
-                v-for="{ song, idx, cover: { url, filename, performanceId } } in tracks"
+                v-for="{ song, idx, cover: { url, filename } } in tracks"
                 :key="song.filename"
                 :class="{ chosen: song.filename === store.originalSong?.filename }"
               >
@@ -280,7 +292,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                   :aria-label="url ? `替换《${song.title}》当前版本的封面` : `为《${song.title}》上传封面`"
                   :title="url ? '替换当前版本封面' : '上传封面'"
                   :disabled="!!coverUploadingFor"
-                  @click.stop="pickCover(filename, performanceId)"
+                  @click.stop="pickCover(filename)"
                 >
                   <img
                     loading="lazy"
@@ -352,18 +364,32 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
                   </button>
                 </div>
 
-                <Button
-                  v-if="admin.isLoggedIn"
-                  size="icon"
-                  variant="ghost"
-                  class="shrink-0 text-muted-foreground hover:text-destructive"
-                  :aria-label="`删除《${song.title}》的版本`"
-                  aria-haspopup="dialog"
-                  :disabled="busy"
-                  @click.stop="showDelete(song, $event)"
-                >
-                  <Trash2 class="h-4 w-4" aria-hidden="true" />
-                </Button>
+                <div v-if="admin.isLoggedIn" class="flex shrink-0 flex-col">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    class="h-6 w-9 text-muted-foreground hover:text-primary"
+                    :aria-label="`替换《${song.title}》的音频`"
+                    title="替换音频"
+                    aria-haspopup="dialog"
+                    :disabled="busy || !!coverUploadingFor"
+                    @click.stop="showEdit(song, $event, 'replace')"
+                  >
+                    <FileUp class="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    class="h-6 w-9 text-muted-foreground hover:text-destructive"
+                    :aria-label="`删除《${song.title}》的版本`"
+                    title="删除版本"
+                    aria-haspopup="dialog"
+                    :disabled="busy || !!coverUploadingFor"
+                    @click.stop="showEdit(song, $event, 'delete')"
+                  >
+                    <Trash2 class="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
               </li>
             </ul>
           </div>
@@ -372,59 +398,76 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
     </DialogContent>
   </Dialog>
 
-  <Dialog v-if="admin.isLoggedIn && open" :open="deleteOpen" @update:open="cancelDelete">
+  <Dialog v-if="admin.isLoggedIn && open" :open="editOpen" @update:open="cancelEdit">
     <DialogContent
-      role="alertdialog"
+      :role="replacing ? 'dialog' : 'alertdialog'"
       class="record-delete w-[calc(100vw-2rem)] max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl p-5"
       :aria-busy="busy"
-      @open-auto-focus.prevent="deleteHeading?.focus({ preventScroll: true })"
-      @close-auto-focus="restoreDeleteFocus"
+      @open-auto-focus.prevent="editHeading?.focus({ preventScroll: true })"
+      @close-auto-focus="restoreEditFocus"
     >
-      <div ref="deleteHeading" tabindex="-1" class="pr-9 outline-none">
+      <div ref="editHeading" tabindex="-1" class="pr-9 outline-none">
         <DialogTitle class="leading-snug">
-          {{ !hasDeletable ? '内置版本受保护' : multiple ? '选择要删除的版本' : '删除歌曲' }}
+          {{ replacing ? '替换音频' : multiple ? '选择要删除的版本' : '删除歌曲' }}
         </DialogTitle>
         <DialogDescription class="mt-2 text-[color:var(--sub)]">
-          《{{ deleteTitle }}》<template v-if="!multiple"> · {{ selected?.artist }}{{ selected?.ai ? '（AI 翻唱）' : '' }}</template>
+          《{{ editTitle }}》<template v-if="!multiple"> · {{ selected?.artist }}{{ selected?.ai ? '（AI 翻唱）' : '' }}</template>
         </DialogDescription>
       </div>
-      <fieldset v-if="multiple" :aria-describedby="deleteNoticeId" :disabled="busy" class="grid min-w-0 gap-2">
-        <legend class="sr-only">要删除的歌手版本</legend>
-        <label v-for="(version, index) in versions" :key="version.id" class="version-choice">
-          <input
-            v-model="choice"
-            name="delete-music-version"
-            type="radio"
-            :value="version.id"
-            :disabled="version.locked"
-            @change="deleteError = ''"
-          />
+      <fieldset v-if="multiple" :aria-describedby="editNoticeId" :disabled="busy" class="grid min-w-0 gap-2">
+        <legend class="sr-only">选择要{{ replacing ? '替换' : '删除' }}的歌手版本</legend>
+        <label v-for="(version, index) in versions" :key="version.filename" class="version-choice">
+          <input v-model="choice" name="music-version" type="radio" :value="version.filename" />
           <span class="min-w-0 flex-1">
             {{ version.artist }}
             <small v-if="version.ai" class="ai-mark">AI 翻唱</small>
-            <small v-if="version.duplicate && version.filename" class="block">{{ version.filename }}</small>
+            <small v-if="version.duplicate" class="block">{{ version.filename }}</small>
           </span>
           <small v-if="!index">主版本</small>
-          <small v-else-if="!version.filename">内置版</small>
         </label>
       </fieldset>
-      <div :id="deleteNoticeId" class="space-y-1 text-sm text-[color:var(--sub)]">
-        <p v-if="versions[0]?.locked">主版本与内置版共用歌词，这两个版本不能在曲库中删除。</p>
-        <p v-if="hasDeletable">
-          {{ multiple ? '仅删除所选版本，其余版本保留。' : '歌曲将从曲库中移除。' }}删除后无法恢复。
+      <fieldset v-if="replacing && selected" :key="choice" :disabled="busy" class="grid min-w-0 gap-2">
+        <legend class="sr-only">选择替换文件</legend>
+        <label class="version-choice">
+          <input type="file" class="sr-only" aria-label="新音频" accept=".mp3,.wav,.ogg,.flac,.m4a,.aac" @change="pickReplacement($event, 'audio')" />
+          <FileUp :size="16" aria-hidden="true" />
+          <span class="min-w-0 flex-1">{{ audio?.name || '选择新音频' }}</span>
+          <small>{{ audio ? '更换' : '必选' }}</small>
+        </label>
+        <label class="version-choice">
+          <input type="file" class="sr-only" aria-label="新歌词" accept=".lrc,.srt" @change="pickReplacement($event, 'lyrics')" />
+          <FileUp :size="16" aria-hidden="true" />
+          <span class="min-w-0 flex-1">{{ lyrics?.name || '选择新歌词（LRC / SRT）' }}</span>
+          <small>{{ lyrics ? '更换' : '可选' }}</small>
+        </label>
+        <button v-if="lyrics" type="button" class="justify-self-end text-xs text-[color:var(--accent)]" @click="lyrics = null">
+          取消替换歌词
+        </button>
+      </fieldset>
+      <div :id="editNoticeId" class="space-y-1 text-sm text-[color:var(--sub)]">
+        <p v-if="replacing">
+          <template v-if="multiple && !selected">请选择要替换的版本。</template>
+          <template v-else>
+            保留歌手、封面和排序，仅自动重算整曲口型。{{ lyrics ? '将一并替换歌词。' : '默认沿用原歌词，时间轴有变化时请上传新歌词。' }}
+            若合唱歌词内嵌的分声部口型有变化，请同时上传更新后的分轨歌词。
+          </template>
         </p>
-        <p v-if="deleteError" role="alert" class="text-destructive">{{ deleteError }}</p>
+        <p v-else-if="!multiple">将从曲库删除整首歌曲，删除后无法恢复。</p>
+        <p v-else>
+          仅删除所选版本，其余版本保留。<template v-if="choice === versions[0]?.filename">首个剩余版本将接替主版本。</template>删除后无法恢复。
+        </p>
+        <p v-if="fileError || editError" role="alert" class="text-destructive">{{ fileError || editError }}</p>
       </div>
       <div class="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" :disabled="busy" @click="cancelDelete">{{ hasDeletable ? '取消' : '知道了' }}</Button>
+        <Button variant="ghost" :disabled="busy" @click="cancelEdit">取消</Button>
         <Button
-          v-if="hasDeletable"
-          variant="destructive"
-          :aria-describedby="deleteNoticeId"
-          :disabled="!selected || busy"
-          @click="confirmDelete"
+          :variant="replacing ? 'default' : 'destructive'"
+          :aria-describedby="editNoticeId"
+          :disabled="!canConfirm"
+          @click="confirmEdit"
         >
-          {{ busy ? '删除中…' : '确认删除' }}
+          <template v-if="replacing">{{ busy ? '替换中…' : '确认替换' }}</template>
+          <template v-else>{{ busy ? '删除中…' : '确认删除' }}</template>
         </Button>
       </div>
     </DialogContent>
