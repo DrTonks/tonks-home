@@ -2,7 +2,8 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { MessageBox, Microphone, Sunny, Notebook, Setting } from '@element-plus/icons-vue'
 import { useMusicStore } from '@/stores/music'
-import { checkOccasion, markOffered, type Occasion } from './pet/phone/occasions'
+import type { Occasion } from './pet/phone/occasions'
+import { useCallInvitations } from './pet/phone/useCallInvitations'
 import type { Mode } from './pet/phone/usePhone'
 import { Shirt, ArrowLeftRight, MessagesSquare, Video, Pin } from 'lucide-vue-next'
 import { useAdminStore } from '@/stores/admin'
@@ -18,6 +19,7 @@ import { useSpeechBubble } from './pet/useSpeechBubble'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
+import { useNichikaFinish, useNichikaStage } from './pet/useNichikaStage'
 import { useNichikaNotes } from './pet/useNichikaNotes'
 import ClickSparkles from './welcome/ClickSparkles.vue'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
@@ -88,28 +90,8 @@ function closePhone() {
   mirror.value = undefined
   phone.value = undefined
 }
-function upcoming() {
-  return checkOccasion({ songs: music.songs.map(song => song.filename), birthday: memory.isBirthdayToday() })
-}
 function nativeDialogOpen() {
   return !!document.querySelector('dialog[open]')
-}
-let invitation = 0
-// A refused or unavailable grant must not re-arm an unattended call on close.
-let triedToday = ''
-function scheduleInvite() {
-  clearTimeout(invitation)
-  if (props.guest || !connectEnabled || !admin.isLoggedIn || !active.value || hidden.value || music.isPlaying ||
-    triedToday === new Date().toDateString() || !upcoming()) return
-  invitation = window.setTimeout(() => {
-    if (props.guest || busy() || music.isPlaying || petEnv.dialogActive || bubble.visible.value || !document.hasFocus() ||
-      document.querySelector('dialog[open],input:focus,textarea:focus,[contenteditable]:focus')) return
-    const occasion = upcoming()
-    if (occasion && admin.isLoggedIn) {
-      triedToday = new Date().toDateString()
-      openPhone('incoming', occasion)
-    }
-  }, 12000)
 }
 const Wardrobe = defineAsyncComponent({
   loader: () => import('./pet/NichikaWardrobe.vue'),
@@ -161,25 +143,45 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, mouth, vowel, line, emphasis, audioEl } = useSpineSinging(bubble, () =>
+const { singing, mouth, vowel, line, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
 // Overlay only the caption. The live mouth track and LRC keep advancing.
-const songHello = computed(() => props.songGreeting && active.value && !phone.value &&
-  !asking.value && !wardrobe.value && !forecast.value && !muted.value &&
-  (!bubble.visible.value || bubble.isMusicMode()) ? props.songGreeting : '')
+const encore = useNichikaFinish(
+  audioEl, () => music.currentStreamUrl, singing, line,
+  () => !props.guest && active.value && !hidden.value && !petEnv.dialogActive && !wardrobe.value && !menu.value,
+  stopped => {
+    if (bubble.visible.value || performance.now() - lastComment <= 75000 || Math.random() >= .45) return
+    if (stopped) {
+      if (chatReady()) react(repertoire.draw(['finish'], true)!, 'n_thanks', 'smile2')
+      return
+    }
+    if (!music.duet && music.currentTime < 2 && introRoom.value && !props.songGreeting) {
+      lastComment = performance.now()
+      return repertoire.draw(['finish'], true)
+    }
+  },
+)
+const songHello = computed(() => {
+  if (!active.value || phone.value || asking.value || wardrobe.value || forecast.value || muted.value ||
+    (bubble.visible.value && !bubble.isMusicMode())) return ''
+  return props.songGreeting || encore.value
+})
 const memory = usePetMemory()
 const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const occupied = () => crossing.value || !!phone.value || wardrobe.value || !!forecast.value || unavailable.value ||
+const occupiedOutsidePhone = () => crossing.value || wardrobe.value || !!forecast.value || unavailable.value ||
   !active.value || hidden.value || singing.value || dragging.value || asking.value ||
   menu.value || notebook.value || inbox.value || debug.value
+const occupied = () => !!phone.value || occupiedOutsidePhone()
 const busy = () => occupied() || !!songHello.value
+// Pausing the sing-along should leave the resident free to interact.
+const musicBusy = () => music.isPlaying && (!muted.value || !!props.guest)
 const reactions = useNichikaReactions(bubble, () =>
-  busy() || !!props.songGreeting || music.isPlaying || petEnv.dialogActive)
+  busy() || !!props.songGreeting || musicBusy() || petEnv.dialogActive)
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
 usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value }, () => !props.guest && active.value)
@@ -194,7 +196,8 @@ let speechEnd = 0
 let replyPose: Pose | undefined
 let replyRevision = -1
 const repertoire = createRepertoire()
-let nextChat = performance.now() + 95000 + Math.random() * 70000
+const chatterTick = 28000
+let nextChat = performance.now() + chatterTick * pick([1, 2])
 let lastComment = -Infinity
 let changedOutfit = false
 let pointer: { id: number; x: number; y: number; left: number } | undefined
@@ -277,11 +280,17 @@ function react(text: string, id: string, pose?: Pose) {
   return true
 }
 const sparkles = ref<InstanceType<typeof ClickSparkles>>()
+let lastNod = -Infinity
 function poke(event?: PointerEvent) {
   // A tap still gets visual feedback during a song or the dialogue cooldown.
   sparkles.value?.burst(event?.offsetX ?? W.value / 2, event?.offsetY ?? H.value * .35)
-  if (busy() || petEnv.dialogActive || music.isPlaying) return
-  const hit = repertoire.poke(performance.now())
+  const now = performance.now()
+  if (singing.value && !reduced.value && !petEnv.dialogActive && !menu.value && !wardrobe.value && now - lastNod > 2000) {
+    actor.value?.glance('yes')
+    lastNod = now
+  }
+  if (busy() || petEnv.dialogActive || musicBusy()) return
+  const hit = repertoire.poke(now)
   if (!hit) return
   if (hit.scene === 'annoyed') react(hit.text, 'n_angry', 'anger1')
   else if (hit.scene === 'again') react(hit.text, 'n_flat', pick(['think2', 'shy1', 'surp2'] as const))
@@ -521,30 +530,18 @@ async function prepare(explicit = false) {
   }
 }
 
-const stage = ref<Pose>('smile3')
-let lastPhrase = -Infinity
-watch([singing, line, () => music.currentSong?.filename], ([on, lyric, song], [, , oldSong], cleanup) => {
-  if (!on || song !== oldSong) {
-    lastPhrase = -Infinity
-    stage.value = 'smile3'
-  }
-  if (!on) return
-  if (!lyric) {
-    // Ignore short breaths. An instrumental break gets a quieter pose.
-    const timer = window.setTimeout(() => { stage.value = 'wait2' }, 2600)
-    cleanup(() => clearTimeout(timer))
-  } else if (stage.value === 'wait2' || performance.now() - lastPhrase > 14500) {
-    const strong = emphasis(lyric.time)
-    stage.value = strong === undefined
-      ? (stage.value === 'smile3' && Number.isFinite(lastPhrase) ? 'smile2' : 'smile3')
-      : strong ? 'smile3' : 'smile2'
-    lastPhrase = performance.now()
-  }
-})
+const stage = useNichikaStage(
+  () => singing.value && !hidden.value && !reduced.value ? music.currentSong?.filename : undefined,
+  line, emphasis,
+  () => {
+    if (!dragging.value && !wardrobe.value && performance.now() - lastNod > 2000)
+      actor.value?.glance(pick(['eye_left', 'eye_right', 'yes'] as const))
+  },
+)
 
 function idleReady() {
   return !props.guest && !busy() && !petEnv.dialogActive && !bubble.visible.value &&
-    !greeting.value && !music.isPlaying && !pressed.value && portraitReady.value
+    !greeting.value && !musicBusy() && !pressed.value && portraitReady.value
 }
 function chatReady() {
   return idleReady() && !document.querySelector('dialog[open],input:focus,textarea:focus,[contenteditable]:focus')
@@ -564,26 +561,22 @@ watch(wardrobe, open => {
   if (chatReady() && performance.now() - lastComment > 30000)
     react(repertoire.draw(['outfit'], true)!, 'n_star', 'shy1')
 })
-watch(() => music.isPlaying, (playing, _, cleanup) => {
-  const player = audioEl.value
-  if (playing || !player?.ended || props.guest) return
-  const timer = window.setTimeout(() => {
-    if (player === audioEl.value && player.ended && chatReady() && performance.now() - lastComment > 75000 && Math.random() < .45)
-      react(repertoire.draw(['finish'], true)!, 'n_thanks', 'smile2')
-  }, 1100)
-  cleanup(() => clearTimeout(timer))
-})
 
-// One disposable timeout; never run an idle gesture under a dialog or a reply.
+// Keep the original deadline across short interruptions. A long interruption
+// gets a little breathing room instead of a backlog of gestures.
+let nextGesture = 0
+let previous: Pose = 'wait'
 watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) => {
   if (!model) return
   let timer = 0
-  let previous: Pose = 'wait'
   function schedule() {
+    const now = performance.now()
+    if (!nextGesture) nextGesture = now + 5000 + Math.random() * 7000
     timer = window.setTimeout(() => {
       if (!model || model !== actor.value) return
+      nextGesture = 0
       if (!chatReady()) return schedule()
-      if (Math.random() < .52) {
+      if (Math.random() < .4) {
         model.glance(pick(['eye_left', 'eye_right', 'yes'] as const))
       } else {
         const poses: Pose[] = ['wait1', 'wait2', 'wait3', 'wait4', 'wait']
@@ -591,7 +584,7 @@ watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) =>
         model.pose(previous, 'wait')
       }
       schedule()
-    }, 9500 + Math.random() * 11000)
+    }, Math.max(1800, nextGesture - now))
   }
   schedule()
   cleanup(() => clearTimeout(timer))
@@ -654,9 +647,14 @@ function retireActor() {
   root.addEventListener('transitionend', release)
 }
 
-watch([active, () => props.guest, hidden, () => admin.isLoggedIn, () => music.isPlaying, () => music.songs.map(s => s.filename)], scheduleInvite)
-watch(() => busy() || petEnv.dialogActive || bubble.visible.value, (occupied, wasOccupied) => {
-  if (!occupied && wasOccupied) scheduleInvite()
+const invitations = useCallInvitations({
+  enabled: () => connectEnabled && !props.guest && active.value,
+  phone,
+  busy: () => occupiedOutsidePhone() || !!songHello.value || petEnv.dialogActive || petEnv.isQuestionActive ||
+    petEnv.petModal === 'priestess' || bubble.visible.value || pressed.value || pendingAction.value,
+  birthday: memory.isBirthdayToday,
+  open: occasion => openPhone('incoming', occasion),
+  close: closePhone,
 })
 watch(active, enabled => { if (!enabled && phone.value) closePhone() })
 // A promotion/demotion reuses this instance. Hidden administrator panels
@@ -675,8 +673,6 @@ watch(() => admin.secret, () => {
   if (phone.value) closePhone()
 })
 onMounted(() => {
-  scheduleInvite()
-  window.addEventListener('focus', scheduleInvite)
   void prepare()
   if (!props.guest) void weather.ensureLoaded()
   window.addEventListener('resize', resize)
@@ -688,19 +684,17 @@ onMounted(() => {
     if (questions.canAskNow() && Math.random() < .32) ask()
     else if (chatReady()) {
       const now = performance.now()
-      if (now < nextChat || now - lastComment < 95000) return reactions.idle()
-      nextChat = now + 155000 + Math.random() * 125000
+      if (now < nextChat || now - lastComment < 75000) return reactions.idle()
+      nextChat = now + 90000 + Math.random() * 70000
       const text = repertoire.draw(dailyScenes(new Date()))
       if (text) react(text, 'n_idea', pick(['think2', 'smile2', 'wait3', 'shy1'] as const))
     }
-  }, 28000)
+  }, chatterTick)
 })
 onBeforeUnmount(() => {
   cancelMovement()
   controller.abort()
-  clearTimeout(invitation)
   clearTimeout(recoverTimer)
-  window.removeEventListener('focus', scheduleInvite)
   clearInterval(chatter)
   clearTimeout(speechEnd)
   closeQuestion()
@@ -765,7 +759,7 @@ onBeforeUnmount(() => {
     </template>
     <Teleport to="body">
       <PhoneScreen v-if="phone" :actor="actor" v-bind="phone" @mirror="phoneStage = $event"
-        @close="closePhone" @offered="markOffered(phone.occasion)" />
+        @close="closePhone" :can-present="invitations.canPresent" @offered="invitations.offered" />
       <Wardrobe v-if="wardrobe" :dock="dock" :current="outfitId" :apply="applyOutfit" :automatic="automatic" @pin="pin"
         @mirror="mirror = $event" @close="closeWardrobe" />
     </Teleport>

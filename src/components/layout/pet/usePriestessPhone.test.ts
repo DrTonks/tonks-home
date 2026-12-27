@@ -4,7 +4,15 @@ import { checkOccasion, markOffered } from './phone/occasions'
 import { usePriestessPhone } from './usePriestessPhone'
 
 const admin = reactive({ isLoggedIn: true, secret: 'local-test' })
-const music = reactive({ isPlaying: false, songs: [{ filename: 'song.mp3' }] })
+const versions = ref<string[]>([])
+const bundled = ref<string[]>([])
+const music = reactive({
+  isPlaying: false, songs: [{ filename: 'song.mp3' }],
+  performancesFor: () => [
+    ...versions.value.map(filename => ({ upload: { filename } })),
+    ...bundled.value.map(id => ({ id })),
+  ],
+})
 const env = reactive({ petModal: undefined as string | undefined, activePetType: 'static', isCollapsing: false, dialogActive: false, isQuestionActive: false, nichikaInteracting: false, nichikaOnStage: false })
 vi.mock('@/stores/admin', () => ({ useAdminStore: () => admin }))
 vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
@@ -19,10 +27,10 @@ let unmount: () => void
 let record: string | null
 const busy = ref(false)
 const focusedEditor = vi.fn()
-async function mount() {
+async function mount(birthday: boolean | (() => boolean) = true) {
   let model!: ReturnType<typeof usePriestessPhone>
   const app = host.createApp({ setup() {
-    model = usePriestessPhone({ busy: () => busy.value, birthday: () => true, failed: vi.fn() })
+    model = usePriestessPhone({ busy: () => busy.value, birthday: typeof birthday === 'function' ? birthday : () => birthday, failed: vi.fn() })
     return () => null
   } })
   app.mount({})
@@ -41,6 +49,8 @@ beforeEach(() => {
   })
   record = null
   focusedEditor.mockReset()
+  versions.value = []
+  bundled.value = []
   admin.isLoggedIn = true
   admin.secret = 'local-test'
   env.nichikaInteracting = env.nichikaOnStage = false
@@ -149,18 +159,24 @@ it('rechecks the other pet’s shared invitation before opening', async () => {
   expect(p.phone.value).toBeUndefined()
 })
 
-it('leaves an editor alone and cancels a pending invitation if the pet becomes busy', async () => {
+it('resumes on editor focusout, then retries one interrupted grant without redialing indefinitely', async () => {
   const p = await mount()
   focusedEditor.mockReturnValueOnce({})
   await vi.advanceTimersByTimeAsync(12_000)
   expect(p.phone.value).toBeUndefined()
-  window.dispatchEvent(new Event('focus'))
+  document.dispatchEvent(new Event('focusout'))
   await vi.advanceTimersByTimeAsync(12_000)
   expect(p.phone.value?.mode).toBe('incoming')
   busy.value = true
   await nextTick()
   expect(p.phone.value).toBeUndefined()
   expect(checkOccasion({ songs: [], birthday: true })).toBe('birthday')
+  busy.value = false
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.phone.value?.mode).toBe('incoming')
+  busy.value = true
+  await nextTick()
   busy.value = false
   window.dispatchEvent(new Event('focus'))
   await vi.advanceTimersByTimeAsync(50_000)
@@ -178,6 +194,30 @@ it('gives an ongoing interaction time to finish before offering the invitation',
   expect(p.phone.value?.mode).toBe('incoming')
 })
 
+it('checks again after editing the birthday without leaving the tab', async () => {
+  const today = ref(false)
+  const p = await mount(() => today.value)
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(p.phone.value).toBeUndefined()
+  today.value = true
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.phone.value?.occasion).toBe('birthday')
+})
+
+it('waits a full idle interval even when music stops just before the old timeout', async () => {
+  const p = await mount()
+  await vi.advanceTimersByTimeAsync(10_000)
+  music.isPlaying = true
+  await vi.advanceTimersByTimeAsync(1_999)
+  music.isPlaying = false
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(11_999)
+  expect(p.phone.value).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(p.phone.value?.occasion).toBe('birthday')
+})
+
 it('waits for music to stop and only interrupts an idle pet', async () => {
   music.isPlaying = true
   const p = await mount()
@@ -187,4 +227,68 @@ it('waits for music to stop and only interrupts an idle pet', async () => {
   await nextTick()
   await vi.advanceTimersByTimeAsync(12_000)
   expect(p.phone.value?.mode).toBe('incoming')
+})
+
+it('deduplicates a call already presented by another tab during a grant', async () => {
+  const p = await mount()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.canPresent()).toBe(true)
+  markOffered('birthday')
+  expect(p.canPresent()).toBe(false)
+  p.close()
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(p.phone.value).toBeUndefined()
+})
+
+it('leaves a denied grant alone, even after focus changes', async () => {
+  const p = await mount()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.phone.value?.mode).toBe('incoming')
+  p.close()
+  await nextTick()
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(p.phone.value).toBeUndefined()
+})
+
+it.each(['uploaded', 'bundled'])('checks a new %s version when the main playlist is unchanged', async type => {
+  const p = await mount(false)
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(p.phone.value).toBeUndefined()
+  if (type === 'uploaded') versions.value = ['alternate.mp3']
+  else bundled.value = ['nichika']
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.phone.value?.occasion).toBe('new_song')
+})
+
+it('discovers a new invitation at midnight without another user action', async () => {
+  vi.setSystemTime(new Date(2026, 11, 24, 23, 59, 55))
+  const p = await mount(false)
+  await vi.advanceTimersByTimeAsync(16_999)
+  expect(p.phone.value).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(p.phone.value?.occasion).toBe('christmas')
+})
+
+it('cancels yesterday’s pending grant, releases web locks and clears timers on unmount', async () => {
+  vi.setSystemTime(new Date(2026, 11, 24, 23, 59, 45))
+  const release = vi.fn()
+  const request = vi.fn((_key, _options, grant) => Promise.resolve(grant({})).then(release))
+  Object.assign(window, { navigator: { locks: { request } } })
+  const p = await mount()
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(p.canPresent()).toBe(true)
+  expect(release).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(p.canPresent()).toBe(false)
+  expect(release).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(12_000)
+  expect(p.canPresent()).toBe(true)
+  unmount()
+  unmount = () => {}
+  await nextTick()
+  expect(release).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
 })

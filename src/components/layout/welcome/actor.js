@@ -59,6 +59,16 @@ export async function loadWelcomeActor(canvas, signal, ready, outfit, extra) {
   return createActor(canvas, look, extra, signal)
 }
 
+// A missing optional pack must not make every quiet phrase and break
+// clench both fists. Keep the original lip track and authored arm relays.
+export function fallbackPose(name, voice, song) {
+  if (!song) return voice === 'smile' ? 'smile1' : 'wait'
+  if (voice !== 'smile') return 'wait'
+  if (name === 'shy1' || name === 'wait3' || name === 'wait1') return 'think1'
+  if (name.startsWith('wait') || name === 'smile2') return 'wait'
+  return 'smile1'
+}
+
 function buildRig(canvas, renderer, gl, atlas, model) {
   const spine = window.spine
   const reader = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas))
@@ -118,6 +128,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     camera.setViewport(viewHeight*canvas.width/canvas.height,viewHeight)
     const vocal = sample?.()
     const song = mode === 'song' && vocal !== undefined
+    if (song !== sang) motion.reset()
     // Speech uses the model's expression-specific mouth cycle. The recording
     // only gates the cycle at phrase boundaries, including during phone calls.
     speaking(!song && motion.speech(vocal, dt, talking))
@@ -161,10 +172,12 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     if (open) entry.trackTime = .08 // skip most of the initial 100 ms closed hold
     entry.timeScale = open ? 1.12 : 1
   }
-  function pose(name, voice='wait') {
-    motion.reset()
+  function pose(name, voice='wait', song=false) {
+    // Keep the jaw and vowel blend continuous across singing poses.
+    if (!sang) motion.reset()
     lip = voice
-    if (!clips[name]) name = voice === 'smile' ? 'smile1' : 'wait'
+    if (!clips[name]) name = fallbackPose(name, voice, song)
+    if (!clips[name]) name = 'wait'
     const loop = clips[name].events?.find(e=>e.name==='loop_start')
     const prev = state.getCurrent(0)
     // Wait has no arm slot timelines. Mixing straight into it makes the bent
@@ -223,12 +236,15 @@ function createActor(canvas, initial, extra, signal) {
   canvas.addEventListener('webglcontextrestored',configure,true)
   const renderer = new spine.webgl.SceneRenderer(canvas,context,true)
   let rig, sample, mode, vowel, currentPose = ['wait'], talking = false
+  function applyPose(target) {
+    target.pose(currentPose[0], currentPose[1], mode === 'song')
+  }
   function change({ model, atlas: text, image }) {
     if (gl.isContextLost()) throw Error('WebGL unavailable')
     const atlas = new spine.TextureAtlas(text, () => new spine.webgl.GLTexture(context, image))
     try {
       const next = buildRig(canvas, renderer, gl, atlas, model)
-      next.pose(...currentPose)
+      applyPose(next)
       if (rig) next.render(0, sample, mode, talking, vowel)
       rig?.atlas.dispose()
       rig = { ...next, atlas }
@@ -237,7 +253,7 @@ function createActor(canvas, initial, extra, signal) {
       extra?.(model.skeleton.hash,signal).then(pack => {
         // Only restore a pose that was using a fallback on the current rig.
         if (rig === target && !signal.aborted && target.extend(pack, currentPose[0]))
-          target.pose(...currentPose)
+          applyPose(target)
       }).catch(() => { /* Offline: use the original five poses. */ })
     } catch (error) {
       atlas.dispose()
@@ -296,7 +312,7 @@ function createActor(canvas, initial, extra, signal) {
     pose(...args) {
       currentPose = args
       talking = false
-      rig.pose(...args)
+      applyPose(rig)
     },
     speaking(value) {
       talking = value

@@ -122,7 +122,7 @@ watch(() => state.moved.value, (moved) => {
 // ===== 记忆与提问系统 =====
 const memory = usePetMemory()
 const { allowed: phoneAllowed, chatAllowed, phone, visible: phoneVisible, open: openPhone, close: closePhone,
-  mounted: phoneMounted, offered: phoneOffered, PhoneScreen } = usePriestessPhone({
+  mounted: phoneMounted, offered: phoneOffered, canPresent: canPresentPhone, PhoneScreen } = usePriestessPhone({
   birthday: memory.isBirthdayToday,
   busy: () => walkBlocked() || ctxMenuShow.value || bubble.visible.value || state.dragging.value ||
     state.rageActive.value || state.mood.value !== 'idle' || !!state.singingState.value ||
@@ -988,7 +988,7 @@ onBeforeUnmount(() => {
       <Cameo v-if="visiting" :shown="humanShown" :left="visitLeft"
         @ready="showHuman" @close="endVisit" />
       <PhoneScreen v-if="phone && (phone.mode === 'chat' ? chatAllowed : phoneAllowed)" v-bind="phone" character="priestess"
-        @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
+        :can-present="canPresentPhone" @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />
     </Teleport>
     <div class="drop-enter drop-layer">
       <div ref="petRef" class="desktop-figure relative !overflow-visible" :class="{ 'phone-away': pixelAway, 'signal-away': humanShown }">

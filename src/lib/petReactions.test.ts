@@ -29,7 +29,8 @@ describe('pet reaction policy', () => {
       expect(legacyReaction('nichika', item.src)?.id).toBe(item.id)
     }
     expect(picker.local('nichika', 'happy')?.src).toContain('/nichika/')
-    expect(createReactionPicker(() => 0, () => .15).local('nichika', 'idle')).toBeUndefined()
+    expect(createReactionPicker(() => 0, () => .29).local('nichika', 'idle')?.imageOnly).toBe(true)
+    expect(createReactionPicker(() => 0, () => .30).local('nichika', 'idle')).toBeUndefined()
     expect(picker.reply('nichika', 'n_music')?.src).toBe('/emojis/v1/nichika/music.webp')
     expect(picker.reply('nichika', 'n_music')?.id).toBe('n_music')
     expect(picker.reply('static', 'n_music')).toBeUndefined()

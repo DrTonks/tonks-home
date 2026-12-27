@@ -1,23 +1,8 @@
+import { localDay, noteVisit, readVisits, saveVisits } from '@/lib/homeVisit'
+
 export type Occasion =
   | 'outgoing' | 'signal' | 'new_song' | 'return' | 'anniversary' | 'birthday'
   | 'spring' | 'christmas' | 'new_year'
-
-const storageKey = 'nichika_call_invites_v1'
-const twoWeeks = 14 * 86_400_000
-
-interface Visits {
-  lastSeen?: number
-  songs: string[]
-  offeredDay?: string
-  returnDay?: string
-  songDay?: string
-}
-
-// Match the local day used by the visitor calendar and the terminal uptime.
-function localDay(now: Date) {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-')
-}
 
 function springFestival(now: Date, day: string) {
   if (now.getMonth() > 1) return false
@@ -33,41 +18,30 @@ function springFestival(now: Date, day: string) {
   } catch { return false }
 }
 
-function readVisits(): Visits {
-  const raw = localStorage.getItem(storageKey)
-  if (raw) {
-    try {
-      const data = JSON.parse(raw)
-      if (Array.isArray(data?.songs) && data.songs.every((s: unknown) => typeof s === 'string')) {
-        return data
-      }
-    } catch { /* Rebuild a damaged record without announcing the entire library. */ }
-  }
-  return { songs: [] }
-}
-
 // Only check for the administrator. Keep visit dates and public filenames on this
 // device. An empty list can just mean the playlist has not finished loading yet.
-export function checkOccasion({ birthday, songs, now = new Date() }: {
-  birthday: boolean; songs: string[]; now?: Date
+export function checkOccasion({ birthday, songs, versions = [], now = new Date() }: {
+  birthday: boolean; songs: string[]; versions?: string[]; now?: Date
 }): Occasion | null {
   if (!Number.isFinite(now.getTime())) return null
   const day = localDay(now)
   const monthDay = day.slice(5)
   try {
     const visits = readVisits()
-    if (typeof visits.lastSeen === 'number' && now.getTime() - visits.lastSeen >= twoWeeks) {
-      visits.returnDay = day
-    }
-    visits.lastSeen = now.getTime()
+    noteVisit(visits, now)
     if (songs.length) {
       const known = new Set(visits.songs)
-      for (const name of songs) if (name) known.add(name)
-      if (visits.songs.length && known.size > visits.songs.length) visits.songDay = day
+      // Old records contained only main tracks. Baseline their existing
+      // alternatives silently, then remember every upload across promotions.
+      const added = songs.some(name => name && !known.has(name)) ||
+        (visits.includesVersions && versions.some(name => name && !known.has(name)))
+      if (visits.songs.length && added) visits.songDay = day
+      for (const name of [...songs, ...versions]) if (name) known.add(name)
       visits.songs = [...known]
+      visits.includesVersions = true
     }
     // Advance the baseline even on days when another invitation already won.
-    localStorage.setItem(storageKey, JSON.stringify(visits))
+    saveVisits(visits)
     if (visits.offeredDay === day) return null
     if (birthday) return 'birthday'
     if (springFestival(now, day)) return 'spring'
@@ -87,6 +61,6 @@ export function markOffered(event: Occasion, now = new Date()): void {
   try {
     const visits = readVisits()
     visits.offeredDay = localDay(now)
-    localStorage.setItem(storageKey, JSON.stringify(visits))
+    saveVisits(visits)
   } catch { /* The user may have disabled storage since the check. */ }
 }

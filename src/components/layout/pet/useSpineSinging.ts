@@ -133,5 +133,10 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     for (let n = 0; n < 16; n++) sum += sampleMouth(frames, start + n / 8)
     return sum / 16 >= .36
   }
-  return { singing, mouth, vowel, line, emphasis, audioEl }
+  // Do not put a comment over an unknown intro or the first sung line.
+  const introRoom = computed(() => {
+    const first = phrases.value[0]
+    return !!first && first.time - music.currentTime >= 4
+  })
+  return { singing, mouth, vowel, line, emphasis, audioEl, introRoom }
 }

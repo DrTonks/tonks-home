@@ -1,6 +1,6 @@
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useAdminStore } from '@/stores/admin'
-import { useMusicStore } from '@/stores/music'
+import { useCallInvitations } from './phone/useCallInvitations'
 import { usePetEnvStore } from '@/stores/petEnv'
 import type { Occasion } from './phone/occasions'
 import type { Mode } from './phone/usePhone'
@@ -11,7 +11,6 @@ export function usePriestessPhone(options: {
   failed: () => void
 }) {
   const admin = useAdminStore()
-  const music = useMusicStore()
   const env = usePetEnvStore()
   const chatAllowed = computed(() => import.meta.env.VITE_NICHIKA_CONNECT !== 'false' &&
     env.activePetType === 'static' && !env.isCollapsing)
@@ -44,77 +43,22 @@ export function usePriestessPhone(options: {
     // Incoming screens mount before the grant returns and may never be shown.
     if (phone.value && phone.value.mode !== 'incoming') visible.value = true
   }
-  let occasions: typeof import('./phone/occasions') | undefined
+  const invitations = useCallInvitations({
+    enabled: () => chatAllowed.value,
+    phone,
+    busy: () => env.dialogActive || env.isQuestionActive || env.petModal === 'nichika' ||
+      env.nichikaInteracting || env.nichikaOnStage || options.busy(),
+    birthday: options.birthday,
+    open: occasion => { phone.value = { mode: 'incoming', occasion } },
+    close,
+  })
   function offered() {
     if (phone.value?.mode !== 'incoming') return
     visible.value = true
-    occasions?.markOffered(phone.value.occasion)
+    invitations.offered()
   }
-
   watch(chatAllowed, enabled => { if (!enabled) close() })
+  watch(() => admin.secret, close)
 
-  // Keep the invitation history shared with Nichika. A failed grant stays
-  // unconsumed, but must not repeatedly retry during this visit.
-  let triedToday = ''
-  onMounted(() => watch(() => allowed.value ? admin.secret : '', (secret, _, cleanup) => {
-    close()
-    if (!secret) return
-    let stopped = false
-    let timer = 0
-    let deferred = false
-    const occupied = computed(() => music.isPlaying || env.dialogActive || env.isQuestionActive ||
-      env.petModal === 'nichika' || env.nichikaInteracting || env.nichikaOnStage || options.busy())
-    const songs = computed(() => music.songs.map(s => s.filename))
-    function upcoming() {
-      return occasions?.checkOccasion({ songs: songs.value, birthday: options.birthday() })
-    }
-    function schedule() {
-      clearTimeout(timer)
-      timer = 0
-      deferred = false
-      if (stopped || phone.value || music.isPlaying || document.hidden || !document.hasFocus() ||
-        triedToday === new Date().toDateString() || !upcoming()) return
-      timer = window.setTimeout(() => {
-        timer = 0
-        if (occupied.value) {
-          deferred = true
-          return
-        }
-        if (stopped || !allowed.value || phone.value || document.hidden ||
-          !document.hasFocus() || document.querySelector(
-            'dialog[open], [data-home-dialog], .notebook-overlay, [role="dialog"][data-state="open"], ' +
-            'input:focus, textarea:focus, [contenteditable]:focus',
-          )) return
-        const occasion = upcoming()
-        if (!occasion) return
-        triedToday = new Date().toDateString()
-        phone.value = { mode: 'incoming', occasion }
-      }, 12_000)
-    }
-    const stopSongs = watch([songs, () => music.isPlaying], schedule)
-    const stopBusy = watch(occupied, busy => {
-      if (busy && phone.value?.mode === 'incoming' && !visible.value) close()
-      // Don't read/write invitation history after every ordinary desktop action.
-      if (!busy && deferred) schedule()
-    })
-    const stopPhone = watch(phone, schedule)
-    window.addEventListener('focus', schedule)
-    document.addEventListener('visibilitychange', schedule)
-    cleanup(() => {
-      stopped = true
-      clearTimeout(timer)
-      stopSongs()
-      stopBusy()
-      stopPhone()
-      window.removeEventListener('focus', schedule)
-      document.removeEventListener('visibilitychange', schedule)
-    })
-    void import('./phone/occasions').then(module => {
-      if (stopped) return
-      occasions = module
-      schedule()
-    }).catch(() => { /* A stale optional chunk must not block the desktop. */ })
-  }, { immediate: true }))
-
-  return { allowed, chatAllowed, phone, visible, open, close, mounted, offered, PhoneScreen }
+  return { canPresent: invitations.canPresent, allowed, chatAllowed, phone, visible, open, close, mounted, offered, PhoneScreen }
 }

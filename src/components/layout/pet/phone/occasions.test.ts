@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { recordHomeVisit } from '@/lib/homeVisit'
 import { checkOccasion, markOffered } from './occasions'
 
 const base = new Date(2026, 8, 2, 13)
@@ -15,7 +16,7 @@ beforeEach(() => {
     setItem: (_key: string, value: string) => { record = value },
   })
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('waits for a nonempty baseline and ignores reordering, removal and reloading', () => {
   expect(check(base, [])).toBeNull()
@@ -77,4 +78,36 @@ it('rebuilds corrupt state and stays quiet when storage is blocked', () => {
   vi.stubGlobal('localStorage', { getItem: () => { throw new Error() } })
   expect(check(base, [], true)).toBeNull()
   expect(() => markOffered('birthday', base)).not.toThrow()
+})
+
+it('baselines old versions, ignores promotions and detects new takes', () => {
+  record = JSON.stringify({ songs })
+  const scan = (songs: string[], versions: string[]) =>
+    checkOccasion({ now: base, songs, versions, birthday: false })
+  expect(scan(songs, ['b.mp3'])).toBeNull()
+  expect(scan(['b.mp3', songs[1]!], [])).toBeNull()
+  expect(scan(['b.mp3', songs[1]!], ['new-b.mp3'])).toBe('new_song')
+})
+
+it('counts foreground home visits without requiring a desktop pet or admin session', () => {
+  vi.useFakeTimers()
+  const tab = Object.assign(new EventTarget(), { hidden: false })
+  vi.stubGlobal('document', tab)
+  vi.setSystemTime(base)
+  expect(check()).toBeNull()
+  const stop = recordHomeVisit()
+  vi.setSystemTime(+base + day * 10)
+  tab.hidden = true
+  tab.dispatchEvent(new Event('visibilitychange'))
+  expect(check(new Date(+base + day * 15))).toBeNull()
+  vi.setSystemTime(+base + day * 30)
+  tab.hidden = false
+  tab.dispatchEvent(new Event('visibilitychange'))
+  expect(check(new Date(+base + day * 30))).toBe('return')
+  stop()
+  const last = record
+  tab.hidden = true
+  vi.setSystemTime(+base + day * 31)
+  tab.dispatchEvent(new Event('visibilitychange'))
+  expect(record).toBe(last)
 })
