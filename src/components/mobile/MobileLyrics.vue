@@ -1,25 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { getLyrics } from '@/api/music'
-import { currentLyric, parseLRC, type LyricLine } from '@/lib/lrc'
+import { parseLRC, type LyricLine } from '@/lib/lrc'
+import { mobileLyricIndex } from './mobileLyricIndex'
 import { useMusicStore } from '@/stores/music'
 
 const music = useMusicStore()
 const lines = shallowRef<LyricLine[]>([])
-const props = defineProps<{ filename: string }>()
+const props = defineProps<{ filename: string; version?: string }>()
 const request = new AbortController()
 onBeforeUnmount(() => request.abort())
 
-// The parent keys this component by lyric filename. Pausing keeps the pending
+// The parent keys this component by lyric filename and revision. Pausing keeps the pending
 // request and the score, while switching to an uploaded take cancels both.
 let loading = false
-// A paused singer switch can restore a non-zero playhead before resuming.
-watch([() => music.isPlaying, () => music.currentTime > 0], async ([playing, started], previous) => {
-  // A failed request can be retried on the next play, never on each timeupdate.
-  const restored = started && !previous?.[1]
-  if ((!playing && !restored) || loading || lines.value.length) return
+// Mounted only after playback or metadata. A paused switch can restore even
+// a zero playhead. Retry a failed request on resume, never on each timeupdate.
+watch(() => music.isPlaying, async (playing, wasPlaying) => {
+  if ((!playing && wasPlaying) || loading || lines.value.length) return
   loading = true
-  const raw = await getLyrics(props.filename, request.signal)
+  const raw = await getLyrics(props.filename, request.signal, props.version)
   loading = false
   if (request.signal.aborted || !raw) return
 
@@ -31,22 +31,16 @@ watch([() => music.isPlaying, () => music.currentTime > 0], async ([playing, sta
 
 // The existing audio clock also handles seeking, repeat and native playback.
 // Only the five closest rows change on a cue. Two transparent rows ease in/out.
-const active = computed(() => currentLyric(lines.value, music.currentTime))
-const activeIndex = computed(() => active.value ? lines.value.indexOf(active.value) : -1)
+const activeIndex = computed(() => mobileLyricIndex(lines.value, music.currentTime))
 const group = shallowRef(0)
 // On a seek across several cues, replace the window instead of sliding rows
 // through new neighbors that are already visible at their destination.
 watch(activeIndex, (next, previous) => {
-  const first = Math.min(next, previous)
-  const rest = lines.value[first]?.end
-  const following = lines.value[first + 1]
-  if (Math.abs(next - previous) > 1 || (rest !== undefined && following && rest < following.time)) {
-    group.value++
-  }
+  if (Math.abs(next - previous) > 1) group.value++
 })
 const rows = computed(() => {
-  if (!active.value?.texts.length) return []
   const index = activeIndex.value
+  if (index < 0) return []
   const start = Math.max(0, index - 2)
   return lines.value.slice(start, index + 3).map(({ time, texts }, i) => ({
     time, text: texts[0], translation: texts[1], distance: start + i - index,

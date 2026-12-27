@@ -108,7 +108,8 @@ const updateDate = computed(() => {
     <div class="sky-space">
       <SagittariusSky v-if="theme.isDark" />
       <MobileLyrics v-if="music.currentSong?.hasLyrics && (music.isPlaying || music.duration > 0)"
-        :key="music.currentSong.filename" :filename="music.currentSong.filename" />
+        :key="music.currentSong.filename + ':' + (music.currentSong.lyricsVersion ?? '')"
+        :filename="music.currentSong.filename" :version="music.currentSong.lyricsVersion" />
     </div>
     <slot />
     <nav class="glass links" aria-label="站外链接">

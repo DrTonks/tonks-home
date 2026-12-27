@@ -29,6 +29,7 @@ const version = {
   artist: '七草日花, 阿肆',
   isAiCover: true,
 }
+song.lyricsVersion = 'a'.repeat(32)
 const music = [song, version, { filename: 'other.wav', title: '小半', artist: '陈粒' }]
 const today = '2026-12-25'
 const entry = { day: today, content: '测试日记，圣诞快乐。', revision: 1 }
@@ -137,10 +138,12 @@ async function check(
     if (path === '/community/articles.json') return route.fulfill({ json: [] })
     if (mock[path]) return route.fulfill({ json: mock[path] })
     if (path === '/api/music/lyrics/sample.wav') {
+      if (url.searchParams.get('v') !== song.lyricsVersion) issues.push('missing lyric revision')
       return route.fulfill({ contentType: 'text/plain; charset=utf-8', body:
-        '[tonks-srt:1]\n[00:00]等晚风吹过堤岸\n[00:04]我把星光藏进了口袋\n[00:08]\n[00:11]想在下一站和你分享\n[00:11]At the next station\n[00:16]晚安\n[00:18]' })
+        '[tonks-srt:1]\n[00:02]等晚风吹过堤岸\n[00:04]我把星光藏进了口袋\n[00:08]\n[00:11]想在下一站和你分享\n[00:11]At the next station\n[00:16]晚安\n[00:18]\n[00:32]明天见\n[00:35]' })
     }
     if (path === '/api/music/lyrics/cover.wav') {
+      if (url.searchParams.has('v')) issues.push('original revision leaked into uploaded take')
       return route.fulfill({ contentType: 'text/plain; charset=utf-8', body:
         '[tonks-duet-v1:dGVzdA==]\n[00:04]海上有星星\n[00:11]灯光闪烁\n[00:16]夜色正好' })
     }
@@ -266,16 +269,28 @@ async function check(
       const cues = requests.filter(s => s.endsWith('/lyrics/sample.wav')).length
       await page.waitForTimeout(400)
       assert.equal(await current.textContent(), '我把星光藏进了口袋')
+      // A rest holds the previous row. Its next neighbor must slide into place
+      // at the next actual cue, even when playback crosses the gap naturally.
+      const seek = page.locator('.scrubber input')
+      await seek.fill('9')
+      assert.equal(await current.textContent(), '我把星光藏进了口袋')
       const previousVerse = await current.elementHandle()
-      await page.locator('.scrubber input').fill('12')
-      await page.locator('.verse.current small').waitFor()
-      assert.equal(await previousVerse.evaluate(el => el.isConnected), false)
-      await previousVerse.dispose()
-      await page.locator('.scrubber input').fill('9')
-      await page.locator('.floating-lyrics').waitFor({ state: 'detached' })
-      await page.locator('.scrubber input').fill('12')
+      await seek.fill('10.5')
+      await button('播放').click()
       await page.locator('.verse.current small').waitFor()
       assert.equal(await page.locator('.verse.current small').textContent(), 'At the next station')
+      assert.equal(await previousVerse.evaluate(el => el.parentElement?.classList.contains('neighbor')), true)
+      await button('暂停').click()
+      await seek.fill('30')
+      await page.locator('.verse.current span', { hasText: '晚安' }).waitFor()
+      await seek.fill('47')
+      await page.locator('.verse.current span', { hasText: '明天见' }).waitFor()
+      await seek.fill('0')
+      await page.locator('.verse.current span', { hasText: '等晚风吹过堤岸' }).waitFor()
+      assert.equal(await previousVerse.evaluate(el => el.isConnected), false)
+      await previousVerse.dispose()
+      await seek.fill('12')
+      await page.locator('.verse.current small').waitFor()
       await button('播放').click()
       assert.equal(requests.filter(s => s.endsWith('/lyrics/sample.wav')).length, cues)
       await button('播放列表').click()
