@@ -161,6 +161,36 @@ it('applies recording cues only to matching lyrics and preserves duet cutoffs', 
   expect(lines[1]).not.toHaveProperty('end')
 })
 
+it('closes over backing vocals and sings only the measured wordless solos without another lyric', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  Object.assign(music, { currentSong: { filename: 'clip', hasLyrics: true, lipSyncVersion: '729847f8f527fbc7d1d9' } })
+  lyrics.mockResolvedValue('[02:22.920]moon\n[02:26.000]\n[02:34.570]calling\n[02:38.350]\n[02:47.320]next')
+  const scope = effectScope()
+  try {
+    const { mouth, vowel, line } = scope.run(() => useSpineSinging(useSpeechBubble(), () => false))!
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    request.mock.calls[0]![1](new Uint8Array(24 * 180).fill(192))
+    for (const t of [145.9, 155, 163.74, 160.35, 165.8, 167.5]) {
+      audio.currentTime = music.currentTime = t
+      expect(mouth()).toBeGreaterThan(.5)
+      if (t >= 160 && t < 166) {
+        expect(line.value).toBeNull()
+        expect(vowel()).toBe('open')
+      }
+    }
+    for (const t of [146, 150, 154.4, 158.35, 162.8, 165.88, 166.9, 147]) {
+      audio.currentTime = music.currentTime = t
+      expect(line.value).toBeNull()
+      expect(mouth()).toBe(0)
+      expect(vowel()).toBe('neutral')
+    }
+  } finally {
+    scope.stop()
+  }
+})
+
 it('closes between duet parts and reopens on the media clock before the next UI update', async () => {
   vi.stubGlobal('document', { hidden: false })
   const duet = {

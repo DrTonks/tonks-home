@@ -25,7 +25,7 @@ export function getMusicList() {
   return api.get<MusicListResponse>('/music/list').then((r) => r.data)
 }
 
-/** 上传音乐（管理员）；可选一并上传 LRC 歌词，无则为纯音乐 */
+/** 上传音乐（管理员）；可选一并上传 LRC 或 SRT 歌词，无则为纯音乐 */
 export function uploadMusic(file: File, title?: string, artist?: string, lyrics?: File | null, cover?: File | null, isAiCover = false, versionOf = '') {
   const formData = new FormData()
   formData.append('file', file)
@@ -60,9 +60,9 @@ export function getMusicCoverUrl(filename: string): string {
 }
 
 /** 获取 LRC 歌词纯文本；无歌词时后端返回 not found，这里兜底成空串 */
-export function getLyrics(filename: string): Promise<string> {
+export function getLyrics(filename: string, signal?: AbortSignal): Promise<string> {
   return api
-    .get(`/music/lyrics/${encodeURIComponent(filename)}`, { responseType: 'text' })
+    .get(`/music/lyrics/${encodeURIComponent(filename)}`, { responseType: 'text', signal })
     .then((r) => (typeof r.data === 'string' ? r.data : ''))
     .catch(() => '')
 }

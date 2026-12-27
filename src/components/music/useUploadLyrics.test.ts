@@ -8,6 +8,29 @@ const duet = '\uFEFF[tonks-duet-v1:' + payload + ']\r\n[ar:七草日花,阿肆]\
 const lrc = (body: string) => new File([body], 'song.lrc')
 
 describe('music upload LRC defaults', () => {
+  it('passes SRT through without trying to decode a duet header', async () => {
+    const form = useUploadLyrics()
+    await form.setLyrics(lrc(duet))
+    const file = new File(['timed'], 'track.SRT')
+    const slice = vi.spyOn(file, 'slice')
+    await form.setLyrics(file)
+    expect(form.uploadLyrics.value).toBe(file)
+    expect(form.uploadArtist.value).toBe('')
+    expect(form.lyricsHint.value).toContain('起止时间')
+    expect(form.readingLyrics.value).toBe(false)
+    expect(slice).not.toHaveBeenCalled()
+  })
+
+  it('detects a UTF-16 duet with either byte order', async () => {
+    for (const little of [true, false]) {
+      const bytes = Buffer.from(duet, 'utf16le')
+      const form = useUploadLyrics()
+      await form.setLyrics(new File([new Uint8Array(little ? bytes : bytes.swap16())], 'duet.lrc'))
+      expect(form.uploadArtist.value).toBe('七草日花,阿肆')
+      expect(form.isAiCover.value).toBe(true)
+    }
+  })
+
   it('keeps the original file and defaults only from valid duet files', async () => {
     const form = useUploadLyrics()
     const file = lrc(duet)
@@ -72,6 +95,7 @@ describe('music upload LRC defaults', () => {
     vi.spyOn(file, 'slice').mockReturnValue(slice)
     vi.spyOn(slice, 'text').mockImplementation(() => new Promise(resolve => { finish = resolve }))
     const pending = form.setLyrics(file)
+    await vi.waitFor(() => expect(slice.text).toHaveBeenCalled())
     expect(form.readingLyrics.value).toBe(true)
     await form.setLyrics(lrc(ordinary))
     finish(duet.slice(1))

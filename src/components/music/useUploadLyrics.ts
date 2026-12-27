@@ -35,9 +35,19 @@ export function useUploadLyrics() {
     notice.value = ''
     readingLyrics.value = !!file
     if (!file) return
+    if (/\.srt$/i.test(file.name)) {
+      notice.value = '按起止时间同步并过滤署名。连续字幕中的异常长句会提前收起。'
+      readingLyrics.value = false
+      return
+    }
     try {
       // Only the bounded duet header and its adjacent tags are needed.
-      const head = await file.slice(0, 516 * 1024).text()
+      const bytes = new Uint8Array(await file.slice(0, 2).arrayBuffer())
+      const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+        : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null
+      const head = utf16
+        ? new TextDecoder(utf16).decode(await file.slice(0, 1032 * 1024).arrayBuffer())
+        : await file.slice(0, 516 * 1024).text()
       if (uploadLyrics.value !== file || !head.startsWith('[tonks-duet-v1:')) return
       const parts = parseDuetLrc(head)
       if (!parts) {

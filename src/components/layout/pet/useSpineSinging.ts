@@ -5,7 +5,7 @@ import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { requestMouthTrack, sampleMouth } from '@/lib/lip-sync'
 import { parseLRC, currentLyric, LYRIC_HOLD_SECONDS, type LyricLine } from '@/lib/lrc'
 import type { SpeechBubbleApi } from './useSpeechBubble'
-import { singingLines, type SingingLine } from './singingCues'
+import { singingLines, withVocalises, type SingingLine } from './singingCues'
 import { createPhraseSampler, type SingingShape } from './singingViseme'
 import { inNoteCue, musicNoteCues } from './musicNoteCues'
 
@@ -60,7 +60,10 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
 
   const phrases = computed(() => singingLines(lyrics.value, music.currentSong?.lipSyncVersion))
   const line = computed<SingingLine | null>(() => singing.value ? currentLyric(phrases.value, music.currentTime) : null)
-  const cues = computed(() => musicNoteCues(lyrics.value, !!music.currentSong?.hasLyrics, music.duet, 'nichika'))
+  // A wordless solo animates the mouth, without a lyric bubble or a fake interlude.
+  const vocals = computed(() => music.duet ? phrases.value
+    : withVocalises(phrases.value, music.currentSong?.lipSyncVersion))
+  const cues = computed(() => musicNoteCues(vocals.value, !!music.currentSong?.hasLyrics, music.duet, 'nichika'))
   const notes = computed(() => singing.value && !line.value && inNoteCue(cues.value, music.currentTime))
   watch([line, notes], ([lyric, showNotes]) => {
     if (lyric) bubble.showLyric(lyric.texts[0] ?? '', lyric.texts[1] ?? '')
@@ -72,7 +75,7 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
   // normal cadence, but look up both jaw and vowel on the actual audio time.
   // Advance a shared cursor between frames and rewind it on backwards seeks.
   const phraseAt = computed(() => {
-    const rows = phrases.value.map((row, i, all) => ({
+    const rows = vocals.value.map((row, i, all) => ({
       ...row, end: Math.min(row.end ?? row.time + LYRIC_HOLD_SECONDS, all[i + 1]?.time ?? Infinity),
     }))
     let index = 0

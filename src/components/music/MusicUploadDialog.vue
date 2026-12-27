@@ -59,7 +59,7 @@ function pickFile() {
 function pickLyrics() {
   const input = document.createElement('input')
   input.type = 'file'
-  input.accept = '.lrc,text/plain'
+  input.accept = '.lrc,.srt,text/plain,application/x-subrip'
   input.onchange = () => {
     if (input.files?.[0]) void setLyrics(input.files[0])
   }
@@ -106,7 +106,9 @@ async function doUpload() {
       versionOf.value,
     )
     if (result.success) open.value = false
-    else uploadError.value = '上传失败，请检查歌曲和歌手是否重复。'
+    else if (result.code === 'invalid lyrics') {
+      uploadError.value = '请检查歌词格式和起止时间，使用 2 MB 以内的 UTF-8 或带 BOM 的 UTF-16 文件，并至少保留一句歌词。'
+    } else uploadError.value = '上传失败，请检查歌曲和歌手是否重复。'
   } catch {
     uploadError.value = '上传失败，请检查歌曲和登录状态后重试。'
   } finally {
@@ -171,7 +173,7 @@ async function doUpload() {
         </div>
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-xs text-muted-foreground">
-            <span>歌词（可选 · LRC）</span>
+            <span>歌词（可选 · LRC / SRT）</span>
             <button v-if="uploadLyrics" type="button" class="hover:text-foreground" @click="setLyrics(null)">移除歌词</button>
           </div>
           <button
@@ -179,7 +181,7 @@ async function doUpload() {
             @click="pickLyrics"
           >
             <span :class="uploadLyrics ? 'text-foreground' : 'text-muted-foreground'">
-              {{ uploadLyrics ? uploadLyrics.name : '选择 .lrc 文件（不选则为纯音乐）' }}
+              {{ uploadLyrics ? uploadLyrics.name : '选择 .lrc 或 .srt（不选则为纯音乐）' }}
             </span>
           </button>
           <p v-if="lyricsHint" role="status" class="text-xs text-muted-foreground">{{ lyricsHint }}</p>

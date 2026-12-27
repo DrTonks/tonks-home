@@ -22,6 +22,29 @@ const recordings: Record<string, readonly Cue[]> = {
   ],
 }
 
+// Audible lead vocalises in the backing-heavy bridge. Only run between the
+// two matching lyric anchors with their measured rest, never over new words.
+const vocalises = [
+  [70.58, 74.285, 79.64, 75.33, 78.39],
+  [154.57, 158.35, 167.32, 160.35, 162.72],
+  [154.57, 158.35, 167.32, 163.74, 165.88],
+  [195.42, 199.269, 204.41, 200.26, 203.27],
+] as const
+
+export function withVocalises(lines: SingingLine[], version?: string | null): SingingLine[] {
+  if (version !== '729847f8f527fbc7d1d9') return lines
+  const rows: SingingLine[] = []
+  for (const [i, line] of lines.entries()) {
+    rows.push(line)
+    for (const [anchor, stop, next, time, end] of vocalises) {
+      if (line.time === anchor && line.end === stop && lines[i + 1]?.time === next) {
+        rows.push({ time, end, texts: [], sustain: [time, time, end, 'open'] })
+      }
+    }
+  }
+  return rows
+}
+
 export function singingLines(lines: LyricLine[], version?: string | null): SingingLine[] {
   if (!version || !Object.prototype.hasOwnProperty.call(recordings, version)) return lines
   const cues = recordings[version]!

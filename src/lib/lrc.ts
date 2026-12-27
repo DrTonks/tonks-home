@@ -6,14 +6,16 @@
  */
 export interface LyricLine {
   time: number // 秒
-  end?: number // 分声部歌词有明确结束时间，下一句可能属于另一位歌手。
+  end?: number // 结束时间不含该时刻。休止、SRT 或分声部歌词可提供。
   texts: string[] // [原文, 译文?]
 }
 
-const TIME_TAG = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
+const TIME_TAG = /\[(\d{1,4}):([0-5]?\d)(?:[.:](\d{1,3}))?\]/g
 
 export function parseLRC(raw: string): LyricLine[] {
   if (!raw) return []
+  // SRT is normalized on upload. Its timestamps are exact (including rests).
+  const timed = /^\uFEFF?\[tonks-srt:1\](?:\r?\n|$)/.test(raw)
   const entries: { time: number; text: string }[] = []
 
   for (const line of raw.split(/\r?\n/)) {
@@ -37,13 +39,21 @@ export function parseLRC(raw: string): LyricLine[] {
   const merged: LyricLine[] = []
   for (const e of entries) {
     const last = merged[merged.length - 1]
-    if (last && Math.abs(last.time - e.time) < 0.05) {
+    // A short rest is meaningful even if it is under the LRC translation tolerance.
+    if (last && (last.time === e.time ||
+        (!timed && last.texts.length && e.text && e.time - last.time < 0.05))) {
       if (e.text) last.texts.push(e.text)
     } else {
       merged.push({ time: e.time, texts: e.text ? [e.text] : [] })
     }
   }
-  return merged.filter((l) => l.texts.length > 0)
+  // A bare timestamp closes the preceding line. Keep the cutoff when removing
+  // empty rows so the singer, interlude detection and phone agree on the gap.
+  for (let i = 0; i + 1 < merged.length; i++) {
+    const next = merged[i + 1]!
+    if (timed || !next.texts.length) merged[i]!.end = next.time
+  }
+  return merged.filter(line => line.texts.length)
 }
 
 export const LYRIC_HOLD_SECONDS = 7 // 无明确结束时间的普通歌词最多展示 7 秒。

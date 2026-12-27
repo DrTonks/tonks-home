@@ -57,6 +57,7 @@ export function useLive2DSinging(
 
   // LRC 歌词
   let lyrics: LyricLine[] = []
+  let hasCutoffs = false
   let loadedFor = ''
   let lastKey = ''
   let introTimer: ReturnType<typeof setTimeout> | null = null
@@ -80,8 +81,8 @@ export function useLive2DSinging(
     if (audio && !audio.paused && !audio.seeking && !audio.ended &&
         audio.readyState >= 3 && ticking && !document.hidden) {
       const t = audio.currentTime
-      // 短和声按声音时钟开合及切句，不等下次 timeupdate，尤其是拖动进度后。
-      if (harmonizing) updateLRC(t)
+      // 明确的主唱休止和短和声都跟随声音时钟，不等下次 timeupdate。
+      if (harmonizing || hasCutoffs) updateLRC(t)
       if (frames) {
         if (hasLyric) open = sampleMouth(frames, t)
       } else if (hasLyric && hasSignal.value) {
@@ -159,6 +160,7 @@ export function useLive2DSinging(
     cancelTrack = undefined
     frames = undefined
     lyrics = []
+    hasCutoffs = false
     hasLyric = false
     loadedFor = ''
     loadedVersion = null
@@ -193,6 +195,7 @@ export function useLive2DSinging(
       const lines = store.duetFallback ?? parseLRC(await getLyrics(song.filename))
       if (generation === trackGeneration && ticking) {
         lyrics = lines
+        hasCutoffs = lines.some(line => line.end !== undefined)
         updateLRC(store.currentTime)
       }
     }
