@@ -4,15 +4,19 @@ import { createHash, randomUUID } from 'node:crypto';
 
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+export function checkRoot(remoteDir) {
+  if (typeof remoteDir !== 'string' || !/^\/(?:[A-Za-z0-9_-]+\/){2,}[A-Za-z0-9_-]+$/.test(remoteDir)
+      || path.posix.normalize(remoteDir) !== remoteDir) {
+    throw new Error('Remote directory must be a canonical absolute site path (e.g. /var/www/html)');
+  }
+}
+
 export function resolveConfig(file = {}, env = process.env) {
   const pick = (key, field, fallback) => env[key] ?? file[field] ?? fallback;
   const provider = pick('DEPLOY_PROVIDER', 'provider', 'sftp');
   if (provider !== 'sftp') throw new Error('Only SFTP deployment is supported');
   const remoteDir = pick('DEPLOY_REMOTE_DIR', 'remoteDir', '/var/www/html');
-  if (typeof remoteDir !== 'string' || !/^\/(?:[A-Za-z0-9_-]+\/){2,}[A-Za-z0-9_-]+$/.test(remoteDir)
-      || path.posix.normalize(remoteDir) !== remoteDir) {
-    throw new Error('Remote directory must be a canonical absolute site path (e.g. /var/www/html)');
-  }
+  checkRoot(remoteDir);
   const port = Number(pick('SSH_PORT', 'port', 22));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid SSH port');
   // Explicit environment authentication replaces file authentication as a pair.
@@ -49,6 +53,11 @@ export function createPlan(root, { allowMissingMixes = false } = {}) {
   }
   if (fs.lstatSync(root).isSymbolicLink()) throw new Error('Artifact root cannot be a symlink');
   walk(root);
+  return validateArtifacts(files, { allowMissingMixes });
+}
+
+// Reuse the same reference and mix checks when restoring a saved release.
+export function validateArtifacts(files, { allowMissingMixes = false } = {}) {
   const byName = new Map(files.map(f => [f.name, f]));
   const requireFile = (name) => {
     const file = byName.get(name);
@@ -115,7 +124,7 @@ export function createPlan(root, { allowMissingMixes = false } = {}) {
   return { assets: selected.filter(f => !/\.html$/i.test(f.name)), html };
 }
 
-export async function publishPlan(sftp, plan, remoteDir) {
+export async function publishPlan(sftp, plan, remoteDir, beforeReplace = () => {}) {
   const id = randomUUID();
   const directories = new Map();
   function ensureDirectory(dir) {
@@ -131,10 +140,10 @@ export async function publishPlan(sftp, plan, remoteDir) {
     const target = path.posix.join(remoteDir, file.name);
     const temporary = `${target}.upload-${id}`;
     await ensureDirectory(path.posix.dirname(target));
-    await sftp.put(file.bytes, temporary);
+    await sftp.put(file.bytes, temporary, { writeStreamOptions: { flags: 'wx' } });
     const remote = await sftp.get(temporary);
     if (!Buffer.isBuffer(remote) || digest(remote) !== file.hash) throw new Error(`Remote verification failed: ${file.name}`);
-    return { temporary, target };
+    return { temporary, target, file };
   }
   let nextAsset = 0;
   let failed = false;
@@ -143,6 +152,7 @@ export async function publishPlan(sftp, plan, remoteDir) {
       const file = plan.assets[nextAsset++];
       try {
         const staged = await stage(file);
+        beforeReplace(file);
         await sftp.posixRename(staged.temporary, staged.target);
       } catch (error) {
         failed = true;
@@ -160,6 +170,9 @@ export async function publishPlan(sftp, plan, remoteDir) {
   // Verify every HTML temporary file before replacing any live HTML.
   const pages = [];
   for (const file of plan.html) pages.push(await stage(file));
-  for (const page of pages) await sftp.posixRename(page.temporary, page.target);
+  for (const page of pages) {
+    beforeReplace(page.file);
+    await sftp.posixRename(page.temporary, page.target);
+  }
   // No unlink/rmdir, including on failure. A failed release keeps old hash assets.
 }
