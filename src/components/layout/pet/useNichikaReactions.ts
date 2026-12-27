@@ -1,5 +1,5 @@
 import { watch } from 'vue'
-import { delivery, readCue } from './nichikaExpression'
+import { delivery, readCue, type Performance } from './nichikaExpression'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { legacyReaction, reactionPicker } from '@/lib/petReactions'
 import type { SpeechBubbleApi } from './useSpeechBubble'
@@ -24,7 +24,7 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
   let localRevision = -1
   let diaryRevision = -1
   let cueRevision = -1
-  let cue: ReturnType<typeof readCue>
+  let currentExpression: Performance | undefined
 
   function scripted(text: string, raw: unknown, diary: boolean) {
     if (bubble.visible.value || (diary ? !diaryOpen() : blocked())) return false
@@ -34,7 +34,7 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
       text, image, reactionId: next?.sticker,
       onImageShown: image ? () => reactionPicker.mark(image) : undefined,
     }, diary, diary)) return false
-    cue = next
+    currentExpression = next?.expression
     cueRevision = bubble.revision.value
     if (diary) diaryRevision = cueRevision
     else localRevision = cueRevision
@@ -42,7 +42,7 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
   }
 
   function expression() {
-    return cueRevision === bubble.revision.value ? cue?.expression : undefined
+    return cueRevision === bubble.revision.value ? currentExpression : undefined
   }
 
   // A model reply might arrive after a menu opened. Keep its text readable,
@@ -58,10 +58,16 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
     if (bubble.mode.value === 'emoji' || bubble.revision.value === localRevision) bubble.hide()
   })
 
-  function reply(text: string, id: string) {
-    if (blocked() || (bubble.visible.value && bubble.mode.value === 'status')) return false
+  function canReply() {
+    return !blocked() && !(bubble.visible.value && bubble.mode.value === 'status')
+  }
+
+  function reply(text: string, id: string, performance?: Performance) {
+    if (!canReply()) return false
     reactions.sayReply(text, id)
-    localRevision = bubble.revision.value
+    currentExpression = performance
+    cueRevision = bubble.revision.value
+    localRevision = cueRevision
     return true
   }
 
@@ -74,7 +80,7 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
   }
 
   return {
-    reply, idle, expression,
+    reply, canReply, idle, expression,
     diary: (text: string, raw: unknown) => scripted(text, raw, true),
     review: (text: string, raw: unknown) => scripted(text, raw, false),
   }

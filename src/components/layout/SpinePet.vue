@@ -16,7 +16,7 @@ import ContextMenu from './ContextMenu.vue'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
-import { delivery, speakLine } from './pet/nichikaExpression'
+import { delivery, restingExpression, speakLine, type Performance } from './pet/nichikaExpression'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
@@ -195,8 +195,6 @@ const aboveHead = computed(() => props.guest || inviting.value || (!!songHello.v
 const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive, reactions.review)
 let chatter = 0
 let speechEnd = 0
-let replyPose: Pose | undefined
-let replyRevision = -1
 const repertoire = createRepertoire()
 const chatterTick = 28000
 let nextChat = performance.now() + chatterTick * pick([1, 2])
@@ -274,10 +272,9 @@ function say(text: string) {
   if (!active.value || singing.value || asking.value || petEnv.dialogActive) return
   bubble.say(text, true, true)
 }
-function react(text: string, id: string, pose?: Pose) {
-  if (!reactions.reply(text, id)) return false
-  replyRevision = bubble.revision.value
-  replyPose = pose
+function react(text: string, id: string, act?: Pose | Performance) {
+  const expression = typeof act === 'string' ? delivery(id, act) : act
+  if (!reactions.reply(text, id, expression)) return false
   lastComment = performance.now()
   return true
 }
@@ -291,12 +288,10 @@ function poke(event?: PointerEvent) {
     actor.value?.glance('yes')
     lastNod = now
   }
-  if (busy() || petEnv.dialogActive || musicBusy()) return
+  if (!reactions.canReply()) return
   const hit = repertoire.poke(now)
   if (!hit) return
-  if (hit.scene === 'annoyed') react(hit.text, 'n_angry', 'anger1')
-  else if (hit.scene === 'again') react(hit.text, 'n_flat', pick(['think2', 'wait2'] as const))
-  else react(hit.text, 'n_wave', pick(['touch', 'surp2', 'smile2', 'shy1'] as const))
+  react(hit.text, hit.sticker, hit.expression)
 }
 function signal(_x: number, _y: number, double: boolean) {
   return double && react('嗯？在叫我吗？', 'n_curious')
@@ -608,11 +603,10 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), 1650)
     } else if (speaking) {
-      const body = replyRevision === bubble.revision.value ? replyPose : undefined
-      const expression = reactions.expression() ?? delivery(bubble.reactionId.value, body)
+      const expression = reactions.expression() ?? delivery(bubble.reactionId.value)
       cleanup(speakLine(model, bubble.text.value, expression))
     } else if (bubble.visible.value && bubble.mode.value === 'emoji')
-      model.pose(...(reactions.expression() ?? reactionPose(bubble.emoji.value)))
+      model.pose(...restingExpression(reactions.expression() ?? reactionPose(bubble.emoji.value)))
     else if (greeting.value) model.pose('smile1', 'smile')
     else model.pose('wait', 'wait')
 })

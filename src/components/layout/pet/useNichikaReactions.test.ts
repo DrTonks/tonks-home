@@ -75,6 +75,17 @@ describe('Nichika reaction priority', () => {
     expect(reactionPicker.mark).not.toHaveBeenCalled()
   })
 
+  it('keeps the selected face independent of sticker cooldown and scoped to one reply', () => {
+    const { bubble, reactions } = setup()
+    vi.spyOn(reactionPicker, 'reply').mockReturnValue(undefined)
+    expect(reactions.reply('安可？我还没唱呢。', 'n_star', ['anger1', 'smile', 'excite'])).toBe(true)
+    expect(reactions.expression()).toEqual(['anger1', 'smile', 'excite'])
+    bubble.say('新的台词。', true, true)
+    expect(reactions.expression()).toBeUndefined()
+    bubble.showStatus('thinking')
+    expect(reactions.canReply()).toBe(false)
+  })
+
   it('lets idle pictures fill only quiet gaps', () => {
     const { bubble, busy, reactions } = setup()
     vi.spyOn(reactionPicker, 'local').mockReturnValue({ ...findReaction('nichika', 'n_rest')!, imageOnly: true })

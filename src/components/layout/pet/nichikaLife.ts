@@ -1,4 +1,5 @@
 import lines from '@/data/nichika-lines.json'
+import type { Performance } from './nichikaExpression'
 import type { WelcomeActor } from '../welcome/actor'
 
 const urls = import.meta.glob<string>('/src/assets/nichika-motions/*.bin', { query: '?url', import: 'default' })
@@ -25,10 +26,43 @@ export function dailyScenes(now: Date): Scene[] {
   return scenes
 }
 
+// Choose the line, expression and optional sticker as one reply. A pose name
+// describes the body only: anger1 is the hands-on-hips stance, even for a smile.
+type Tap = {
+  scene: Scene
+  sticker: string
+  weight: [number, number, number] // first, repeated, fourth
+  looks: [Performance, ...Performance[]]
+}
+const taps: Tap[] = [
+  { scene: 'poke', sticker: 'n_wave', weight: [5, 0, 0],
+    looks: [['touch', 'smile', 'wait'], ['smile2', 'smile', 'excite']] },
+  { scene: 'startled', sticker: 'n_startle', weight: [3, 1, 0],
+    looks: [['surp2', 'surp', 'surp'], ['touch', 'surp', 'surp']] },
+  { scene: 'flustered', sticker: 'n_sweat', weight: [2, 2, 1],
+    looks: [['shy1', 'shy', 'shy'], ['think2', 'shy', 'shy']] },
+  { scene: 'greet', sticker: 'n_ok', weight: [2, 0, 0],
+    looks: [['wait1', 'smile', 'smile1'], ['smile1', 'smile', 'excite']] },
+  { scene: 'again', sticker: 'n_curious', weight: [0, 3, 1],
+    looks: [['think1', 'wait', 'serious'], ['think2', 'wait', 'surp']] },
+  { scene: 'indulgent', sticker: 'n_cheer', weight: [0, 4, 4],
+    looks: [['anger1', 'smile', 'smile2'], ['smile2', 'smile', 'smile1']] },
+  { scene: 'tease', sticker: 'n_star', weight: [0, 4, 3],
+    looks: [['anger1', 'smile', 'excite'], ['anger1', 'smile', 'wait']] },
+  { scene: 'wry', sticker: 'n_flat', weight: [0, 2, 3],
+    looks: [['wait2', 'rebellion', 'rebellion1'], ['think2', 'rebellion', 'rebellion2']] },
+  { scene: 'annoyed', sticker: 'n_angry', weight: [0, 1, 4],
+    looks: [['anger1', 'anger', 'close3'], ['anger1', 'anger', 'anger2'],
+      ['think2', 'anger', 'rebellion1'], ['wait3', 'anger', 'close2']] },
+]
+
 // Keep history in memory only. Don't repeat an idle line during this visit.
-export function createRepertoire() {
+export function createRepertoire(random = Math.random) {
+  const recent: Scene[] = []
+  const lastLook = new Map<Scene, Performance>()
+  let nextTap = -Infinity
   const used = new Set<string>()
-  let last = ''
+  const lastLine = new Map<Scene, string>()
   let count = 0
   let previous = -Infinity
   function draw(scenes: Scene[], repeat = false) {
@@ -36,17 +70,38 @@ export function createRepertoire() {
     const unused = pool.filter(text => !used.has(text))
     if (!unused.length && !repeat) return
     if (!unused.length) pool.forEach(text => used.delete(text))
-    last = pick(unused.length ? unused : pool.filter(text => text !== last))
-    used.add(last)
-    return last
+    // Other reactions may have intervened since the end of this scene's deck.
+    const fresh = unused.length ? unused : pool.filter(text => !scenes.some(scene => lastLine.get(scene) === text))
+    const line = pick(fresh.length ? fresh : pool)
+    used.add(line)
+    for (const scene of scenes) if (lines[scene].includes(line)) lastLine.set(scene, line)
+    return line
   }
   function poke(now: number) {
-    if (now - previous < 650) return
+    if (now < nextTap) return
     count = now - previous < 5200 ? count + 1 : 1
     previous = now
-    const scene = count >= 4 ? 'annoyed' : count > 1 ? 'again' : 'poke'
-    if (count >= 4) previous += 3500
-    return { scene, text: draw([scene], true)! }
+    const tier = count === 1 ? 0 : count < 4 ? 1 : 2
+    nextTap = now + 650
+    if (count === 4) {
+      nextTap += 3500
+      count = 0
+    }
+    const pool = taps.filter(tap => tap.weight[tier] > 0)
+    const fresh = pool.filter(tap => !recent.includes(tap.scene))
+    const available = fresh.length ? fresh : pool
+    let roll = random() * available.reduce((sum, tap) => sum + tap.weight[tier], 0)
+    const tap = available.find(item => {
+      roll -= item.weight[tier]
+      return roll < 0
+    }) ?? available.at(-1)!
+    recent.push(tap.scene)
+    if (recent.length > 2) recent.shift()
+
+    const options = tap.looks.filter(look => look !== lastLook.get(tap.scene))
+    const expression = options[Math.floor(random() * options.length)] ?? tap.looks[0]
+    lastLook.set(tap.scene, expression)
+    return { scene: tap.scene, text: draw([tap.scene], true)!, sticker: tap.sticker, expression }
   }
   return { draw, poke }
 }

@@ -1,7 +1,7 @@
 import type { WelcomeActor } from '../welcome/actor'
 import { findReaction } from '@/lib/petReactions'
 
-type Performance = Parameters<WelcomeActor['pose']>
+export type Performance = Parameters<WelcomeActor['pose']>
 type Pose = Performance[0]
 
 // A server may name a mood, never an animation, asset URL or duration.
@@ -50,6 +50,17 @@ export function delivery(id?: string, body?: Pose): Performance {
   return [body ?? 'wait', 'wait']
 }
 
+// Reopen the eyes with a compatible brow / blush. Keep the body and mouth
+// through both the quiet beat and a follow-up sticker.
+export function restingExpression(expression: Performance): Performance {
+  const [body, lip, face] = expression
+  if (face === 'smile1') return [body, lip, 'wait']
+  if (face === 'smile2') return [body, lip, 'excite']
+  if (face === 'close2') return [body, lip, 'anger1']
+  if (face === 'close3') return [body, lip, 'anger2']
+  return expression
+}
+
 // A little anticipation, one quiet beat at a clause break, then keep the
 // authored closed mouth through the reading pause. No per-frame polling.
 export function speakLine(model: WelcomeActor, text: string, expression: Performance) {
@@ -63,7 +74,7 @@ export function speakLine(model: WelcomeActor, text: string, expression: Perform
     i >= 2 && i <= length - 4 && '，。！？、…,.!?'.includes(char))
   model.cancelGlance?.()
   model.pose(...expression)
-  after(120, true)
+  after(expression[1] === 'anger' ? 260 : 120, true)
   if (split >= 0 && length > 8) {
     const at = 140 + Math.round((end - 210) * (split + 1) / length)
     if (at > 365 && end - at > 380) {
@@ -72,6 +83,8 @@ export function speakLine(model: WelcomeActor, text: string, expression: Perform
     }
   }
   after(end, false)
+  const rest = restingExpression(expression)
+  if (rest !== expression) timers.push(window.setTimeout(() => model.pose(...rest), end + 490))
   return () => {
     timers.forEach(t => clearTimeout(t))
     model.speaking(false)
