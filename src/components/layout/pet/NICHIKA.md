@@ -17,6 +17,13 @@
 - 衣橱和桌面共用一块画布。打开后从原槽位移入试衣区，返回时重新测量槽位。中途关闭取当前渲染位置，减少动态效果时直接切换。
 - 启动本地开发服务后运行 `node scripts/test-nichika-browser.mjs http://127.0.0.1:5173`。使用临时 Edge 和 Playwright，可用 PLAYWRIGHT_MODULE_PATH 指向本机 Playwright 的 index.mjs。
 
+## 常驻表情与台词
+
+- 日记和推荐沿用已有请求。后端仍返回 `lines.nichika`，可附带 `cues.nichika`。前端只接受 [nichikaExpression.ts](./nichikaExpression.ts) 中的情绪名、强度 1 或 2，以及日花自己的可选表情包 ID。旧缓存只有文字也能播放。
+- 在 `moods` 中按强度配置姿势、说话嘴型和可选的面部动作。身体及袖子的衔接在轨道 0，嘴型在 1，表情在 2，临时视线在 3。唱歌沿用独立口型。不要把整套身体动作放进面部轨道。
+- 台词先起表情，120 毫秒后开口，遇到合适的标点停一次。表情包有独立冷却，未显示图片也可做表情。连续戳的计数在 [nichikaLife.ts](./nichikaLife.ts)，验证时每隔约一秒戳一次，第四次等台词说完再看闭嘴动作。
+- 新增动作名时更新 `scripts/prepare-nichika-motions.mjs`，在主页仓库运行 `node scripts/prepare-nichika-motions.mjs ../blogExample/nichika`。检查缺失动作时的回退，勿把可选动作并入公告首屏。运行 `pnpm exec vitest run src/components/layout/pet/nichikaExpression.test.ts src/components/layout/pet/nichikaCues.test.ts`，再实际检查快速戳、翻页、切歌和换装。
+
 ## 按时间换装
 
 未固定穿着时，按浏览器本地时间在 6、12、18、22 点选早晨、午后、傍晚或夜间服装。优先选缓存里符合主题的款式，12 月 24 日和 25 日优先圣诞装。未下载任何服装时穿校服。唱歌、通话、打开弹窗或拖动时等空闲再换。选中具体服饰即固定，想恢复时在衣橱里选自动模式。清除缓存后不会重新下载。

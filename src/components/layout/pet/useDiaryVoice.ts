@@ -38,7 +38,7 @@ export function useDiaryVoice(reading: () => DiaryPage | null) {
   watch([reading, speaker, focused], ([page, current, active], _, cleanup) => {
     if (!active || !page || !current || !petAiAvailable(current.pet) || seen.has(page.day)) return
     const earliest = performance.now() + 5000
-    const { bubble, pet, busy } = current
+    const { bubble, pet, busy, speakDiary } = current
     const controller = new AbortController()
     let spoken: number | undefined
     let timeout = 0
@@ -66,15 +66,19 @@ export function useDiaryVoice(reading: () => DiaryPage | null) {
           return
         }
         if (response.status !== 200) return
-        const { lines } = await response.json()
+        const { lines, cues } = await response.json()
         let line: unknown = lines?.[pet]
+        const cue = validLine(line) ? cues?.[pet] : undefined
         // Only fill the gap in a valid legacy response. Stay quiet on HTTP
         // errors, malformed data, disabled AI or a changed reading session.
         if (pet === 'nichika' && !validLine(line) && validLine(lines?.static) && validLine(lines?.live2d)) {
           line = quietLines[Math.floor(Math.random() * quietLines.length)]
         }
-        if (validLine(line) && available() &&
-            bubble.revision.value === revision && bubble.say(line, true, true)) spoken = bubble.revision.value
+        if (!validLine(line) || !available() || bubble.revision.value !== revision) return
+        const delivered = speakDiary
+          ? speakDiary(line, cue)
+          : bubble.say(line, true, true)
+        if (delivered) spoken = bubble.revision.value
       } catch { /* Reading works without AI. */ }
     }
 

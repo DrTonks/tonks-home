@@ -16,6 +16,7 @@ import ContextMenu from './ContextMenu.vue'
 import QuestionBubble from './pet/QuestionBubble.vue'
 import SpeechBubble from './pet/SpeechBubble.vue'
 import { useSpeechBubble } from './pet/useSpeechBubble'
+import { delivery, speakLine } from './pet/nichikaExpression'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
@@ -180,17 +181,18 @@ const occupied = () => !!phone.value || occupiedOutsidePhone()
 const busy = () => occupied() || !!songHello.value
 // Pausing the sing-along should leave the resident free to interact.
 const musicBusy = () => music.isPlaying && (!muted.value || !!props.guest)
-const reactions = useNichikaReactions(bubble, () =>
-  busy() || !!props.songGreeting || musicBusy() || petEnv.dialogActive)
+const reactions = useNichikaReactions(bubble,
+  () => busy() || !!props.songGreeting || musicBusy() || petEnv.dialogActive,
+  () => !props.guest && !busy() && !musicBusy() && petEnv.dialogPanel?.dataset.petPanel === 'diary')
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
-usePanelSpeaker({ pet: 'nichika', bubble, busy, panel: () => petEnv.dialogPanel, figure: () => canvas.value }, () => !props.guest && active.value)
+usePanelSpeaker({ pet: 'nichika', bubble, busy, speakDiary: reactions.diary, panel: () => petEnv.dialogPanel, figure: () => canvas.value }, () => !props.guest && active.value)
 const inviting = useRecordInvitation({
   music, bubble, panel: () => petEnv.dialogPanel,
   busy: () => props.guest || busy() || (!actor.value && !(still.value && previewReady.value)),
 })
 const aboveHead = computed(() => props.guest || inviting.value || (!!songHello.value && petEnv.dialogActive))
-const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive)
+const offerNews = useIdleNews('nichika', bubble, () => busy() || petEnv.dialogActive, reactions.review)
 let chatter = 0
 let speechEnd = 0
 let replyPose: Pose | undefined
@@ -275,7 +277,7 @@ function say(text: string) {
 function react(text: string, id: string, pose?: Pose) {
   if (!reactions.reply(text, id)) return false
   replyRevision = bubble.revision.value
-  replyPose = pose ?? (id === 'n_angry' ? 'anger1' : 'surp1')
+  replyPose = pose
   lastComment = performance.now()
   return true
 }
@@ -293,7 +295,7 @@ function poke(event?: PointerEvent) {
   const hit = repertoire.poke(now)
   if (!hit) return
   if (hit.scene === 'annoyed') react(hit.text, 'n_angry', 'anger1')
-  else if (hit.scene === 'again') react(hit.text, 'n_flat', pick(['think2', 'shy1', 'surp2'] as const))
+  else if (hit.scene === 'again') react(hit.text, 'n_flat', pick(['think2', 'wait2'] as const))
   else react(hit.text, 'n_wave', pick(['touch', 'surp2', 'smile2', 'shy1'] as const))
 }
 function signal(_x: number, _y: number, double: boolean) {
@@ -590,8 +592,9 @@ watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) =>
   cleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
-watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble.text, greeting, songHello, bubble.revision],
-  ([model, vocal, call], [previous, wasVocal, wasCalling, oldStage]) => {
+watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble.text,
+  () => !bubble.visible.value && greeting.value, songHello, bubble.revision],
+  ([model, vocal, call], [previous, wasVocal, wasCalling, oldStage], cleanup) => {
     if (vocal && wasVocal && previous === model && !call && !wasCalling && oldStage === stage.value) return
     clearTimeout(speechEnd)
     if (!model || call) return
@@ -605,11 +608,11 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), 1650)
     } else if (speaking) {
-      const pose = replyRevision === bubble.revision.value && replyPose ? replyPose : 'smile1'
-      model.pose(pose, pose.startsWith('surp') ? 'surp' : pose.startsWith('smile') ? 'smile' : 'wait')
-      model.speaking(true)
-      speechEnd = window.setTimeout(() => model.speaking(false), Math.min(6200, 200 + bubble.text.value.length * 90))
-    } else if (bubble.visible.value && bubble.mode.value === 'emoji') model.pose(...reactionPose(bubble.emoji.value))
+      const body = replyRevision === bubble.revision.value ? replyPose : undefined
+      const expression = reactions.expression() ?? delivery(bubble.reactionId.value, body)
+      cleanup(speakLine(model, bubble.text.value, expression))
+    } else if (bubble.visible.value && bubble.mode.value === 'emoji')
+      model.pose(...(reactions.expression() ?? reactionPose(bubble.emoji.value)))
     else if (greeting.value) model.pose('smile1', 'smile')
     else model.pose('wait', 'wait')
 })

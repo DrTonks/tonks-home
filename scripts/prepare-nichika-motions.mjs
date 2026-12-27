@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 const out = new URL('../src/assets/nichika-motions/',import.meta.url)
 const catalog = JSON.parse(await readFile(new URL('../src/data/nichika-outfits.json',import.meta.url)))
-const names = 'wait1 wait2 wait3 wait4 touch shy1 think2 smile2 surp2 anger1 sad1 yes no eye_left eye_right eye_front'.split(' ')
+// Stay on the resident's optional pack. The welcome and mobile entry points
+// do not need these facial timelines or any additional texture.
+const names = [
+  'wait1 wait2 wait3 wait4 touch shy1 think2 smile2 surp2 anger1 sad1 yes no eye_left eye_right eye_front',
+  'face_anger1 face_anger2 face_rebellion1 face_rebellion2 face_sad face_shy face_serious face_surp face_excite',
+  'lip_anger lip_anger_s lip_sad lip_sad_s lip_shy lip_rebellion',
+].join(' ').split(' ')
 await mkdir(out,{ recursive:true })
 const seen = new Map()
 for (const {id} of catalog) {

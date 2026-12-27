@@ -1,4 +1,5 @@
 import { watch } from 'vue'
+import { delivery, readCue } from './nichikaExpression'
 import { usePetReactions } from '@/composables/usePetReactions'
 import { legacyReaction, reactionPicker } from '@/lib/petReactions'
 import type { SpeechBubbleApi } from './useSpeechBubble'
@@ -7,8 +8,9 @@ import type { WelcomeActor } from '../welcome/actor'
 // Use only expressions available on every outfit, including the default one.
 export function reactionPose(src: string): Parameters<WelcomeActor['pose']> {
   const item = legacyReaction('nichika', src)
-  if (item?.id === 'n_angry') return ['anger1', 'wait']
-  if (item?.id === 'n_moved') return ['sad1', 'wait']
+  if (item?.id === 'n_angry') return ['anger1', 'anger', 'rebellion1']
+  if (item?.id === 'n_moved') return ['sad1', 'sad', 'sad']
+  if (item?.id === 'n_flat' || item?.id === 'n_sweat') return delivery(item.id)
   if (item?.id === 'n_curious') return ['think2', 'wait']
   if (item?.id === 'n_startle') return ['surp1', 'surp']
   if (item?.scenes.some(scene => ['happy', 'greeting'].includes(scene))) return ['smile1', 'smile']
@@ -16,14 +18,42 @@ export function reactionPose(src: string): Parameters<WelcomeActor['pose']> {
   return ['think1', 'wait']
 }
 
-export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => boolean) {
+export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => boolean,
+  diaryOpen: () => boolean = () => false) {
   const reactions = usePetReactions('nichika', bubble)
   let localRevision = -1
+  let diaryRevision = -1
+  let cueRevision = -1
+  let cue: ReturnType<typeof readCue>
+
+  function scripted(text: string, raw: unknown, diary: boolean) {
+    if (bubble.visible.value || (diary ? !diaryOpen() : blocked())) return false
+    const next = readCue(raw)
+    const image = reactionPicker.reply('nichika', next?.sticker)
+    if (!bubble.sayReply({
+      text, image, reactionId: next?.sticker,
+      onImageShown: image ? () => reactionPicker.mark(image) : undefined,
+    }, diary, diary)) return false
+    cue = next
+    cueRevision = bubble.revision.value
+    if (diary) diaryRevision = cueRevision
+    else localRevision = cueRevision
+    return true
+  }
+
+  function expression() {
+    return cueRevision === bubble.revision.value ? cue?.expression : undefined
+  }
 
   // A model reply might arrive after a menu opened. Keep its text readable,
   // but suppress the follow-up image. Short local reactions can yield entirely.
-  watch([blocked, bubble.revision], ([occupied]) => {
-    if (!occupied || !bubble.visible.value || bubble.isMusicMode()) return
+  watch([blocked, diaryOpen, bubble.revision], ([occupied, reading, revision]) => {
+    if (!bubble.visible.value || bubble.isMusicMode()) return
+    if (revision === diaryRevision) {
+      if (!reading) bubble.hide()
+      return
+    }
+    if (!occupied) return
     bubble.cancelPendingReaction()
     if (bubble.mode.value === 'emoji' || bubble.revision.value === localRevision) bubble.hide()
   })
@@ -43,5 +73,9 @@ export function useNichikaReactions(bubble: SpeechBubbleApi, blocked: () => bool
     bubble.sayReply({ text: '', image, onImageShown: () => reactionPicker.mark(image) }, false, true)
   }
 
-  return { reply, idle }
+  return {
+    reply, idle, expression,
+    diary: (text: string, raw: unknown) => scripted(text, raw, true),
+    review: (text: string, raw: unknown) => scripted(text, raw, false),
+  }
 }

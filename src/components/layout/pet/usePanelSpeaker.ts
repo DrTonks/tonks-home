@@ -7,6 +7,7 @@ type Speaker = {
   bubble: SpeechBubbleApi
   busy: () => boolean
   repositioning?: () => boolean
+  speakDiary?: (text: string, cue: unknown) => boolean
   panel: () => HTMLElement | null
   figure: () => HTMLElement | null | undefined
 }

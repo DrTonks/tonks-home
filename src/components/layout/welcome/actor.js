@@ -74,21 +74,38 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   const reader = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas))
   const data = reader.readSkeletonData(model)
   const clips = { ...model.animations }
-  function extend(pack, requested) {
+  function extend(pack, [poseName, voice, face]) {
     if (!pack) return
-    const missing = !clips[requested]
+    const missing = [poseName, 'lip_' + voice, 'face_' + face].filter(key => !clips[key])
     for (const [key, clip] of Object.entries(pack)) {
       if (clips[key]) continue
       reader.readAnimation(clip, key, data)
       clips[key] = clip
     }
-    return missing && !!clips[requested]
+    return missing.some(key => !!clips[key])
   }
+  // Body and sleeve relays stay on 0, lips on 1. A glance can briefly
+  // override the eyes on 2 without re-starting the facial expression.
+  const faceTrack = 2, glanceTrack = 3
   function glance(name) {
     if (!clips[name]) return
-    const entry = state.setAnimation(2,name,false)
+    const entry = state.setAnimation(glanceTrack,name,false)
     entry.mixDuration = .22
-    state.addEmptyAnimation(2,.32, name.startsWith('eye_') ? 1.5 : entry.animationEnd)
+    state.addEmptyAnimation(glanceTrack,.32, name.startsWith('eye_') ? 1.5 : entry.animationEnd)
+  }
+  function expression(face) {
+    const name = face && clips['face_' + face] ? 'face_' + face : undefined
+    const last = state.getCurrent(faceTrack)
+    if (last?.animation.name === name) return
+    if (!name) {
+      if (last && last.animation.name !== '<empty>') state.setEmptyAnimation(faceTrack, .22)
+      return
+    }
+    // The authored two-second loops blink at the seam. Avoid another
+    // half-blink as a text bubble hands off to its matching sticker.
+    const entry = state.setAnimation(faceTrack, name, true)
+    entry.mixDuration = .20
+    entry.trackTime = .26
   }
   const skeleton = new spine.Skeleton(data)
   const mix = new spine.AnimationStateData(data)
@@ -167,15 +184,19 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   function speaking(value, force=false) {
     if (!force && open===value) return
     open = value
-    const entry = state.setAnimation(1,'lip_'+lip+(open?'':'_s'),open)
+    // Shy and rebellion have only a talking cycle. Close with the
+    // costume's own flat mouth, including when a line pauses.
+    const close = lip === 'shy' || lip === 'rebellion' ? 'sad' : lip
+    const entry = state.setAnimation(1,open ? 'lip_' + lip : 'lip_' + close + '_s',open)
     entry.mixDuration = .07
     if (open) entry.trackTime = .08 // skip most of the initial 100 ms closed hold
     entry.timeScale = open ? 1.12 : 1
   }
-  function pose(name, voice='wait', song=false) {
+  function pose(name, voice='wait', song=false, face) {
     // Keep the jaw and vowel blend continuous across singing poses.
     if (!sang) motion.reset()
-    lip = voice
+    expression(song ? undefined : face)
+    lip = clips['lip_' + voice] ? voice : 'wait'
     if (!clips[name]) name = fallbackPose(name, voice, song)
     if (!clips[name]) name = 'wait'
     const loop = clips[name].events?.find(e=>e.name==='loop_start')
@@ -220,7 +241,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     speaking(false,true)
   }
   function cancelGlance() {
-    if (state.getCurrent(2)) state.setEmptyAnimation(2, .18)
+    if (state.getCurrent(glanceTrack)) state.setEmptyAnimation(glanceTrack, .18)
   }
   return { pose, render, extend, glance, cancelGlance }
 }
@@ -240,7 +261,7 @@ function createActor(canvas, initial, extra, signal) {
   const renderer = new spine.webgl.SceneRenderer(canvas,context,true)
   let rig, sample, mode, vowel, currentPose = ['wait'], talking = false
   function applyPose(target) {
-    target.pose(currentPose[0], currentPose[1], mode === 'song')
+    target.pose(currentPose[0], currentPose[1], mode === 'song', currentPose[2])
   }
   function change({ model, atlas: text, image }) {
     if (gl.isContextLost()) throw Error('WebGL unavailable')
@@ -255,7 +276,7 @@ function createActor(canvas, initial, extra, signal) {
       const target = rig
       extra?.(model.skeleton.hash,signal).then(pack => {
         // Only restore a pose that was using a fallback on the current rig.
-        if (rig === target && !signal.aborted && target.extend(pack, currentPose[0]))
+        if (rig === target && !signal.aborted && target.extend(pack, currentPose))
           applyPose(target)
       }).catch(() => { /* Offline: use the original five poses. */ })
     } catch (error) {

@@ -18,6 +18,7 @@ export function usePetReactions(pet: PetPersona, bubble: SpeechBubbleApi) {
     const image = reactionPicker.reply(pet, emojiId || legacy?.id)
     // Preserve acknowledgement prefixes, even when a legacy fixed reply is an image.
     bubble.sayReply({
+      reactionId: emojiId || legacy?.id,
       text: `${prefix.trim()}${legacy?.fallback || legacy?.label || text.trim()}`,
       image,
       onImageShown: image ? () => reactionPicker.mark(image) : undefined,

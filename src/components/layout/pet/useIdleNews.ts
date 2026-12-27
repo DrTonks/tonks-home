@@ -5,7 +5,7 @@ import type { PetType } from '@/stores/petEnv'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 
 type Index = { day: string; diary: boolean; topics: string[] }
-type Review = { title: string; lines?: Partial<Record<PetType, string>> }
+type Review = { title: string; lines?: Partial<Record<PetType, string>>; cues?: Partial<Record<PetType, unknown>> }
 const key = 'pet_idle_v1:'
 const memory = new Set<string>()
 // The server can keep a two-pet response for three days. Temporarily skip
@@ -46,7 +46,7 @@ function remember(id: string) {
 // switching pets, a newer bubble, a song or an interaction invalidates it.
 let nextCheck = 0
 export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible' | 'revision' | 'say'>,
-  busy: () => boolean) {
+  busy: () => boolean, sayReview?: (text: string, cue: unknown) => boolean) {
   let request: AbortController | undefined
   let disposed = false
   let nextIndexCheck = 0
@@ -106,7 +106,7 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
         method: 'POST', credentials: 'omit', signal, headers: { 'X-Client-ID': getPetAIClientId() },
       })
       if (!response.ok || response.status === 204) return interrupted()
-      const { title, lines }: Review = await response.json()
+      const { title, lines, cues }: Review = await response.json()
       if (interrupted() || seen(topic)) return true
       const line = lines?.[pet]
       if (typeof line !== 'string' || !line.trim()) {
@@ -115,7 +115,8 @@ export function useIdleNews(pet: PetType, bubble: Pick<SpeechBubbleApi, 'visible
         if (unread.every(t => deferred.has(t))) nextIndexCheck = Date.now() + 15 * 60_000
         return true
       }
-      if (title && bubble.say(recommendation[pet] + '《' + title + '》。' + line)) {
+      const text = recommendation[pet] + '《' + title + '》。' + line
+      if (title && (sayReview ? sayReview(text, cues?.[pet]) : bubble.say(text))) {
         remember(topic)
         nextCheck = Date.now() + 180_000
       }

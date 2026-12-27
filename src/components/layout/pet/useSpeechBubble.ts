@@ -17,6 +17,7 @@ export interface SpeechReply {
   image?: { src: string; label: string }
   onImageShown?: () => void
   imageOnlyMs?: number
+  reactionId?: string
 }
 
 const THINK_MS = 600 // "..." 思考缓冲
@@ -43,6 +44,8 @@ export function useSpeechBubble() {
   const original = ref('')
   const translation = ref('')
   const revision = ref(0)
+  // Keep the intent even if the image is on cooldown. Only current replies use it.
+  const reactionId = ref<string>()
   const emojiLabel = ref('表情')
   const emoji = ref('') // 表情包图片路径（emoji 模式）
 
@@ -85,6 +88,7 @@ export function useSpeechBubble() {
     if (petEnv.isQuestionActive && !force) return false
     if (!force && performance.now() - lastHideAt < SAY_COOLDOWN) return false
     clearTimers()
+    reactionId.value = reply.reactionId
     pendingImage = image
     onImageShown = reply.onImageShown
     revision.value++
@@ -176,6 +180,7 @@ export function useSpeechBubble() {
     emoji,
     emojiLabel,
     revision,
+    reactionId,
     say,
     sayReply,
     cancelPendingReaction,
