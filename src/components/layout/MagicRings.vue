@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import * as THREE from 'three'
+import { Color } from 'three'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 
-const vertexShader = `
+// A single screen-space pass. Keep the effect in the desktop background chunk
+// so switching themes never waits for a scene runtime or an extra request.
+const vertexShader = `#version 300 es
 void main() {
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec2 uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 `
 
-const fragmentShader = `
+const fragmentShader = `#version 300 es
 precision highp float;
+out vec4 fragColor;
 
 uniform float uTime, uAttenuation, uLineThickness;
 uniform float uBaseRadius, uRadiusStep, uScaleRate;
@@ -59,7 +63,7 @@ void main() {
   float n = fract(sin(dot(gl_FragCoord.xy + uTime * 100.0, vec2(12.9898, 78.233))) * 43758.5453);
   c += (n - 0.5) * uNoiseAmount;
   float b = max(c.r, max(c.g, c.b));
-  gl_FragColor = vec4(c, b * b * b * uOpacity);
+  fragColor = vec4(c, b * b * b * uOpacity);
 }
 `
 
@@ -120,104 +124,74 @@ const currentOpacityRef = ref(0)
 const isHoveredRef = ref(false)
 const burstRef = ref(0)
 
-const propsRef = computed(() => ({
-  color: props.color,
-  colorTwo: props.colorTwo,
-  speed: props.speed,
-  ringCount: props.ringCount,
-  attenuation: props.attenuation,
-  lineThickness: props.lineThickness,
-  baseRadius: props.baseRadius,
-  radiusStep: props.radiusStep,
-  scaleRate: props.scaleRate,
-  opacity: props.opacity,
-  blur: props.blur,
-  noiseAmount: props.noiseAmount,
-  rotation: props.rotation,
-  ringGap: props.ringGap,
-  fadeIn: props.fadeIn,
-  fadeOut: props.fadeOut,
-  followMouse: props.followMouse,
-  mouseInfluence: props.mouseInfluence,
-  hoverScale: props.hoverScale,
-  parallax: props.parallax,
-  clickBurst: props.clickBurst,
-}))
+const primary = computed(() => new Color(props.color))
+const secondary = computed(() => new Color(props.colorTwo))
 
-let renderer: THREE.WebGLRenderer | null = null
-let frameId = 0
-let ro: ResizeObserver | null = null
+function createPass(gl: WebGL2RenderingContext) {
+  const program = gl.createProgram()
+  if (!program) return
+  for (const [kind, source] of [
+    [gl.VERTEX_SHADER, vertexShader],
+    [gl.FRAGMENT_SHADER, fragmentShader],
+  ] as const) {
+    const shader = gl.createShader(kind)
+    if (!shader) {
+      gl.deleteProgram(program)
+      return
+    }
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
+    gl.attachShader(program, shader)
+    gl.deleteShader(shader)
+  }
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program)
+    return
+  }
 
-const cleanupFns: (() => void)[] = []
+  const uniforms: Record<string, WebGLUniformLocation | null> = {}
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
+  for (let i = 0; i < count; i++) {
+    const name = gl.getActiveUniform(program, i)!.name
+    uniforms[name] = gl.getUniformLocation(program, name)
+  }
+  gl.useProgram(program)
+  // Match the original transparent material on a premultiplied canvas.
+  gl.enable(gl.BLEND)
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  return { program, uniforms }
+}
+
+let cleanup: (() => void) | undefined
 onMounted(() => {
   const mount = mountRef.value
   if (!mount) return
-
-  try {
-    renderer = new THREE.WebGLRenderer({ alpha: true })
-  } catch {
-    return
-  }
-
-  if (!renderer.capabilities.isWebGL2) {
-    renderer.dispose()
-    return
-  }
-
-  renderer.setClearColor(0x000000, 0)
-  mount.appendChild(renderer.domElement)
-
-  const scene = new THREE.Scene()
-  const camera = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.1, 10)
-  camera.position.z = 1
-
-  const uniforms = {
-    uTime: { value: 0 },
-    uAttenuation: { value: 0 },
-    uResolution: { value: new THREE.Vector2() },
-    uColor: { value: new THREE.Color() },
-    uColorTwo: { value: new THREE.Color() },
-    uLineThickness: { value: 0 },
-    uBaseRadius: { value: 0 },
-    uRadiusStep: { value: 0 },
-    uScaleRate: { value: 0 },
-    uRingCount: { value: 0 },
-    uOpacity: { value: 0.35 },
-    uNoiseAmount: { value: 0 },
-    uRotation: { value: 0 },
-    uRingGap: { value: 1.8 },
-    uFadeIn: { value: 0.6 },
-    uFadeOut: { value: 0.4 },
-    uMouse: { value: new THREE.Vector2() },
-    uMouseInfluence: { value: 0 },
-    uHoverAmount: { value: 0 },
-    uHoverScale: { value: 1 },
-    uParallax: { value: 0 },
-    uBurst: { value: 0 },
-  }
-
-  const material = new THREE.ShaderMaterial({
-    vertexShader,
-    fragmentShader,
-    uniforms,
-    transparent: true,
-  })
-
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
-  scene.add(quad)
+  const canvas = document.createElement('canvas')
+  const gl = canvas.getContext('webgl2', { alpha: true, depth: false })
+  if (!gl) return
+  let pass = createPass(gl)
+  if (!pass) return
+  mount.appendChild(canvas)
+  let frameId = 0
+  let time = 0
 
   const resize = () => {
+    if (!pass) return
     const w = mount.clientWidth
     const h = mount.clientHeight
     const dpr = Math.min(window.devicePixelRatio, 1.5)
-    renderer!.setSize(w, h)
-    renderer!.setPixelRatio(dpr)
-    uniforms.uResolution.value.set(w * dpr, h * dpr)
+    canvas.style.width = w + 'px'
+    canvas.style.height = h + 'px'
+    canvas.width = Math.floor(w * dpr)
+    canvas.height = Math.floor(h * dpr)
+    gl.viewport(0, 0, canvas.width, canvas.height)
+    gl.uniform2f(pass.uniforms.uResolution, w * dpr, h * dpr)
   }
 
   resize()
   window.addEventListener('resize', resize)
-  ro = new ResizeObserver(resize)
+  const ro = new ResizeObserver(resize)
   ro.observe(mount)
 
   const onMouseMove = (e: MouseEvent) => {
@@ -237,8 +211,9 @@ onMounted(() => {
 
   let lastT = 0
   const animate = (t: number) => {
+    if (!pass) return
     frameId = requestAnimationFrame(animate)
-    const p = propsRef.value
+    const p = props
     if (!lastT) lastT = t
     const dt = Math.min(0.1, (t - lastT) * 0.001)
     lastT = t
@@ -247,29 +222,34 @@ onMounted(() => {
     hoverAmountRef.value += ((isHoveredRef.value ? 1 : 0) - hoverAmountRef.value) * 0.08
     burstRef.value *= 0.95
     if (burstRef.value < 0.001) burstRef.value = 0
-    uniforms.uTime.value += dt * p.speed
-    uniforms.uAttenuation.value = p.attenuation
-    uniforms.uColor.value.set(p.color)
-    uniforms.uColorTwo.value.set(p.colorTwo)
-    uniforms.uLineThickness.value = p.lineThickness
-    uniforms.uBaseRadius.value = p.baseRadius
-    uniforms.uRadiusStep.value = p.radiusStep
-    uniforms.uScaleRate.value = p.scaleRate
-    uniforms.uRingCount.value = p.ringCount
+    time += dt * p.speed
     currentOpacityRef.value += (p.opacity - currentOpacityRef.value) * 0.05
-    uniforms.uOpacity.value = currentOpacityRef.value
-    uniforms.uNoiseAmount.value = p.noiseAmount
-    uniforms.uRotation.value = (p.rotation * Math.PI) / 180
-    uniforms.uRingGap.value = p.ringGap
-    uniforms.uFadeIn.value = p.fadeIn
-    uniforms.uFadeOut.value = p.fadeOut
-    uniforms.uMouse.value.set(smoothMouseRef.value[0], smoothMouseRef.value[1])
-    uniforms.uMouseInfluence.value = p.followMouse ? p.mouseInfluence : 0
-    uniforms.uHoverAmount.value = hoverAmountRef.value
-    uniforms.uHoverScale.value = p.hoverScale
-    uniforms.uParallax.value = p.parallax
-    uniforms.uBurst.value = p.clickBurst ? burstRef.value : 0
-    renderer!.render(scene, camera)
+    const u = pass.uniforms
+    const a = primary.value
+    const b = secondary.value
+    gl.uniform1f(u.uTime, time)
+    gl.uniform1f(u.uAttenuation, p.attenuation)
+    gl.uniform3f(u.uColor, a.r, a.g, a.b)
+    gl.uniform3f(u.uColorTwo, b.r, b.g, b.b)
+    gl.uniform1f(u.uLineThickness, p.lineThickness)
+    gl.uniform1f(u.uBaseRadius, p.baseRadius)
+    gl.uniform1f(u.uRadiusStep, p.radiusStep)
+    gl.uniform1f(u.uScaleRate, p.scaleRate)
+    gl.uniform1i(u.uRingCount, p.ringCount)
+    gl.uniform1f(u.uOpacity, currentOpacityRef.value)
+    gl.uniform1f(u.uNoiseAmount, p.noiseAmount)
+    gl.uniform1f(u.uRotation, (p.rotation * Math.PI) / 180)
+    gl.uniform1f(u.uRingGap, p.ringGap)
+    gl.uniform1f(u.uFadeIn, p.fadeIn)
+    gl.uniform1f(u.uFadeOut, p.fadeOut)
+    gl.uniform2f(u.uMouse, smoothMouseRef.value[0], smoothMouseRef.value[1])
+    gl.uniform1f(u.uMouseInfluence, p.followMouse ? p.mouseInfluence : 0)
+    gl.uniform1f(u.uHoverAmount, hoverAmountRef.value)
+    gl.uniform1f(u.uHoverScale, p.hoverScale)
+    gl.uniform1f(u.uParallax, p.parallax)
+    gl.uniform1f(u.uBurst, p.clickBurst ? burstRef.value : 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
   const syncVisibility = () => {
@@ -280,24 +260,39 @@ onMounted(() => {
   document.addEventListener('visibilitychange', syncVisibility)
   syncVisibility()
 
-  cleanupFns.push(() => {
+  function lost(event: Event) {
+    event.preventDefault()
+    cancelAnimationFrame(frameId)
+    pass = undefined
+  }
+  const restore = () => {
+    pass = createPass(gl)
+    if (pass) {
+      resize()
+      syncVisibility()
+    }
+  }
+  canvas.addEventListener('webglcontextlost', lost)
+  canvas.addEventListener('webglcontextrestored', restore)
+
+  cleanup = () => {
+    canvas.removeEventListener('webglcontextlost', lost)
+    canvas.removeEventListener('webglcontextrestored', restore)
     document.removeEventListener('visibilitychange', syncVisibility)
     cancelAnimationFrame(frameId)
     window.removeEventListener('resize', resize)
-    ro?.disconnect()
+    ro.disconnect()
     window.removeEventListener('mousemove', onMouseMove)
     mount.removeEventListener('mouseenter', onMouseEnter)
     mount.removeEventListener('mouseleave', onMouseLeave)
     mount.removeEventListener('click', onClick)
-    mount.removeChild(renderer!.domElement)
-    renderer?.dispose()
-    material.dispose()
-  })
+    gl.useProgram(null)
+    if (pass) gl.deleteProgram(pass.program)
+    canvas.remove()
+  }
 })
 
-onBeforeUnmount(() => {
-  cleanupFns.forEach((fn) => fn())
-})
+onBeforeUnmount(() => cleanup?.())
 </script>
 
 <template>

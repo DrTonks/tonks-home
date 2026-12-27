@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DARK_BG_PATHS, LIGHT_BG_PATHS } from '@/config/backgroundImages'
 import { wallpaper, vWallpaper } from '@/config/wallpaper'
 import GalaxyBackground from './GalaxyBackground.vue'
 import RippleBackground from './RippleBackground.vue'
-
-const MagicRings = defineAsyncComponent(() => import('./MagicRings.vue'))
+import MagicRings from './MagicRings.vue'
 
 const props = withDefaults(
   defineProps<{

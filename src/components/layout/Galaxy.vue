@@ -11,6 +11,8 @@
 import { Renderer, Program, Mesh, Color, Triangle } from 'ogl'
 import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 
+defineOptions({ name: 'GalaxySky' })
+
 const vertexShader = `
 attribute vec2 uv;
 attribute vec2 position;
@@ -245,7 +247,12 @@ let cleanup: (() => void) | null = null
 const setup = () => {
   if (!ctnDom.value) return
   const ctn = ctnDom.value
-  const renderer = new Renderer({ alpha: props.transparent, premultipliedAlpha: false })
+  // OGL dereferences the context even when both WebGL versions are disabled.
+  // Probe on the render canvas itself so the renderer reuses this context.
+  const canvas = document.createElement('canvas')
+  const options = { alpha: props.transparent, premultipliedAlpha: false, antialias: false }
+  if (!canvas.getContext('webgl2', options) && !canvas.getContext('webgl', options)) return
+  const renderer = new Renderer({ canvas, ...options })
   const gl = renderer.gl
 
   if (props.transparent) {
@@ -256,23 +263,9 @@ const setup = () => {
     gl.clearColor(0, 0, 0, 1)
   }
 
-  let program: Program
-
-  function resize() {
-    renderer.setSize(ctn.offsetWidth, ctn.offsetHeight)
-    if (program) {
-      program.uniforms.uResolution.value = new Color(
-        gl.canvas.width,
-        gl.canvas.height,
-        gl.canvas.width / gl.canvas.height,
-      )
-    }
-  }
-  window.addEventListener('resize', resize, false)
-  resize()
-
+  renderer.setSize(ctn.offsetWidth, ctn.offsetHeight)
   const geometry = new Triangle(gl)
-  program = new Program(gl, {
+  const program = new Program(gl, {
     vertex: vertexShader,
     fragment: fragmentShader,
     uniforms: {
@@ -301,6 +294,15 @@ const setup = () => {
     },
   })
 
+  function resize() {
+    renderer.setSize(ctn.offsetWidth, ctn.offsetHeight)
+    program.uniforms.uResolution.value = new Color(
+      gl.canvas.width,
+      gl.canvas.height,
+      gl.canvas.width / gl.canvas.height,
+    )
+  }
+  window.addEventListener('resize', resize, false)
   const mesh = new Mesh(gl, { geometry, program })
   let animateId = 0
   let isRunning = false

@@ -65,7 +65,6 @@ async function preloadHomeChunk() {
       // Desktop keeps both chart components ready before the reveal.
       !isMobile && import('@/components/heatmap'),
       !isMobile && import('@/components/layout/BackgroundLayer.vue'),
-      !isMobile && import('@/components/layout/MagicRings.vue'),
     ])
   } catch { /* will retry on navigation */ }
 }
