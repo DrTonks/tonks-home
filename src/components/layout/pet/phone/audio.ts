@@ -28,6 +28,7 @@ export class PhoneAudio {
   private muted = false
   private epoch = 0
   private end = 0
+  private voiceEnd = 0
   private outputRate = 16_000
   private cold = true
   private sources = new Set<AudioBufferSourceNode>()
@@ -36,6 +37,7 @@ export class PhoneAudio {
   constructor(
     private readonly onFrame: (chunk: ArrayBuffer) => void,
     private readonly onFailure: (message: string) => void,
+    private readonly onInputChange?: () => void,
   ) {}
 
   // Call directly in the accept/dial handler. No sound device is touched
@@ -70,6 +72,9 @@ export class PhoneAudio {
       const track = this.stream?.getAudioTracks()[0]
       if (!this.stream || !track || track.readyState === 'ended') throw new DOMException('', 'NotReadableError')
       track.onended = () => this.fail(ctx, '麦克风已断开。')
+      track.onmute = track.onunmute = () => {
+        if (this.context === ctx) this.onInputChange?.()
+      }
       this.input = ctx.createMediaStreamSource(this.stream)
       const capture = this.capture = new AudioWorkletNode(ctx, 'tonks-phone-input', {
         channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1],
@@ -105,6 +110,11 @@ export class PhoneAudio {
     this.onFailure(message)
   }
 
+  // System/device mute can keep producing valid zero PCM packets.
+  get inputMuted() {
+    return this.muted || this.stream?.getAudioTracks()[0]?.muted === true
+  }
+
   setMuted(value: boolean) {
     this.muted = value
     this.stream?.getAudioTracks().forEach(track => { track.enabled = !value })
@@ -120,14 +130,15 @@ export class PhoneAudio {
     this.outputRate = rate
   }
 
-  play(data: ArrayBuffer) {
+  // True when this packet contains a voiced 20 ms window.
+  play(data: ArrayBuffer): boolean {
     const ctx = this.context
-    if (!ctx || !this.capture || !data.byteLength) return
+    if (!ctx || !this.capture || !data.byteLength) return false
     const rate = this.outputRate
     const size = data.byteLength / 2
     if (!Number.isInteger(size) || size / rate + Math.max(0, this.end - ctx.currentTime) > maxQueueSeconds) {
       this.fail(ctx, '收到的语音异常，请重新拨打。')
-      return
+      return false
     }
     const pcm = new DataView(data)
     const buffer = ctx.createBuffer(1, size, rate)
@@ -140,9 +151,11 @@ export class PhoneAudio {
       channel[i] = sample
       levels[i / step | 0] += sample * sample
     }
+    let voicedWindows = 0
     for (let i = 0; i < levels.length; i++) {
       const rms = Math.sqrt(levels[i] / Math.min(step, size - i * step))
       levels[i] = Math.max(0, Math.min(1, (rms - .005) * 6))
+      if (levels[i] > 0) voicedWindows = i + 1
     }
     const node = ctx.createBufferSource()
     node.buffer = buffer
@@ -154,10 +167,12 @@ export class PhoneAudio {
     const start = this.end > now ? this.end : now + (this.cold ? .24 : .08)
     this.cold = false
     this.end = start + size / rate
+    if (voicedWindows) this.voiceEnd = Math.min(this.end, start + voicedWindows / levelsPerSecond)
     this.sources.add(node)
     this.envelopes.push({ start, end: this.end, levels })
     this.prune(now - 1)
     node.start(start)
+    return voicedWindows > 0
   }
 
   private prune(time: number) {
@@ -170,8 +185,20 @@ export class PhoneAudio {
     return ctx.getOutputTimestamp?.().contextTime || ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0)
   }
 
+  // A source's onended fires on the render thread. Bluetooth output can
+  // still be playing the end of the sentence when that callback runs.
+  get remainingMs() {
+    return this.end > 0 ? Math.max(0, (this.end - this.playbackTime()) * 1000) : 0
+  }
+
+  // Legacy gateways continuously send zero PCM even after the last line.
+  // Only the audible tail matters for their fallback expression timer.
+  get voiceRemainingMs() {
+    return this.voiceEnd > 0 ? Math.max(0, (this.voiceEnd - this.playbackTime()) * 1000) : 0
+  }
+
   get isPlaying() {
-    return this.end > 0 && this.playbackTime() < this.end
+    return this.remainingMs > 0
   }
 
   mouth() {
@@ -191,7 +218,7 @@ export class PhoneAudio {
     }
     this.sources.clear()
     this.envelopes.length = 0
-    this.end = 0
+    this.voiceEnd = this.end = 0
     this.cold = true
   }
 
@@ -211,6 +238,8 @@ export class PhoneAudio {
     }
     this.input?.disconnect()
     this.input = undefined
+    const track = this.stream?.getAudioTracks()[0]
+    if (track) track.onmute = track.onunmute = track.onended = null
     release(this.stream)
     this.stream = undefined
     this.outputRate = 16_000

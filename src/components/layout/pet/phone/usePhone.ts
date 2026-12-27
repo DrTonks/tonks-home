@@ -52,6 +52,10 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   const clock = computed(() => pad(time.value.getHours()) + ':' + pad(time.value.getMinutes()))
   const duration = computed(() => pad(Math.floor(elapsed.value / 60)) + ':' + pad(elapsed.value % 60))
   let speakEnd = 0
+  let outputEnd = 0
+  let silenceAware = false
+  let reacting = false
+  let awaitingVoice = false
   let timer = 0
   let ringEnd = 0
   let start = 0
@@ -85,7 +89,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   const presented = ref(props.mode !== 'incoming')
   watch(() => presented.value ? props.actor : undefined, model => {
     if (model && !session.signal.aborted) {
-      pose(ringing.value ? 'smile3' : 'smile1')
+      pose(state.value === 'live' ? expression.value : ringing.value ? 'smile3' : 'smile1')
       model.setVocalTrack(chat.value ? undefined : () => audio?.mouth() ?? 0)
     }
   }, { immediate: true })
@@ -99,6 +103,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     }
     if (session.signal.aborted) return
     clearTimeout(ringEnd)
+    clearTimeout(outputEnd)
     clearInterval(timer)
     session.abort()
     const old = socket
@@ -161,8 +166,62 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     socket.send(JSON.stringify({ text }))
     pin()
   }
+  function stopReaction() {
+    if (!reacting) return
+    clearTimeout(speakEnd)
+    reacting = false
+    if (expression.value !== 'wait') pose('wait')
+  }
+  function muted() {
+    return micOff.value || audio?.inputMuted === true
+  }
+  function reactToCaller(quiet: boolean) {
+    if (!silenceAware || muted() || document.hidden || audio?.isPlaying || awaitingVoice) return
+    stopReaction()
+    // Use the existing expression/eye tracks, leaving the jaw on the speaker clock.
+    if (quiet) pose(priestess ? 'think2' : 'think1')
+    else if (priestess) pose('smile1')
+    else props.actor?.glance('yes')
+    clearTimeout(speakEnd)
+    reacting = true
+    speakEnd = window.setTimeout(stopReaction, quiet ? 1900 : 1200)
+  }
+  function reportPresence() {
+    if (!silenceAware || socket?.readyState !== 1) return
+    const presence = { type: 'presence', muted: muted(), hidden: document.hidden }
+    if (presence.muted || presence.hidden) stopReaction()
+    socket.send(JSON.stringify(presence))
+  }
+  function waitForOutput(replyId?: string) {
+    // done finishes the text. Only playback_end guarantees no more PCM
+    // will be queued. Recheck the device clock after the estimated drain.
+    clearTimeout(outputEnd)
+    function check() {
+      if (!audio || socket?.readyState !== 1) return
+      const remaining = replyId ? audio.remainingMs : audio.voiceRemainingMs
+      if (remaining > 0) {
+        outputEnd = window.setTimeout(check, Math.max(60, Math.ceil(remaining)))
+        return
+      }
+      if (expression.value !== 'wait') pose('wait')
+      if (replyId) socket.send(JSON.stringify({ type: 'played', replyId }))
+    }
+    // Legacy gateways accept binary PCM only. Keep their short grace
+    // period for trailing packets, but never cut off a longer utterance.
+    if (replyId) check()
+    else outputEnd = window.setTimeout(check, 1900)
+  }
   function receive(evt: MessageEvent) {
-    if (evt.data instanceof ArrayBuffer) return unknownSignal.value ? undefined : audio?.play(evt.data)
+    if (session.signal.aborted) return
+    if (evt.data instanceof ArrayBuffer) {
+      if (state.value !== 'live') return
+      const voiced = audio?.play(evt.data)
+      if (awaitingVoice && voiced) {
+        awaitingVoice = false
+        pose('smile1')
+      }
+      return
+    }
     const packet = JSON.parse(evt.data)
     if (unknownSignal.value && packet.type !== 'ready' && packet.type !== 'end') return
     if (guest && Number.isInteger(packet.remaining) && packet.remaining >= 0) {
@@ -177,15 +236,34 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
           unknownSignal.value = false
           start = performance.now()
           state.value = 'live'
+          silenceAware = packet.silenceAware === true
+          if (silenceAware) {
+            document.addEventListener('visibilitychange', reportPresence, { signal: session.signal })
+            reportPresence()
+          }
         }
         break
+      case 'listening':
+      case 'quiet':
+        reactToCaller(packet.type === 'quiet')
+        break
+      case 'playback_end':
+        if (silenceAware && typeof packet.replyId === 'string' && packet.replyId) waitForOutput(packet.replyId)
+        break
       case 'interrupt':
-        if (priestess) expression.value = 'wait'
+        clearTimeout(outputEnd)
+        stopReaction()
+        awaitingVoice = false
         audio?.interrupt()
+        if (expression.value !== 'wait') pose('wait')
         live.value = translated.value = ''
         break
       case 'thinking':
+        clearTimeout(outputEnd)
         clearTimeout(speakEnd)
+        reacting = false
+        awaitingVoice = !chat.value
+        live.value = translated.value = ''
         pose('think1')
         break
       case 'text':
@@ -197,12 +275,8 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         break
       case 'done':
         pending.value = false
-        pose(packet.pose)
-        if (priestess && !chat.value) {
-          // Return to blinking, even if the last line ended with a closed-eye smile.
-          clearTimeout(speakEnd)
-          speakEnd = window.setTimeout(() => { expression.value = 'wait' }, 1900)
-        }
+        awaitingVoice = false
+        if (chat.value || expression.value !== packet.pose) pose(packet.pose)
         if (chat.value) {
           const last = messages.value.at(-1)
           if (last && !last.me) last.text = packet.text
@@ -219,6 +293,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
         } else {
           live.value = packet.text
           translated.value = packet.translation
+          if (!silenceAware) waitForOutput()
         }
         break
       case 'retry':
@@ -302,7 +377,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
       }
       audio = new PhoneAudio(chunk => {
         if (state.value === 'live' && socket?.readyState === 1 && socket.bufferedAmount < 16000) socket.send(chunk)
-      }, fail)
+      }, fail, reportPresence)
       await audio.open()
       // Opening the audio context must stay inside the click. A slow permission
       // prompt can outlive the preflight ticket. Renew it just before connecting.
@@ -316,6 +391,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   function toggleMic() {
     micOff.value = !micOff.value
     audio?.setMuted(micOff.value)
+    reportPresence()
   }
 
   watch(() => admin.secret, () => leave(), { flush: 'sync' })

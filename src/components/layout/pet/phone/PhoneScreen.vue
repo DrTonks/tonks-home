@@ -6,7 +6,7 @@ import type { Occasion } from './occasions'
 import PriestessSignal from './PriestessSignal.vue'
 import { usePhone, type Character, type Mode } from './usePhone'
 
-const props = defineProps<{ character?: Character; actor?: WelcomeActor; mode: Mode; occasion: Occasion }>()
+const props = defineProps<{ character?: Character; actor?: WelcomeActor; mode: Mode; occasion: Occasion; canPresent?: () => boolean }>()
 const emit = defineEmits<{ close: []; mirror: [node: HTMLElement]; offered: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const screen = ref<HTMLElement>()
@@ -53,6 +53,7 @@ const { priestess, expression, textSpeech, voiceLevel, chat, guest, remaining, d
   ringing, state, messages, transcript, draft, submit, ready, pending, accept, leave,
   scene, unknownSignal, preview, previewRing, status, live, translated, notice, micOff, toggleMic, captions, clock } =
   usePhone(props, dismiss, () => {
+    if (props.canPresent && !props.canPresent()) return leave()
     // A panel or editor may have opened while the incoming ticket was pending.
     if (document.hidden || !document.hasFocus() || document.querySelector(
       'dialog[open], [data-home-dialog], .notebook-overlay, [role="dialog"][data-state="open"], ' +

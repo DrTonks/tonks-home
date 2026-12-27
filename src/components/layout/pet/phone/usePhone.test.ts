@@ -4,7 +4,11 @@ import { usePhone, type Mode } from './usePhone'
 
 const admin = reactive({ isLoggedIn: true, secret: 'test' })
 const music = { isPlaying: true, currentSong: { filename: 'a' } }
-const mic = { open: vi.fn(), close: vi.fn(), setOutputRate: vi.fn(), interrupt: vi.fn(), play: vi.fn() }
+const mic = {
+  open: vi.fn(), close: vi.fn(), setOutputRate: vi.fn(), interrupt: vi.fn(), play: vi.fn(),
+  setMuted: vi.fn(), remainingMs: 0, get isPlaying() { return this.remainingMs > 0 },
+  voiceEnd: 0, get voiceRemainingMs() { return Math.max(0, this.voiceEnd - performance.now()) },
+}
 vi.mock('@/stores/admin', () => ({ useAdminStore: () => admin }))
 vi.mock('@/stores/music', () => ({ useMusicStore: () => music }))
 vi.mock('./audio', () => ({ PhoneAudio: class { constructor() { return mic } } }))
@@ -44,6 +48,9 @@ async function mount(mode: Mode, actor?: Parameters<typeof usePhone>[0]['actor']
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] })
   vi.clearAllMocks()
+  mic.voiceEnd = mic.remainingMs = 0
+  mic.play.mockReturnValue(true)
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }))
   Socket.latest = undefined
   admin.isLoggedIn = true
   admin.secret = 'test'
@@ -300,6 +307,123 @@ it('opens a neutral incoming signal for a local preview, without a holiday or mi
   expect(phone.expression.value).toBe('smile3')
   await vi.advanceTimersByTimeAsync(2000)
   expect(phone.expression.value).toBe('wait')
+})
+
+it.each([undefined, 'priestess'] as const)('waits for audible completion, listens and reacts to silence for %s', async character => {
+  if (character) grant.mockResolvedValueOnce({ ok: true, json: async () => ({ ticket: 'p', character, seconds: 300 }) })
+  const actor = { pose: vi.fn(), speaking: vi.fn(), setVocalTrack: vi.fn(), glance: vi.fn() }
+  const model = character ? undefined : actor as unknown as Parameters<typeof usePhone>[0]['actor']
+  const phone = await mount('dial', model, character)
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', silenceAware: true })
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({ type: 'presence', muted: false, hidden: false })
+  ws.event({ type: 'thinking' })
+  expect(phone.expression.value).toBe('think1')
+  ws.onmessage?.({ data: new ArrayBuffer(16) })
+  expect(phone.expression.value).toBe('smile1')
+  ws.event({ type: 'done', text: 'おはよう', translation: '早上好', pose: 'smile3' })
+  await vi.advanceTimersByTimeAsync(2100)
+  expect(phone.expression.value).toBe('smile3')
+  mic.remainingMs = 3000
+  ws.event({ type: 'playback_end', replyId: 'r0' })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(ws.send).toHaveBeenCalledOnce()
+  expect(phone.expression.value).toBe('smile3')
+  mic.remainingMs = 0
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(JSON.parse(ws.send.mock.calls[1][0])).toEqual({ type: 'played', replyId: 'r0' })
+  expect(phone.expression.value).toBe('wait')
+  ws.event({ type: 'quiet' })
+  expect(phone.expression.value).toBe(character ? 'think2' : 'think1')
+  ws.event({ type: 'listening' })
+  if (character) expect(phone.expression.value).toBe('smile1')
+  else expect(actor.glance).toHaveBeenCalledWith('yes')
+  ws.event({ type: 'thinking', followup: true })
+  ws.event({ type: 'text', delta: 'あの' })
+  expect(phone.live.value).toBe('あの')
+  expect(phone.translated.value).toBe('')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(phone.expression.value).toBe('think1')
+  expect(ws.send).toHaveBeenCalledTimes(2)
+})
+
+it('suppresses quiet gestures while muted or hidden and forgets presence on hangup', async () => {
+  const phone = await mount('dial')
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', silenceAware: true })
+  ws.event({ type: 'quiet' })
+  phone.toggleMic()
+  expect(mic.setMuted).toHaveBeenCalledWith(true)
+  expect(phone.expression.value).toBe('wait')
+  ws.event({ type: 'quiet' })
+  expect(phone.expression.value).toBe('wait')
+  Object.assign(document, { hidden: true })
+  document.dispatchEvent(new Event('visibilitychange'))
+  phone.toggleMic()
+  ws.event({ type: 'quiet' })
+  expect(phone.expression.value).toBe('wait')
+  Object.assign(document, { hidden: false })
+  document.dispatchEvent(new Event('visibilitychange'))
+  phone.leave()
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(ws.send.mock.calls.map(([data]) => JSON.parse(data))).toEqual([
+    { type: 'presence', muted: false, hidden: false },
+    { type: 'presence', muted: true, hidden: false },
+    { type: 'presence', muted: true, hidden: true },
+    { type: 'presence', muted: false, hidden: true },
+    { type: 'presence', muted: false, hidden: false },
+  ])
+})
+
+it('never acknowledges interrupted or abandoned playback', async () => {
+  const phone = await mount('dial')
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', silenceAware: true })
+  mic.remainingMs = 700
+  ws.event({ type: 'done', text: 'a', translation: '甲', pose: 'smile3' })
+  ws.event({ type: 'playback_end', replyId: 'r1' })
+  ws.event({ type: 'interrupt' })
+  expect(phone.expression.value).toBe('wait')
+  expect(phone.live.value).toBe('')
+  expect(mic.interrupt).toHaveBeenCalledOnce()
+  mic.remainingMs = 0
+  ws.event({ type: 'thinking' })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(phone.expression.value).toBe('think1')
+  mic.remainingMs = 700
+  ws.event({ type: 'done', text: 'b', translation: '乙', pose: 'smile1' })
+  ws.event({ type: 'playback_end', replyId: 'r2' })
+  phone.leave()
+  mic.remainingMs = 0
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(ws.send).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('never sends control messages to legacy audio gateways, even after a long line', async () => {
+  const phone = await mount('dial')
+  await phone.accept()
+  const ws = Socket.latest!
+  ws.event({ type: 'ready' })
+  phone.toggleMic()
+  document.dispatchEvent(new Event('visibilitychange'))
+  ws.event({ type: 'thinking' })
+  mic.play.mockReturnValueOnce(false)
+  ws.onmessage?.({ data: new ArrayBuffer(1280) })
+  expect(phone.expression.value).toBe('think1')
+  // The old gateway feeds zero PCM forever. The queue never drains.
+  mic.remainingMs = 240
+  mic.voiceEnd = performance.now() + 2500
+  ws.event({ type: 'done', text: 'a', translation: '甲', pose: 'smile3' })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(phone.expression.value).toBe('smile3')
+  await vi.advanceTimersByTimeAsync(600)
+  expect(mic.isPlaying).toBe(true)
+  expect(phone.expression.value).toBe('wait')
+  expect(ws.send).not.toHaveBeenCalled()
 })
 
 function asVisitor() {

@@ -24,8 +24,8 @@ const blink = ref(false)
 const level = ref(0)
 const voice = computed(() => props.phase === 'live' || props.textSpeech)
 const frame = computed(() => {
-  if (props.expression === 'smile3' || props.expression === 'smile1' && props.textSpeech) return FRAMES.happy
-  if (props.expression === 'think1' && !level.value) return BLINK_FRAMES.halfClosed
+  if (props.expression === 'smile3' || props.expression === 'smile1' && (props.textSpeech || props.phase === 'live')) return FRAMES.happy
+  if (props.expression.startsWith('think') && !level.value) return BLINK_FRAMES.halfClosed
   return blink.value ? BLINK_FRAMES.closed : FRAMES.idle
 })
 

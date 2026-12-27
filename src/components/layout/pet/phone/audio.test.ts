@@ -43,7 +43,10 @@ it.each([44100, 48000, 96000])('converts %i Hz into little-endian 40 ms frames w
 })
 
 function microphone() {
-  const track = { enabled: true, stop: vi.fn(), readyState: 'live', onended: vi.fn() }
+  const track = {
+    enabled: true, muted: false, stop: vi.fn(), readyState: 'live',
+    onended: vi.fn(), onmute: vi.fn(), onunmute: vi.fn(),
+  }
   return { track, getTracks: () => [track], getAudioTracks: () => [track] }
 }
 
@@ -70,8 +73,9 @@ function setup() {
   vi.stubGlobal('AudioContext', class { constructor() { return ctx = new Device() } })
   const frame = vi.fn()
   const fail = vi.fn()
-  const audio = new PhoneAudio(frame, fail)
-  return { audio, frame, fail, getUserMedia, device: () => ctx, mic, port, sources }
+  const inputChange = vi.fn()
+  const audio = new PhoneAudio(frame, fail, inputChange)
+  return { audio, inputChange, frame, fail, getUserMedia, device: () => ctx, mic, port, sources }
 }
 
 it('asks only on open, has no camera access, drops stale input, and mutes queued frames', async () => {
@@ -127,6 +131,65 @@ it.each([16_000, 24_000])('plays %i Hz on the output clock and re-primes after i
   audio.close()
   expect(sources[2].stop).toHaveBeenCalledOnce()
   expect(fail).not.toHaveBeenCalled()
+})
+
+it('distinguishes system microphone mute from the user toggle and releases both listeners', async () => {
+  const { audio, mic, inputChange } = setup()
+  await audio.open()
+  expect(audio.inputMuted).toBe(false)
+  mic.track.muted = true
+  mic.track.onmute()
+  expect(audio.inputMuted).toBe(true)
+  audio.setMuted(true)
+  mic.track.muted = false
+  mic.track.onunmute()
+  expect(audio.inputMuted).toBe(true)
+  audio.setMuted(false)
+  expect(audio.inputMuted).toBe(false)
+  expect(inputChange).toHaveBeenCalledTimes(2)
+  audio.close()
+  expect(mic.track.onmute).toBeNull()
+  expect(mic.track.onunmute).toBeNull()
+})
+
+it.each([16000, 24000])('keeps a separate audible tail under continuous %i Hz silence', async rate => {
+  const { audio, device } = setup()
+  await audio.open()
+  audio.setOutputRate(rate)
+  const samples = new Int16Array(rate * .04)
+  samples.fill(8000, 0, samples.length / 2)
+  expect(audio.play(samples.buffer)).toBe(true)
+  expect(audio.remainingMs).toBeCloseTo(280)
+  expect(audio.voiceRemainingMs).toBeCloseTo(260)
+  samples.fill(0)
+  for (let i = 1; i <= 80; i++) {
+    device().currentTime = i * .04
+    expect(audio.play(samples.buffer)).toBe(false)
+    expect(audio.isPlaying).toBe(true)
+    expect(audio.voiceRemainingMs).toBeCloseTo(Math.max(0, 260 - 40 * i))
+  }
+  samples.fill(8000)
+  expect(audio.play(samples.buffer)).toBe(true)
+  expect(audio.voiceRemainingMs).toBeGreaterThan(0)
+  audio.interrupt()
+  expect(audio.voiceRemainingMs).toBe(0)
+  audio.close()
+})
+
+it('tracks the device cursor even when rendering has run ahead of output', async () => {
+  const { audio, device } = setup()
+  await audio.open()
+  let played = .25
+  Object.assign(device(), { getOutputTimestamp: () => ({ contextTime: played }) })
+  audio.play(new Int16Array(1600).fill(9000).buffer)
+  device().currentTime = .5
+  expect(audio.remainingMs).toBeCloseTo(90)
+  expect(audio.mouth()).toBe(1)
+  played = .35
+  expect(audio.remainingMs).toBe(0)
+  expect(audio.isPlaying).toBe(false)
+  expect(audio.mouth()).toBe(0)
+  audio.close()
 })
 
 it('stops instead of playing an unexpected sample rate at the wrong speed', async () => {
