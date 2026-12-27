@@ -38,8 +38,8 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     }, { immediate: true })
 
   // Bundled recordings share an LRC; uploaded takes have their own file.
-  watch([track, () => music.currentSong?.hasLyrics, () => music.duet],
-    ([name, hasLyrics], _, cleanup) => {
+  watch([track, () => music.currentSong?.hasLyrics, () => music.duet, () => music.currentSong?.lyricsVersion],
+    ([name, hasLyrics, , version], _, cleanup) => {
       if (!name || !hasLyrics || name !== music.currentSong?.filename || music.duetPending) return
       const prepared = music.duet?.nichika.lines ?? music.duetFallback
       if (prepared) {
@@ -48,7 +48,7 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
         return
       }
       let cancelled = false
-      void getLyrics(name).then(text => {
+      void getLyrics(name, undefined, version).then(text => {
         if (cancelled) return
         lyrics.value = parseLRC(text)
       })

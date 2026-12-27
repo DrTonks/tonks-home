@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, ref, shallowRef, useId, watch, type Component, type ComponentPublicInstance } from 'vue'
 import {
   Play,
   Pause,
@@ -68,6 +68,31 @@ const admin = useAdminStore()
 const showUpload = ref(false)
 const coverUploadingFor = ref<string | null>(null)
 const error = ref('')
+const calibration = shallowRef<Component>()
+const calibrationButton = ref<HTMLButtonElement>()
+const showCalibration = ref(false)
+const loadingCalibration = ref(false)
+
+watch([open, () => admin.secret], () => {
+  showCalibration.value = false
+  calibration.value = undefined
+})
+
+async function openCalibration() {
+  if (loadingCalibration.value || !admin.isLoggedIn) return
+  error.value = ''
+  showCalibration.value = true
+  loadingCalibration.value = true
+  try {
+    const dialog = await import('./MusicCalibrationDialog.vue')
+    if (showCalibration.value) calibration.value = dialog.default
+  } catch {
+    if (showCalibration.value) error.value = '未能打开歌词校准，请刷新页面后重试。'
+    showCalibration.value = false
+  } finally {
+    loadingCalibration.value = false
+  }
+}
 
 function selectSong(filename: string) {
   const song = store.songs.find((item) => item.filename === filename)
@@ -198,10 +223,18 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
               placeholder="搜索歌曲、歌手"
               type="search"
             />
-            <Button v-if="admin.isLoggedIn" size="sm" @click="showUpload = true">
-              <Upload class="mr-2 h-4 w-4" />
-              上传歌曲
-            </Button>
+            <div v-if="admin.isLoggedIn" class="library-actions">
+              <button
+                ref="calibrationButton" type="button" aria-haspopup="dialog"
+                :disabled="loadingCalibration" @click="openCalibration"
+              >
+                歌词校准
+              </button>
+              <Button size="sm" @click="showUpload = true">
+                <Upload class="mr-2 h-4 w-4" />
+                上传歌曲
+              </Button>
+            </div>
           </div>
           <p
             v-if="error"
@@ -397,11 +430,18 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
     </DialogContent>
   </Dialog>
 
+  <component
+    :is="calibration"
+    v-if="calibration && open && admin.isLoggedIn"
+    v-model:open="showCalibration"
+    @restore-focus="calibrationButton?.focus({ preventScroll: true })"
+  />
   <MusicUploadDialog v-model:open="showUpload" @new-song="showNewSong" />
 </template>
 
 <style scoped>
 :global(.record-room),
+:global(.record-calibration),
 :global(.record-delete) {
   --singer-accent: var(--accent);
   --paper: #f9f5ec;
@@ -427,6 +467,7 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
   isolation: isolate;
 }
 :global(.dark .record-room),
+:global(.dark .record-calibration),
 :global(.dark .record-delete) {
   --paper: #211f1f;
   --body: #39332e;
@@ -686,6 +727,21 @@ watch([open, () => admin.isLoggedIn], cancelDelete)
   margin-bottom: 13px;
   flex-wrap: wrap;
 }
+.library-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.library-actions > button:first-child {
+  font-size: 13px;
+  padding: 7px 9px;
+  color: var(--accent);
+  border: 1px solid var(--trim);
+  border-radius: 8px;
+}
+.library-actions > button:first-child:hover { background: var(--body); }
+.index:has(.library-actions) { gap: 9px; }
+.index:has(.library-actions) input { flex-basis: 135px; }
 .index b {
   font-size: 19px;
   font-weight: 650;

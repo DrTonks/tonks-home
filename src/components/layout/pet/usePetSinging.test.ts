@@ -122,6 +122,46 @@ async function mountPet() {
   return { state, auto, stroll, pause, store, singing, bubble }
 }
 
+it.each(['static', 'live2d', 'nichika'] as const)(
+  'refreshes calibrated lyrics and restores the original without changing songs for %s',
+  async resident => {
+    const music = useMusicStore()
+    usePetEnvStore().activePetType = resident
+    vi.mocked(getLyrics).mockClear().mockImplementation(async (_, __, version) =>
+      version ? '[00:29]精校' : '[00:29]原版')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    const scope = effectScope()
+    try {
+      const bubble = useSpeechBubble()
+      if (resident === 'live2d') {
+        const model = { internalModel: { on() {}, off() {} } }
+        const live = scope.run(() => useLive2DSinging(shallowRef(model), bubble, ref(false), vi.fn(), vi.fn()))!
+        await live.startSinging()
+      } else if (resident === 'nichika') {
+        scope.run(() => useSpineSinging(bubble, () => false))
+      } else {
+        const state = scope.run(() => createPetState())!
+        state.singingState.value = 'singing-1'
+        scope.run(() => usePetLyrics(state, bubble))
+      }
+      await nextTick()
+      await nextTick()
+      expect(bubble.original.value).toBe('原版')
+      const base = music.songs[0]!
+      for (const revision of ['a'.repeat(32), undefined]) {
+        music.songs = [{ ...base, lyricsVersion: revision, lipSyncVersion: revision ?? 'base' }]
+        await nextTick()
+        await nextTick()
+        await nextTick()
+        expect(bubble.original.value).toBe(revision ? '精校' : '原版')
+      }
+      expect(vi.mocked(getLyrics).mock.calls.map(call => call[2])).toEqual([undefined, 'a'.repeat(32), undefined])
+      expect(music.isPlaying).toBe(true)
+      expect(music.currentTime).toBe(30)
+    } finally { scope.stop() }
+  },
+)
+
 describe('uploaded duet score', () => {
   const song = { filename: 'take.mp3', title: '合唱', artist: '七草日花,阿肆', hasLyrics: true }
   const mouth = btoa('\xff'.repeat(24 * 45))

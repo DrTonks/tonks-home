@@ -81,9 +81,9 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
 
   watch(
     [() => !!state.singingState.value, () => store.currentSong?.filename, () => !!store.currentSong?.hasLyrics,
-      () => store.duet],
-    ([singing, filename, hasLyrics, duet], [, oldFilename, hadLyrics, oldDuet]) => {
-      if (filename !== oldFilename || hasLyrics !== hadLyrics || duet !== oldDuet) {
+      () => store.duet, () => store.currentSong?.lyricsVersion],
+    ([singing, filename, hasLyrics, duet, version], [, oldFilename, hadLyrics, oldDuet, oldVersion]) => {
+      if (filename !== oldFilename || hasLyrics !== hadLyrics || duet !== oldDuet || version !== oldVersion) {
         ++generation
         loading = false
         lyrics.value = []
@@ -103,7 +103,7 @@ export function usePetLyrics(state: PetState, bubble: SpeechBubbleApi) {
       if (!filename || !hasLyrics || loading || lyrics.value.length || store.duetFallback) return
       loading = true
       const token = generation
-      void getLyrics(filename).then(raw => {
+      void getLyrics(filename, undefined, version).then(raw => {
         if (generation !== token || store.currentSong?.filename !== filename) return
         loading = false
         lyrics.value = parseLRC(raw)

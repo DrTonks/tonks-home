@@ -192,7 +192,7 @@ export function useLive2DSinging(
     }
     if (song?.hasLyrics) {
       loadMouth(song)
-      const lines = store.duetFallback ?? parseLRC(await getLyrics(song.filename))
+      const lines = store.duetFallback ?? parseLRC(await getLyrics(song.filename, undefined, song.lyricsVersion))
       if (generation === trackGeneration && ticking) {
         lyrics = lines
         hasCutoffs = lines.some(line => line.end !== undefined)
@@ -207,10 +207,11 @@ export function useLive2DSinging(
       () => !!store.currentSong?.hasLyrics,
       () => store.currentSong?.lipSyncVersion ?? null,
       () => store.duet?.harmony,
+      () => store.currentSong?.lyricsVersion,
     ],
-    ([fname, withLyrics, version, harmony]) => {
+    ([fname, withLyrics, version, harmony, lyricsVersion], [, , , , previousLyricsVersion]) => {
       if (!ticking || !canSing.value) return
-      if (fname !== loadedFor || withLyrics !== loadedWithLyrics || harmonizing !== !!harmony) {
+      if (fname !== loadedFor || withLyrics !== loadedWithLyrics || harmonizing !== !!harmony || lyricsVersion !== previousLyricsVersion) {
         clearIntro()
         bubble.hide()
         lastKey = ''
