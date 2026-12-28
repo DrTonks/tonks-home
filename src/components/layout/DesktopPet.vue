@@ -149,6 +149,7 @@ function pick(arr: string[]): string {
 }
 
 // 能否说"闲聊"话（点击/空闲/问候/转身）——紧张的威胁态不闲聊
+const readingDiary = () => petEnv.dialogPanel?.dataset.petPanel === 'diary'
 function canDailyTalk(inPanel = false): boolean {
   return (
     resident.value && !petEnv.nichikaOnStage &&
@@ -159,7 +160,7 @@ function canDailyTalk(inPanel = false): boolean {
     state.mood.value !== 'sleep' && !wakeGlance.active.value &&
     state.mood.value !== 'threat' &&
     !bubble.isMusicMode() &&
-    (inPanel || (!questions.isActive.value && !weatherBubbleVisible.value))
+    (inPanel || (!readingDiary() && !questions.isActive.value && !weatherBubbleVisible.value))
   )
 }
 
@@ -175,8 +176,10 @@ function canEmotionTalk(): boolean {
 }
 
 // 进页面按时段问候
+const canGreet = () => resident.value && !pixelAway.value && !petEnv.isMusicPlaying &&
+  !petEnv.nichikaOnStage && !readingDiary() && !bubble.visible.value
 function greet() {
-  if (!resident.value || pixelAway.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
+  if (!canGreet()) return
   const h = new Date().getHours()
   const slot =
     h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -200,7 +203,7 @@ watch(
     if (m === 'happy') reactions.sayLocal('happy', pick(dialogue.happy))
     else if (m === 'angry') {
       reactions.sayLocal('angry', pick(dialogue.angry))
-      if (state.dragging.value && bubble.visible.value) dragReaction = bubble.revision.value
+      if (state.dragging.value && state.moved.value && bubble.visible.value) dragReaction = bubble.revision.value
     }
     else if (m === 'cry') reactions.sayLocal('cry', pick(dialogue.cry))
     else if (m === 'sleep') reactions.sayLocal('sleep', pick(dialogue.sleep))
@@ -372,10 +375,10 @@ onBeforeUnmount(() => {
 })
 
 usePanelSpeaker({
-  pet: 'static', bubble, panel: () => petEnv.dialogPanel,
+  pet: 'static', bubble, panel: () => petEnv.dialogPanel, dragReaction: () => dragReaction,
   repositioning: () => rising.value || walk.automatic.value?.kind === 'panel',
   figure: () => petRef.value?.querySelector<HTMLImageElement>('.perch-body img'),
-  busy: () => !canDailyTalk(true) || petEnv.isMusicPlaying || state.mood.value !== 'idle' ||
+  busy: () => !canDailyTalk(true) || weatherBubbleVisible.value || petEnv.isMusicPlaying || state.mood.value !== 'idle' ||
     state.dragging.value || rising.value || walk.pending.value || petEnv.isCollapsing ||
     introPlaying.value || specialDate.isCelebrating.value,
 }, () => resident.value)
@@ -863,7 +866,7 @@ async function initResident() {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData && resident.value && !petEnv.isMusicPlaying && !pixelAway.value) {
+      if (wData && canGreet()) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(
           (dialogue as Record<string, unknown>).weather_talk as
@@ -890,7 +893,7 @@ async function initResident() {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (!resident.value || pixelAway.value || petEnv.isMusicPlaying || petEnv.nichikaOnStage) return
+        if (!canGreet()) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(
             (dialogue as Record<string, unknown>).location_change as string[],
@@ -907,7 +910,7 @@ async function initResident() {
   idleTalkTimer = setInterval(async () => {
     if (document.hidden) return
     if (state.mood.value === 'idle' && canDailyTalk() && !bubble.visible.value) {
-      if (await offerNews() || pixelAway.value) return
+      if (await offerNews() || pixelAway.value || readingDiary() || bubble.visible.value) return
       // 30% 概率尝试触发记忆句
       if (Math.random() < 0.3) {
         const memLine = memory.pickMemoryLine(dialogue.memory)

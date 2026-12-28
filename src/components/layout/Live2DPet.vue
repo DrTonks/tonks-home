@@ -171,13 +171,14 @@ watch(listening, active => {
   } else if (!singing.isSinging.value) emotion.initIdleTimers()
 })
 const isAsleep = computed(() => state.mood.value === 'sleep')
+const readingDiary = () => petEnv.dialogPanel?.dataset.petPanel === 'diary'
 const interaction = useLive2DInteraction(
   pixiAppRef,
   model,
   state.pos,
   state.moved,
   () => {
-    if (!listening.value && state.mood.value === 'idle' && !bubble.visible.value && Math.random() < 0.6) {
+    if (!readingDiary() && !listening.value && state.mood.value === 'idle' && !bubble.visible.value && Math.random() < 0.6) {
       reactions.sayLocal('turn', pick(dl.turn))
     }
   },
@@ -506,7 +507,7 @@ usePanelSpeaker({
   pet: 'live2d', bubble, panel: () => petEnv.dialogPanel,
   figure: () => containerRef.value?.querySelector('canvas'),
   busy: () => !model.value || petEnv.isMusicPlaying || singing.isSinging.value || state.mood.value !== 'idle' ||
-    interaction.isDragging() || petEnv.isCollapsing || introPlaying.value || specialDate.isCelebrating.value,
+    interaction.isDragging() || weatherBubbleVisible.value || petEnv.isCollapsing || introPlaying.value || specialDate.isCelebrating.value,
 }, () => resident.value)
 
 const offerNews = useIdleNews('live2d', bubble, () =>
@@ -558,8 +559,10 @@ async function initResident() {
   // 特殊日期检测（生日等）— U酱的活泼庆祝文案
   const isSpecialDay = !listening.value && specialDate.checkToday(bubble, '生日快乐！！！U酱给你准备了惊喜哦~🎂🎉')
 
+  const canGreet = () => resident.value && !listening.value && !petEnv.nichikaOnStage &&
+    !readingDiary() && !bubble.visible.value
   const l2dGreet = () => {
-    if (!resident.value || petEnv.nichikaOnStage) return
+    if (!canGreet()) return
     const h = new Date().getHours()
     const slot =
       h < 5 ? 'night' : h < 11 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'night'
@@ -572,7 +575,7 @@ async function initResident() {
       await weatherVisitor.ensureLoaded()
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
-      if (wData && resident.value && !listening.value) {
+      if (wData && canGreet()) {
         weatherBubbleData.value = wData
         weatherCareText.value = weatherVisitor.pickWeatherCareLine(dl.weather_talk)
         weatherBubbleVisible.value = true
@@ -596,7 +599,7 @@ async function initResident() {
       if (disposed) return
 
       greetTimer = setTimeout(() => {
-        if (!resident.value || petEnv.nichikaOnStage) return
+        if (!canGreet()) return
         if (locationChanged) {
           const line = weatherVisitor.pickLocationChangeLine(dl.location_change as string[])
           if (line) bubble.say(line, true)
@@ -608,7 +611,7 @@ async function initResident() {
   }
 
   idleTalkTimer = setInterval(async () => {
-    if (!resident.value || document.hidden || petEnv.nichikaOnStage) return
+    if (!resident.value || document.hidden || petEnv.nichikaOnStage || readingDiary()) return
     // B12: 唱歌或其它气泡显示时跳过闲聊
     if (
       state.mood.value !== 'idle' ||
@@ -619,7 +622,7 @@ async function initResident() {
     )
       return
 
-    if (await offerNews()) return
+    if (await offerNews() || readingDiary() || bubble.visible.value) return
     // 30% 概率尝试触发记忆句
     if (Math.random() < 0.3) {
       const memLine = memory.pickMemoryLine(dl.memory)

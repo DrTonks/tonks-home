@@ -50,6 +50,7 @@ async function mount(data: unknown = reply) {
   const panel = { dataset: { petPanel: 'diary' } } as unknown as HTMLElement
   const open = ref(true)
   const busy = ref(false)
+  const dragging = ref(false)
   const page = ref({ day: '2026-12-07', content: '日记正文', revision: 7 })
   const blocked = () => open.value || busy.value
   const bubble = useSpeechBubble({ expressive: true })
@@ -59,7 +60,7 @@ async function mount(data: unknown = reply) {
     setup() {
       reactions = useNichikaReactions(bubble, blocked, () => open.value && !busy.value)
       usePanelSpeaker({
-        pet: 'nichika', bubble, busy: () => busy.value, speakDiary: reactions.diary,
+        pet: 'nichika', bubble, busy: () => busy.value || dragging.value, speakDiary: reactions.diary,
         panel: () => open.value ? panel : null, figure: () => null,
       })
       useDiaryVoice(() => open.value ? page.value : null)
@@ -73,8 +74,37 @@ async function mount(data: unknown = reply) {
   await nextTick()
   await vi.advanceTimersByTimeAsync(5000)
   expect(fetcher).toHaveBeenCalledWith('/api/pet/diary/2026-12-07', expect.objectContaining({ body: '{"revision":7}' }))
-  return { bubble, reactions, open, busy, page, offer, findReaction, reactionPicker }
+  return { bubble, reactions, open, busy, dragging, page, offer, findReaction, reactionPicker }
 }
+
+it('allows reading again when focus was lost before the first diary glyph', async () => {
+  const { bubble } = await mount()
+  await vi.advanceTimersByTimeAsync(134)
+  expect(bubble.cursor.value.end).toBe(0)
+  window.dispatchEvent(new Event('blur'))
+  await nextTick()
+  expect(bubble.visible.value).toBe(false)
+  fetcher.mockResolvedValueOnce(json(reply))
+  window.dispatchEvent(new Event('focus'))
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(5135)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(bubble.cursor.value.end).toBe(1)
+})
+
+it('keeps typing the same diary line while the portrait is dragged', async () => {
+  const { bubble, dragging } = await mount()
+  const revision = bubble.revision.value
+  dragging.value = true
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(450)
+  expect(bubble.visible.value).toBe(true)
+  expect(bubble.cursor.value.end).toBeGreaterThan(0)
+  dragging.value = false
+  await nextTick()
+  expect(bubble.revision.value).toBe(revision)
+  expect(fetcher).toHaveBeenCalledOnce()
+})
 
 it('lets the active diary play its own expression and sticker inside the modal', async () => {
   const { bubble, reactions, findReaction, offer } = await mount()

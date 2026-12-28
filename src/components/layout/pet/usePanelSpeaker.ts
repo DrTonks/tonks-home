@@ -6,6 +6,7 @@ type Speaker = {
   pet: PetType
   bubble: SpeechBubbleApi
   busy: () => boolean
+  dragReaction?: () => number
   repositioning?: () => boolean
   speakDiary?: (text: string, cue: unknown) => boolean
   panel: () => HTMLElement | null

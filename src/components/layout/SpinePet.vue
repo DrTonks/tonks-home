@@ -174,19 +174,25 @@ const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const occupiedOutsidePhone = () => crossing.value || wardrobe.value || !!forecast.value || unavailable.value ||
-  !active.value || hidden.value || singing.value || dragging.value || asking.value ||
+const occupiedWithoutDragOrPhone = () => crossing.value || wardrobe.value || !!forecast.value || unavailable.value ||
+  !active.value || hidden.value || singing.value || asking.value ||
   menu.value || notebook.value || inbox.value || debug.value
+const occupiedOutsidePhone = () => dragging.value || occupiedWithoutDragOrPhone()
 const occupied = () => !!phone.value || occupiedOutsidePhone()
 const busy = () => occupied() || !!songHello.value
 // Pausing the sing-along should leave the resident free to interact.
 const musicBusy = () => music.isPlaying && (!muted.value || !!props.guest)
 const reactions = useNichikaReactions(bubble,
   () => busy() || !!props.songGreeting || musicBusy() || petEnv.dialogActive,
-  () => !props.guest && !busy() && !musicBusy() && petEnv.dialogPanel?.dataset.petPanel === 'diary')
+  // A line already typing stays with the portrait while it is dragged.
+  () => !props.guest && !phone.value && !occupiedWithoutDragOrPhone() && !songHello.value &&
+    !musicBusy() && petEnv.dialogPanel?.dataset.petPanel === 'diary')
 const { current: outfitId, automatic, pin, restore } = useOutfitClock(actor, () =>
   busy() || petEnv.dialogActive || bubble.visible.value || greeting.value)
-usePanelSpeaker({ pet: 'nichika', bubble, busy, speakDiary: reactions.diary, panel: () => petEnv.dialogPanel, figure: () => canvas.value }, () => !props.guest && active.value)
+usePanelSpeaker({
+  pet: 'nichika', bubble, busy: () => busy() || musicBusy(),
+  speakDiary: reactions.diary, panel: () => petEnv.dialogPanel, figure: () => canvas.value,
+}, () => !props.guest && active.value)
 const inviting = useRecordInvitation({
   music, bubble, panel: () => petEnv.dialogPanel,
   busy: () => props.guest || busy() || (!actor.value && !(still.value && previewReady.value)),
