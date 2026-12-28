@@ -64,16 +64,21 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     }, { immediate: true })
 
   const phrases = computed(() => singingLines(lyrics.value, music.currentSong?.lipSyncVersion))
-  // A wordless solo animates the mouth, without a lyric bubble or a fake interlude.
-  const vocals = computed(() => music.duet ? phrases.value
-    : withVocalises(phrases.value, music.currentSong?.lipSyncVersion))
-  const scored = computed(() => singingScore(vocals.value, trackFrames.value ?? new Uint8Array()))
-  const line = computed<SingingLine | null>(() => {
-    const lyric = singing.value ? currentLyric(scored.value, music.currentTime) : null
-    return lyric?.texts.length ? lyric : null
+  // Merge approved wordless phrases only into the singing timeline, leaving the lyrics intact.
+  const vocals = computed(() => {
+    if (music.duet) return phrases.value
+    const solos = articulation.value?.vocalises
+    if (solos?.length) return [...phrases.value, ...solos].sort((a, b) => a.time - b.time)
+    return withVocalises(phrases.value, music.currentSong?.lipSyncVersion)
   })
+  const scored = computed(() => singingScore(vocals.value, trackFrames.value ?? new Uint8Array()))
+  const current = computed(() => singing.value ? currentLyric(scored.value, music.currentTime) : null)
+  const line = computed<SingingLine | null>(() => current.value?.texts.length ? current.value : null)
   const cues = computed(() => musicNoteCues(scored.value, !!music.currentSong?.hasLyrics, music.duet, 'nichika'))
-  const notes = computed(() => singing.value && !line.value && inNoteCue(cues.value, music.currentTime))
+  // A scored wordless vocal is a sung phrase. Its own boundaries control the
+  // notes bubble independently of the interlude schedule and its cooldown.
+  const notes = computed(() => singing.value && !line.value &&
+    (!!current.value || inNoteCue(cues.value, music.currentTime)))
   watch([line, notes], ([lyric, showNotes]) => {
     if (lyric) bubble.showLyric(lyric.texts[0] ?? '', lyric.texts[1] ?? '')
     else if (showNotes) bubble.showNotes()
@@ -111,7 +116,7 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     const time = playbackTime()
     if (time === undefined) return 0
     const phrase = phraseAt.value(time)
-    if (!phrase) return 0
+    if (!phrase || (!phrase.texts.length && !trackFrames.value)) return 0
     const weight = articulation.value ? vocalWeight(articulation.value, phrase.time, time) : 1
     if (!weight) return 0
     const frames = trackFrames.value
@@ -138,5 +143,5 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     const time = playbackTime()
     return beat(articulation.value, time == null ? undefined : phraseAt.value(time)?.time, time)
   }
-  return { singing, onAccent, mouth, vowel, line, emphasis, audioEl, introRoom }
+  return { singing, onAccent, mouth, vowel, line, phrase: current, emphasis, audioEl, introRoom }
 }

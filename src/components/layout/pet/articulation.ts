@@ -1,11 +1,13 @@
 import { sampleMouth } from '@/lib/lip-sync'
 import type { LyricLine } from '@/lib/lrc'
 import type { MouthCue } from './singingScore'
+import type { SingingLine } from './singingCues'
 
 type Range = [number, number]
 export type Articulation = {
   lines: Map<number, { cues: MouthCue[]; accents: Range[] }>
   breaths: Range[]
+  vocalises: SingingLine[]
 }
 const forms = new Set(['round', 'oval', 'wide', 'soft', 'open', 'closed'])
 const marker = '\n[tonks-voice-v1:'
@@ -18,7 +20,7 @@ export function readArticulation(raw: string, lyrics: LyricLine[]): Articulation
   const body = raw.slice(pos + marker.length).trimEnd()
   if (!body.endsWith(']')) return
   try {
-    const { rows, breaths } = JSON.parse(body.slice(0, -1))
+    const { rows, breaths, vocalises = [] } = JSON.parse(body.slice(0, -1))
     if (!Array.isArray(rows) || rows.length > lyrics.length) return
     const lines: Articulation['lines'] = new Map()
     function spans(list: unknown, lo: number, hi: number, shaped = false) {
@@ -42,7 +44,20 @@ export function readArticulation(raw: string, lyrics: LyricLine[]): Articulation
       for (const [from, until, shape] of phones) cues.push({ from: from / 1000, until: until / 1000, shape })
       if (cues.length) lines.set(line.time, { cues, accents })
     }
-    return { lines, breaths }
+    // Keep silent text out of the public lyric timeline. Only an authored gap
+    // bracketed by real lines can carry a wordless solo.
+    spans(vocalises, 0, 3600000, true)
+    const solos: SingingLine[] = []
+    let gap = 0
+    for (const [from, until, shape] of vocalises) {
+      while (gap + 1 < lyrics.length && Math.round(lyrics[gap + 1]!.time * 1000) <= from) gap++
+      const stop = lyrics[gap]?.end, next = lyrics[gap + 1]?.time
+      if (stop == null || next == null || Math.round(stop * 1000) > from || Math.round(next * 1000) < until ||
+          shape === 'closed' || breaths.some(([a, b]: Range) => a < until && b > from)) return
+      const time = from / 1000, end = until / 1000
+      solos.push({ time, end, texts: [], sustain: [time, time, end, shape] })
+    }
+    return { lines, breaths, vocalises: solos }
   } catch { return }
 }
 

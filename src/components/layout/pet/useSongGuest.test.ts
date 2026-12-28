@@ -211,6 +211,21 @@ it('clears the pending invitation when the guest becomes the resident singing al
   expect(greeting.value).toBe('')
 })
 
+it('yields the opening greeting after seeking into a solo without greeting again on rewind', async () => {
+  const { store, greeting, env } = mount()
+  store.songs.push({ filename: 'lead.mp3', title: 'Solo', artist: '七草日花', hasLyrics: true })
+  store.play(2)
+  await nextTick()
+  expect(greeting.value).toBe(hello)
+  store.currentTime = 161
+  await nextTick()
+  expect(greeting.value).toBe('')
+  expect(env.nichikaOnStage).toBe(true)
+  store.currentTime = 1
+  await nextTick()
+  expect(greeting.value).toBe('')
+})
+
 it.each(['static', 'nichika'] as const)('greets an uploaded Nichika original once with %s resident', async resident => {
   const { store, env, greeting, guest } = mount()
   env.activePetType = resident

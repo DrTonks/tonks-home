@@ -31,6 +31,10 @@ export function useSongGuest() {
     if (active && music.nichikaSource !== 'original') clearGreeting()
   })
 
+  // A seek past the opening should not cover a sung phrase with the greeting.
+  watch(() => !!greeting.value && music.nichikaSource === 'original' && music.currentTime > GREETING_MS / 1000,
+    pastOpening => { if (pastOpening) clearGreeting() })
+
   function leave() {
     clearGreeting()
     clearTimeout(leaveTimer)

@@ -144,13 +144,13 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, onAccent, mouth, vowel, line, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
+const { singing, onAccent, mouth, vowel, phrase, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
 // Overlay only the caption. The live mouth track and LRC keep advancing.
 const encore = useNichikaFinish(
-  audioEl, () => music.currentStreamUrl, singing, line,
+  audioEl, () => music.currentStreamUrl, singing, phrase,
   () => !props.guest && active.value && !hidden.value && !petEnv.dialogActive && !wardrobe.value && !menu.value,
   stopped => {
     if (bubble.visible.value || performance.now() - lastComment <= 75000 || Math.random() >= .45) return
@@ -420,7 +420,7 @@ async function changeSide() {
 
 const portraitReady = computed(() => !!actor.value || (still.value && previewReady.value))
 const notes = useNichikaNotes(() => singing.value && portraitReady.value &&
-  !hidden.value && !reduced.value && !wardrobe.value, line, mouth)
+  !hidden.value && !reduced.value && !wardrobe.value, phrase, mouth)
 const showSparkles = computed(() => active.value && portraitReady.value &&
   !hidden.value && !reduced.value && !petEnv.petModal && !petEnv.dialogActive &&
   !crossing.value && !dragging.value && !menu.value && !pendingAction.value)
@@ -537,7 +537,7 @@ async function prepare(explicit = false) {
 let sway = 1
 const stage = useNichikaStage(
   () => singing.value && !hidden.value && !reduced.value ? music.currentSong?.filename : undefined,
-  line, emphasis,
+  phrase, emphasis,
   () => {
     if (!dragging.value && !wardrobe.value && performance.now() - lastNod > 2000) {
       actor.value?.glance(pick(['eye_left', 'eye_right', 'yes'] as const))

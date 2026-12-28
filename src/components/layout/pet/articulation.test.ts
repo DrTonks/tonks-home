@@ -36,3 +36,15 @@ it('triggers only a fresh accent attack without replaying beats on a seek', () =
   expect(beat(data, 1, 1.3)).toBe(false)
   expect(vocalWeight(data, 2, 2.5)).toBe(1)
 })
+
+it('accepts rounded wordless singing only in actual gaps without overlapping breaths', () => {
+  const source = text + '[00:05.000]Again\n[00:06.000]\n'
+  const parse = (vocalises: unknown, breaths: unknown = []) =>
+    readArticulation(source + '[tonks-voice-v1:' + JSON.stringify({ rows: [], breaths, vocalises }) + ']', parseLRC(source))
+  const solo = [3000, 4050, 'round']
+  expect(parse([solo])?.vocalises).toEqual([{ time: 3, end: 4.05, texts: [], sustain: [3, 3, 4.05, 'round'] }])
+  expect(parse([solo], [[3999, 4500]])).toBeUndefined()
+  for (const cue of [[2900, 3200, 'oval'], [5000, 5100, 'open'], [3200, 3500, 'bad'], [3500, 5001, 'wide']])
+    expect(parse([cue])).toBeUndefined()
+  expect(parse([solo, solo])).toBeUndefined()
+})

@@ -223,3 +223,43 @@ it('closes between duet parts and reopens on the media clock before the next UI 
     Object.assign(music, { duet: undefined })
   }
 })
+
+it('shows notes for each scored vocalise without an interlude cooldown, text or energy fallback', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  Object.assign(music, { currentSong: { filename: 'solo', hasLyrics: true, lyricsVersion: 'v2', lipSyncVersion: 'v2' } })
+  lyrics.mockResolvedValue('[tonks-srt:1]\n[02:34.570]calling\n[02:38.350]\n[02:47.320]next\n[02:55.570]\n' +
+    '[tonks-voice-v1:{"rows":[],"breaths":[],"vocalises":[[160370,163090,"round"],[163710,165610,"round"]]}]')
+  const scope = effectScope()
+  try {
+    const bubble = useSpeechBubble()
+    const { mouth, vowel, phrase, line } = scope.run(() => useSpineSinging(bubble, () => false))!
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    audio.currentTime = 161
+    expect(mouth()).toBe(0)
+    request.mock.calls[0]![1](new Uint8Array(24 * 180).fill(192))
+    for (const t of [159, 160.37, 163.09, 163.71, 165.61, 164, 161]) {
+      audio.currentTime = music.currentTime = t
+      await nextTick()
+      const active = t >= 160.37 && t < 163.09 || t >= 163.71 && t < 165.61
+      expect(mouth() > 0).toBe(active)
+      expect(vowel()).toBe(active ? 'round' : 'neutral')
+      expect(line.value).toBeNull()
+      expect(!!phrase.value).toBe(active)
+      expect(bubble.visible.value).toBe(active)
+      if (active) expect(bubble.mode.value).toBe('notes')
+    }
+    music.isPlaying = false
+    await nextTick()
+    expect(bubble.visible.value).toBe(false)
+    music.isPlaying = true
+    await nextTick()
+    expect(bubble.visible.value).toBe(true)
+    expect(bubble.mode.value).toBe('notes')
+    music.currentTime = 168
+    await nextTick()
+    expect(line.value?.texts).toEqual(['next'])
+    expect(bubble.mode.value).toBe('lyric')
+  } finally { scope.stop() }
+})
