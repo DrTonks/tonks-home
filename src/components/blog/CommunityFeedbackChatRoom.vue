@@ -47,6 +47,7 @@ const props = defineProps<{
   topics: FeedbackTopic[]
   messages: FeedbackRoomMessage[]
   loading: boolean
+  loadError?: string
   identity: VisitorIdentity
   adminMode: boolean
   adminSecret: string
@@ -540,11 +541,12 @@ onBeforeUnmount(() => {
 
         <div class="feedback-date-divider"><span>反馈群</span></div>
 
+        <p v-if="loadError" class="text-center text-xs text-destructive" role="alert">{{ loadError }}</p>
         <div v-if="loading" class="feedback-empty">
           <LoaderCircle class="h-6 w-6 animate-spin" aria-hidden="true" />
           <span>正在接收群消息…</span>
         </div>
-        <div v-else-if="!visibleTimeline.length" class="feedback-empty">
+        <div v-else-if="!visibleTimeline.length && !loadError" class="feedback-empty">
           <MessageCircle class="h-7 w-7 opacity-35" aria-hidden="true" />
           <span>群里还没有消息</span>
         </div>

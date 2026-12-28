@@ -239,9 +239,10 @@ function ensureSuccess(data: { success?: boolean; message?: string; code?: strin
 export async function getCommunityComments(
   page: CommentPage,
   secret = '',
+  signal?: AbortSignal,
 ): Promise<CommunityComment[]> {
   const { data } = await communityApi.get<CommentsResponse>(`/blog/community/comments/${page}`, {
-    headers: commentHeaders(secret),
+    headers: commentHeaders(secret), signal,
   })
   ensureSuccess(data)
   return Array.isArray(data.comments) ? data.comments : []
@@ -379,9 +380,9 @@ export async function getCommunityAvatarPreview(email: string, website = '', fal
   return data.avatar_url
 }
 
-export async function getFeedbackTopics(secret = ''): Promise<FeedbackRoomState> {
+export async function getFeedbackTopics(secret = '', signal?: AbortSignal): Promise<FeedbackRoomState> {
   const { data } = await communityApi.get<FeedbackTopicsResponse>('/blog/community/feedback', {
-    headers: commentHeaders(secret),
+    headers: commentHeaders(secret), signal,
   })
   ensureSuccess(data)
   return {

@@ -5,6 +5,7 @@ import { getBlogPosts, type BlogPostsResponse } from '@/api/blog'
 import { AdminAuth } from '@/components/auth'
 import ThemeToggle from '@/components/layout/ThemeToggle.vue'
 import { DialogTrigger } from '@/components/ui/dialog'
+import { communityModule, diaryModule } from '@/lib/dialogPreload'
 import { useDeviceSummary } from '@/composables/useDeviceSummary'
 import profile from '@/config/public-profile.json'
 import { PHONE_WALLPAPER, preloadWallpaper, vWallpaper, wallpaper } from '@/config/wallpaper'
@@ -17,6 +18,8 @@ const music = useMusicStore()
 
 const emit = defineEmits<{ communityOpen: [] }>()
 defineProps<{ communityOpen: boolean }>()
+const diaryEvents = diaryModule.useTriggerEvents()
+const communityEvents = communityModule.useTriggerEvents()
 const theme = useThemeStore()
 const { currentState, relativeTime, absoluteTime, refresh, isRefreshing } = useDeviceSummary()
 const today = ref(new Date())
@@ -89,7 +92,7 @@ const updateDate = computed(() => {
           <span class="muted description">{{ currentState.desc }}</span>
         </button>
         <DialogTrigger as-child>
-          <button class="book" aria-label="打开日记">
+          <button v-on="diaryEvents" class="book" aria-label="打开日记">
             <b>{{ today.getMonth()+1 }} 月 {{ today.getDate() }} 日</b>
             <span><BookOpen :size="14" />看日记</span>
           </button>
@@ -97,7 +100,7 @@ const updateDate = computed(() => {
       </div>
       <div class="sections">
         <button v-for="(name, i) in tabs" :key="name" :aria-pressed="tab === i" @click="tab = i">{{ name }}</button>
-        <button class="comments" aria-haspopup="dialog" :aria-expanded="communityOpen" @click="emit('communityOpen')"><MessageCircle :size="15" />评论</button>
+        <button v-on="communityEvents" class="comments" aria-haspopup="dialog" :aria-expanded="communityOpen" @click="emit('communityOpen')"><MessageCircle :size="15" />评论</button>
       </div>
       <a :href="update.href" class="headline" :aria-busy="loading">
         <b>{{ loading ? '正在获取动态…' : update.title }}</b>

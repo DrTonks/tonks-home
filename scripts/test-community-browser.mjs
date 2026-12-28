@@ -227,7 +227,7 @@ try {
   const after=await page.locator('.feedback-stream').evaluate(el=>({height:el.clientHeight,top:el.scrollTop}))
   assert.deepEqual(after,before,'opening feedback composer must not resize or move messages')
   await insertPickers(card,card.locator('textarea'))
-  await page.screenshot({path:'.tmp/community-ui-home.png'})
+  if (process.env.COMMUNITY_SCREENSHOT) await page.screenshot({path:process.env.COMMUNITY_SCREENSHOT})
   await page.setViewportSize({width:390,height:844})
   await page.waitForFunction(()=>{const r=document.querySelector('.feedback-card-composer').getBoundingClientRect();const root=document.querySelector('.qq-community-window').getBoundingClientRect();return r.left>=root.left&&r.right<=root.right+1&&r.top>=root.top&&r.bottom<=root.bottom+1})
   await assertCardDocked()

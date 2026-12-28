@@ -5,7 +5,7 @@ export interface DiaryPage {
   content: string
   revision: number
 }
-interface DiaryIndex {
+export interface DiaryIndex {
   dates: string[]
   entry: DiaryPage | null
   today: string

@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { Bold, BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Pencil, Smile, Strikethrough } from 'lucide-vue-next'
+import { Bold, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Pencil, Smile, Strikethrough } from 'lucide-vue-next'
 import DiaryDateIndex from './DiaryDateIndex.vue'
 import CommunityEmojiPicker from '@/components/blog/CommunityEmojiPicker.vue'
 import CommunityEmojiText from '@/components/blog/CommunityEmojiText.vue'
-import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { readDiary, readDiaryPage, saveDiary, type DiaryPage } from '@/api/diary'
+import { type DiaryIndex, readDiaryPage, saveDiary, type DiaryPage } from '@/api/diary'
 import { useAdminStore } from '@/stores/admin'
 
-const props = defineProps<{ initialDay?: string; active: boolean }>()
+const props = defineProps<{ initialDay?: string; active: boolean; book: DiaryIndex }>()
 const admin = useAdminStore()
 const dates = ref<string[]>([])
 const today = ref('')
@@ -38,20 +37,11 @@ const reading = computed(() => props.active && !locked.value && !indexOpen.value
 const controller = new AbortController()
 let startTouch: Touch | undefined
 
-function focusHeading(event: Event) {
-  const dialog = event.currentTarget
-  if (!(dialog instanceof HTMLElement)) return
-  const title = dialog.querySelector<HTMLElement>('[data-diary-title]')
-  if (!title) return
-  event.preventDefault()
-  title.focus({ preventScroll: true })
-}
-
 function canClose() {
   return !saving.value && (!draft.value || draft.value.content === originalText.value ||
     window.confirm('放弃尚未保存的日记修改？'))
 }
-defineExpose({ canClose, reading })
+defineExpose({ canClose, reading, onEscape, onArrow })
 
 async function load(day = '') {
   loading.value = true
@@ -63,8 +53,8 @@ async function load(day = '') {
       direction.value = day < (entry.value?.day ?? day) ? 'older' : 'newer'
       entry.value = next
     } else {
-      const book = await readDiary(controller.signal)
-      dates.value = book.dates
+      const book = props.book
+      dates.value = [...book.dates]
       today.value = book.today
       entry.value = book.entry
       if (props.initialDay && book.dates.includes(props.initialDay) && props.initialDay !== book.entry?.day) {
@@ -185,125 +175,75 @@ onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
-  <DialogContent data-pet-panel="diary" class="diary-book" data-community-overlay-root @open-auto-focus="focusHeading" @keydown="onArrow" @escape-key-down="onEscape">
-    <div class="diary-heading">
-      <BookOpen :size="18" aria-hidden="true" />
-      <DialogTitle data-diary-title tabindex="-1">日记</DialogTitle>
+  <div v-if="draft" class="diary-editor">
+    <label for="diary-body">{{ draft.day }} · 写日记</label>
+    <details v-if="latestText !== null" open class="diary-comparison"><summary>已保存的最新内容</summary><p>{{ latestText }}</p></details>
+    <div v-if="preview" class="diary-preview" aria-label="日记预览">
+      <CommunityEmojiText class="diary-text" :text="draft.content" :compact="false" inline-only />
     </div>
-    <DialogDescription class="sr-only">按日期阅读日记，可用左右方向键翻页。</DialogDescription>
-    <div v-if="draft" class="diary-editor">
-      <label for="diary-body">{{ draft.day }} · 写日记</label>
-      <details v-if="latestText !== null" open class="diary-comparison"><summary>已保存的最新内容</summary><p>{{ latestText }}</p></details>
-      <div v-if="preview" class="diary-preview" aria-label="日记预览">
-        <CommunityEmojiText class="diary-text" :text="draft.content" :compact="false" inline-only />
-      </div>
-      <textarea v-show="!preview" id="diary-body" ref="textarea" v-model="draft.content" maxlength="2000" :disabled="saving" @input="insertError = ''" />
-      <div class="diary-format" role="group" aria-label="日记格式">
-        <button type="button" title="加粗" aria-label="加粗" :disabled="saving || preview" @click="insertText('**', true)"><Bold :size="16" /></button>
-        <button type="button" title="删除线" aria-label="删除线" :disabled="saving || preview" @click="insertText('~~', true)"><Strikethrough :size="17" /></button>
-        <button type="button" title="选择表情" aria-label="选择表情" :aria-expanded="emojiOpen" :disabled="saving || preview"
-          @click="emojiOpen = !emojiOpen"><Smile :size="17" /></button>
-        <button class="diary-preview-toggle" type="button" :disabled="saving || !draft.content" :aria-pressed="preview"
-          @click="preview = !preview; emojiOpen = false">{{ preview ? '继续编辑' : '预览' }}</button>
-      </div>
-      <CommunityEmojiPicker v-if="emojiOpen && !saving" :anchor="null" embedded @select="insertText" @close="closeEmojis" />
-      <p v-if="insertError" class="diary-error" role="status">{{ insertError }}</p>
-      <div class="diary-tools">
-        <small>{{ draft.content.length }} / 2000</small>
-        <button type="button" :disabled="saving" @click="cancelEdit">取消</button>
-        <button class="diary-save" type="button" :disabled="saving || conflict || !draft.content.trim()" @click="save">
-          {{ saving ? '保存中…' : '保存日记' }}
-        </button>
-      </div>
+    <textarea v-show="!preview" id="diary-body" ref="textarea" v-model="draft.content" maxlength="2000" :disabled="saving" @input="insertError = ''" />
+    <div class="diary-format" role="group" aria-label="日记格式">
+      <button type="button" title="加粗" aria-label="加粗" :disabled="saving || preview" @click="insertText('**', true)"><Bold :size="16" /></button>
+      <button type="button" title="删除线" aria-label="删除线" :disabled="saving || preview" @click="insertText('~~', true)"><Strikethrough :size="17" /></button>
+      <button type="button" title="选择表情" aria-label="选择表情" :aria-expanded="emojiOpen" :disabled="saving || preview"
+        @click="emojiOpen = !emojiOpen"><Smile :size="17" /></button>
+      <button class="diary-preview-toggle" type="button" :disabled="saving || !draft.content" :aria-pressed="preview"
+        @click="preview = !preview; emojiOpen = false">{{ preview ? '继续编辑' : '预览' }}</button>
     </div>
-    <template v-else>
-      <DiaryDateIndex v-if="indexOpen" id="diary-index" :dates="dates" :current="entry?.day" @choose="turn" />
-      <div v-show="!indexOpen" class="diary-leaves" :aria-busy="loading"
-        @touchstart.passive="startTouch = $event.touches.length === 1 ? $event.touches[0] : undefined"
-        @touchcancel="startTouch = undefined" @touchend.passive="onTouchEnd">
-        <Transition :name="'turn-' + direction">
-          <article v-if="entry" :key="entry.day" class="diary-leaf">
-            <time :datetime="entry.day">{{ entry.day }}</time>
-            <CommunityEmojiText class="diary-text" :text="entry.content" :compact="false" inline-only />
-          </article>
-        </Transition>
-        <p v-if="!entry && error" class="diary-empty diary-error" role="alert">{{ error }}
-          <button type="button" @click="load()">重试</button>
-        </p>
-        <p v-else-if="!entry" class="diary-empty">{{ loading ? '正在翻开日记…' : '还没有写下日记。' }}</p>
-      </div>
-      <!-- Keep the real footer rows in layout while loading so centering stays stable. -->
-      <nav class="diary-nav" :class="{ invisible: !dates.length }" :inert="!dates.length" aria-label="日记翻页">
-        <button type="button" aria-label="上一篇日记" :aria-disabled="locked || !older" :tabindex="older ? 0 : -1" @click="turn(older)">
-          <ChevronLeft :size="18" />
-        </button>
-        <button ref="indexTrigger" type="button" class="diary-date-trigger" aria-label="按日期跳转"
-          :aria-expanded="indexOpen" :aria-controls="indexOpen ? 'diary-index' : undefined" :aria-disabled="locked" @click="toggleIndex">
-          <CalendarDays :size="15" aria-hidden="true" />
-          <span>{{ entry ? dayLabel.format(new Date(entry.day)) : '日期目录' }}</span>
-          <ChevronDown :size="13" aria-hidden="true" />
-        </button>
-        <button type="button" aria-label="下一篇日记" :aria-disabled="locked || !newer" :tabindex="newer ? 0 : -1" @click="turn(newer)">
-          <ChevronRight :size="18" />
-        </button>
-      </nav>
-      <div v-if="admin.isLoggedIn" class="diary-tools" :class="{ invisible: !today }" :inert="!today">
-        <button v-if="entry" type="button" :disabled="locked" @click="edit(entry)"><Pencil :size="13" />编辑本页</button>
-        <button v-if="!dates.includes(today)" type="button" :disabled="locked || !today"
-          @click="edit({day: today, content: '', revision: 0})">写今天的日记</button>
-      </div>
-    </template>
-    <p v-if="error && (entry || draft)" class="diary-error" role="alert">{{ error }}
-      <button v-if="!draft" type="button" @click="load(retryDay)">重试</button>
-      <button v-else-if="conflict" type="button" :disabled="saving" @click="compareLatest">对照最新内容</button>
-    </p>
-  </DialogContent>
+    <CommunityEmojiPicker v-if="emojiOpen && !saving" :anchor="null" embedded @select="insertText" @close="closeEmojis" />
+    <p v-if="insertError" class="diary-error" role="status">{{ insertError }}</p>
+    <div class="diary-tools">
+      <small>{{ draft.content.length }} / 2000</small>
+      <button type="button" :disabled="saving" @click="cancelEdit">取消</button>
+      <button class="diary-save" type="button" :disabled="saving || conflict || !draft.content.trim()" @click="save">
+        {{ saving ? '保存中…' : '保存日记' }}
+      </button>
+    </div>
+  </div>
+  <template v-else>
+    <DiaryDateIndex v-if="indexOpen" id="diary-index" :dates="dates" :current="entry?.day" @choose="turn" />
+    <div v-show="!indexOpen" class="diary-leaves" :aria-busy="loading"
+      @touchstart.passive="startTouch = $event.touches.length === 1 ? $event.touches[0] : undefined"
+      @touchcancel="startTouch = undefined" @touchend.passive="onTouchEnd">
+      <Transition :name="'turn-' + direction">
+        <article v-if="entry" :key="entry.day" class="diary-leaf">
+          <time :datetime="entry.day">{{ entry.day }}</time>
+          <CommunityEmojiText class="diary-text" :text="entry.content" :compact="false" inline-only />
+        </article>
+      </Transition>
+      <p v-if="!entry && error" class="diary-empty diary-error" role="alert">{{ error }}
+        <button type="button" @click="load()">重试</button>
+      </p>
+      <p v-else-if="!entry" class="diary-empty">{{ loading ? '正在翻开日记…' : '还没有写下日记。' }}</p>
+    </div>
+    <!-- Keep the real footer rows in layout while loading so centering stays stable. -->
+    <nav class="diary-nav" :class="{ invisible: !dates.length }" :inert="!dates.length" aria-label="日记翻页">
+      <button type="button" aria-label="上一篇日记" :aria-disabled="locked || !older" :tabindex="older ? 0 : -1" @click="turn(older)">
+        <ChevronLeft :size="18" />
+      </button>
+      <button ref="indexTrigger" type="button" class="diary-date-trigger" aria-label="按日期跳转"
+        :aria-expanded="indexOpen" :aria-controls="indexOpen ? 'diary-index' : undefined" :aria-disabled="locked" @click="toggleIndex">
+        <CalendarDays :size="15" aria-hidden="true" />
+        <span>{{ entry ? dayLabel.format(new Date(entry.day)) : '日期目录' }}</span>
+        <ChevronDown :size="13" aria-hidden="true" />
+      </button>
+      <button type="button" aria-label="下一篇日记" :aria-disabled="locked || !newer" :tabindex="newer ? 0 : -1" @click="turn(newer)">
+        <ChevronRight :size="18" />
+      </button>
+    </nav>
+    <div v-if="admin.isLoggedIn" class="diary-tools" :class="{ invisible: !today }" :inert="!today">
+      <button v-if="entry" type="button" :disabled="locked" @click="edit(entry)"><Pencil :size="13" />编辑本页</button>
+      <button v-if="!dates.includes(today)" type="button" :disabled="locked || !today"
+        @click="edit({day: today, content: '', revision: 0})">写今天的日记</button>
+    </div>
+  </template>
+  <p v-if="error && (entry || draft)" class="diary-error" role="alert">{{ error }}
+    <button v-if="!draft" type="button" @click="load(retryDay)">重试</button>
+    <button v-else-if="conflict" type="button" :disabled="saving" @click="compareLatest">对照最新内容</button>
+  </p>
 </template>
 
 <style>
-.diary-book {
-  --paper: #faf6ed;
-  --ink: #44392f;
-  --pencil: #77624f;
-  --rule: #ded4c6;
-  --diary-line: 1.625rem;
-  width: min(30rem, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  gap: .75rem;
-  padding: 1rem 1.25rem 1rem 2.65rem;
-  border: 1px solid var(--rule);
-  border-radius: .45rem .95rem .95rem .45rem;
-  background: linear-gradient(90deg, #0002, transparent .8rem) left / 1.3rem 100% no-repeat, var(--paper);
-  color: var(--ink);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .diary-book[data-state="open"] { animation: diary-arrive 320ms cubic-bezier(.22,.76,.32,1) both; }
-  .diary-book[data-state="closed"] { animation: diary-leave 180ms ease-in both; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .diary-book[data-state] { animation: none; }
-}
-@keyframes diary-arrive {
-  from { opacity: 0; transform: translate(-50%, calc(-50% + 18px)) scale(.96); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-}
-@keyframes diary-leave {
-  to { opacity: 0; transform: translate(-50%, calc(-50% + 10px)) scale(.98); }
-}
-html.dark .diary-book { --paper: #292722; --ink: #efe7db; --pencil: #ccbaa3; --rule: #49443c; }
-.diary-book::before {
-  content: ''; position: absolute; top: .85rem; bottom: .85rem; left: .53rem; width: .65rem;
-  background: radial-gradient(circle, var(--pencil) 2px, transparent 3px) center top / 100% var(--diary-line) repeat-y;
-  opacity: .55; pointer-events: none;
-}
-.diary-heading, .diary-tools, .diary-nav, .diary-tools button { display: flex; align-items: center; gap: .5rem; }
-.diary-heading { padding-right: 2.5rem; padding-bottom: .65rem; border-bottom: 1px dashed var(--rule); }
-.diary-heading svg, .diary-leaf time, .diary-editor label { color: var(--pencil); }
-.diary-heading h2:focus { outline: none; }
-.diary-heading h2 { font-family: inherit; font-size: 1.05rem; letter-spacing: .09em; }
-.diary-leaves { position: relative; isolation: isolate; perspective: 700px; overflow: hidden; touch-action: pan-y; }
-.diary-leaves, .diary-index, .diary-preview, .diary-editor textarea { height: clamp(7.5rem, 24dvh, 12.5rem); }
 .diary-leaf, .diary-preview, .diary-editor textarea {
   background-color: var(--paper);
   background-image: repeating-linear-gradient(to bottom,
@@ -314,10 +254,6 @@ html.dark .diary-book { --paper: #292722; --ink: #efe7db; --pencil: #ccbaa3; --r
 .diary-leaf time, .diary-editor label { font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .diary-leaf time { display: block; line-height: var(--diary-line); }
 .diary-book .diary-text, .diary-editor textarea { line-height: var(--diary-line); white-space: pre-wrap; overflow-wrap: anywhere; }
-.diary-empty { padding: 1.7rem 0; color: var(--pencil); }
-.diary-nav { justify-content: space-between; border-top: 1px dashed var(--rule); padding-top: .4rem; }
-.diary-book button { border-radius: .3rem; }
-.diary-nav button, .diary-tools button, .diary-error button { min-height: 2rem; padding: .2rem .45rem; }
 .diary-date-trigger { display: inline-flex; align-items: center; gap: .5rem; color: var(--pencil); font-size: .84rem; font-weight: 600; }
 .diary-date-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--pencil) 12%, var(--paper)); }
 .diary-date-trigger[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }

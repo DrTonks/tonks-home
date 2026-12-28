@@ -29,14 +29,10 @@ import {
   pinCommunityComment,
   getCommunityAvatarUrl,
   getCommunityAvatarPreview,
-  getCommunityComments,
-  getFeedbackTopics,
   moderateCommunityComment,
   submitCommunityComment,
   type CommentPage,
   type CommunityComment,
-  type FeedbackRoomMessage,
-  type FeedbackTopic,
 } from '@/api/community'
 import {
   buildCommunityMembers,
@@ -66,8 +62,10 @@ import CommunityEmojiPicker from './CommunityEmojiPicker.vue'
 import CommunityEmojiText from './CommunityEmojiText.vue'
 import {commentPlainText} from '@/lib/community-markdown'
 import {splitEmojiText,subscribeEmojis} from '@/lib/community-emojis'
+import type { useCommunityRooms } from './useCommunityRooms'
 
 const props = defineProps<{
+  rooms: ReturnType<typeof useCommunityRooms>
   active: boolean
   applicationCount: number
 }>()
@@ -81,13 +79,12 @@ const admin = useAdminStore()
 const emojiRevision=ref(0)
 const unsubscribeEmojis=subscribeEmojis(()=>emojiRevision.value++)
 function emojiSummary(text:string){void emojiRevision.value;return splitEmojiText(commentPlainText(text)).map(p=>p.emoji?(p.emoji.text??`[${p.emoji.label}]`):p.text).join('')}
-const comments = ref<CommunityComment[]>([])
-const feedbackTopics = ref<FeedbackTopic[]>([])
-const feedbackRoomMessages = ref<FeedbackRoomMessage[]>([])
+const { comments, feedbackTopics, feedbackRoomMessages } = props.rooms
 const localPending = ref<CommunityComment[]>([])
 const activePage = ref<CommunityRoomKey>('about')
-const loading = ref(false)
-const refreshing = ref(false)
+const loading = computed(() => props.rooms.loading[activePage.value])
+const refreshing = computed(() => props.rooms.refreshing[activePage.value])
+const roomError = computed(() => props.rooms.errors[activePage.value])
 const loadError = ref('')
 const composerError = ref('')
 const composerStatus = ref('')
@@ -291,6 +288,8 @@ function compactRoomTime(value: string): string {
 }
 
 function roomPreview(page: CommunityRoomKey): string {
+  if (props.rooms.loading[page]) return '正在加载…'
+  if (props.rooms.errors[page]) return props.rooms.errors[page]
   if (page === 'feedback') {
     const latest = latestFeedbackEntry()
     return latest ? `${latest.nickname}：${latest.text}` : '还没有人说话'
@@ -392,43 +391,25 @@ async function scrollMessagesToBottom() {
   if (viewport) viewport.scrollTop = viewport.scrollHeight
 }
 
-async function loadComments(options: { quiet?: boolean; scroll?: boolean } = {}) {
-  if (options.quiet) refreshing.value = true
-  else loading.value = true
+function loadComments() {
   loadError.value = ''
-  try {
-    const secret = admin.isLoggedIn ? admin.secret : ''
-    const [about, friends, feedback] = await Promise.all([
-      getCommunityComments('about', secret),
-      getCommunityComments('friends', secret),
-      getFeedbackTopics(secret),
-    ])
-    comments.value = [...about, ...friends]
-    feedbackTopics.value = feedback.topics
-    feedbackRoomMessages.value = feedback.messages
-    if (
-      selectedCommentId.value !== null &&
-      !comments.value.some((comment) => comment.id === selectedCommentId.value)
-    ) {
-      selectedCommentId.value = null
-      mobilePanel.value = null
-    }
-  } catch (cause) {
-    console.warn('[community-chat] load failed', cause)
-    loadError.value = admin.isLoggedIn
-      ? '留言读取失败，请确认管理员会话或后端版本'
-      : '留言暂时无法读取，请稍后重试'
-  } finally {
-    loading.value = false
-    refreshing.value = false
-    if (options.scroll) await scrollMessagesToBottom()
-  }
+  return props.rooms.reload()
 }
+
+watch(comments, messages => {
+  if (selectedCommentId.value !== null && !messages.some(item => item.id === selectedCommentId.value)) {
+    selectedCommentId.value = null
+    mobilePanel.value = null
+  }
+})
+watch(loading, pending => {
+  if (!pending) void scrollMessagesToBottom()
+})
 
 function startRefreshTimer() {
   stopRefreshTimer()
   refreshTimer = setInterval(() => {
-    if (props.active && document.visibilityState === 'visible') void loadComments({ quiet: true })
+    if (props.active && document.visibilityState === 'visible') void loadComments()
   }, 30_000)
 }
 
@@ -438,7 +419,7 @@ function stopRefreshTimer() {
 }
 
 function handleVisibilityChange() {
-  if (props.active && document.visibilityState === 'visible') void loadComments({ quiet: true })
+  if (props.active && document.visibilityState === 'visible') void loadComments()
 }
 
 function selectRoom(page: CommunityRoomKey) {
@@ -447,6 +428,7 @@ function selectRoom(page: CommunityRoomKey) {
   selectedCommentId.value = null
   replyTarget.value = null
   composerStatus.value = ''
+  composerError.value = ''
   mobilePanel.value = null
   void scrollMessagesToBottom()
 }
@@ -503,25 +485,27 @@ function handleComposerKeydown(event: KeyboardEvent) {
 async function sendMessage() {
   if (activePage.value === 'feedback') return
   const page = activePage.value
-  const content = composer.value.trim()
+  const draft = composer.value
+  const content = draft.trim()
   if (!content || sending.value || !hasIdentity()) return
   sending.value = true
   composerError.value = ''
   composerStatus.value = ''
   const target = replyTarget.value
+  const author = { ...identity.value }
+  const accept = props.rooms.beginSubmission()
   try {
     const result = await submitCommunityComment(
       page,
       {
-        ...identity.value,
+        ...author,
         content,
         parent_id: target?.id ?? null,
       },
       admin.isLoggedIn ? admin.secret : '',
     )
-    if (result.comment) {
-      comments.value = [...comments.value, result.comment]
-    } else {
+    if (!accept(result.comment)) return
+    if (!result.comment) {
       localPending.value = [
         ...localPending.value,
         {
@@ -529,9 +513,9 @@ async function sendMessage() {
           page,
           parent_id: target?.id ?? null,
           root_id: target?.root_id ?? -Date.now(),
-          nickname: identity.value.nickname,
-          email: identity.value.email,
-          website: identity.value.website,
+          nickname: author.nickname,
+          email: author.email,
+          website: author.website,
           content,
           status: 'pending',
           is_admin: false,
@@ -543,11 +527,15 @@ async function sendMessage() {
         },
       ]
     }
+    // The input is shared, but replies, feedback and scrolling belong to one room.
+    if (composer.value !== draft) return
     composer.value = ''
+    if (page !== activePage.value || replyTarget.value !== target) return
     replyTarget.value = null
     composerStatus.value = result.message
     await scrollMessagesToBottom()
   } catch (cause) {
+    if (!accept() || page !== activePage.value || composer.value !== draft || replyTarget.value !== target) return
     console.warn('[community-chat] submit failed', cause)
     composerError.value = errorMessage(cause, '消息发送失败，请稍后重试')
   } finally {
@@ -568,7 +556,7 @@ async function moderateSelected(status: 'published' | 'rejected') {
       reviewNote.value.trim() || fallback,
       admin.secret,
     )
-    await loadComments({ quiet: true })
+    await loadComments()
   } catch (cause) {
     loadError.value = errorMessage(cause, '审核操作失败，请稍后重试')
   } finally {
@@ -582,7 +570,7 @@ async function toggleSelectedPin() {
   actionBusy.value = true
   try {
     await pinCommunityComment(comment.id, !comment.is_pinned, admin.secret)
-    await loadComments({ quiet: true })
+    await loadComments()
   } catch (cause) {
     loadError.value = errorMessage(cause, '置顶操作失败，请稍后重试')
   } finally {
@@ -600,7 +588,7 @@ async function deleteSelected() {
     selectedCommentId.value = null
     confirmDelete.value = false
     mobilePanel.value = null
-    await loadComments({ quiet: true })
+    await loadComments()
   } catch (cause) {
     loadError.value = errorMessage(cause, '删除失败，请稍后重试')
   } finally {
@@ -616,17 +604,10 @@ watch(
       return
     }
     readIdentity()
-    void loadComments({ scroll: true })
+    if (!loading.value) void scrollMessagesToBottom()
     startRefreshTimer()
   },
   { immediate: true },
-)
-
-watch(
-  () => admin.isLoggedIn,
-  () => {
-    if (props.active) void loadComments({ quiet: true })
-  },
 )
 
 watch(identityOpen, (visible) => {
@@ -762,7 +743,7 @@ onBeforeUnmount(() => {
           :disabled="loading || refreshing"
           title="刷新当前房间"
           aria-label="刷新当前房间"
-          @click="loadComments({ quiet: true })"
+          @click="loadComments()"
         >
           <RefreshCw :class="['h-4 w-4', refreshing && 'animate-spin']" aria-hidden="true" />
         </button>
@@ -795,7 +776,7 @@ onBeforeUnmount(() => {
           @click="selectRoom(room.page)"
         >
           {{ room.name }}
-          <span>{{ roomPublicCount(room.page) }}</span>
+          <span>{{ rooms.loading[room.page] ? '…' : roomPublicCount(room.page) }}</span>
         </button>
         <button
           v-if="admin.isLoggedIn"
@@ -811,13 +792,14 @@ onBeforeUnmount(() => {
 
     <CommunityFeedbackChatRoom
       v-if="activePage === 'feedback'"
+      :load-error="roomError"
       :topics="feedbackTopics"
       :messages="feedbackRoomMessages"
       :loading="loading"
       :identity="identity"
       :admin-mode="admin.isLoggedIn"
       :admin-secret="admin.secret"
-      @reload="loadComments({ quiet: true })"
+      @reload="loadComments()"
       @request-identity="identityOpen = true"
     />
 
@@ -831,18 +813,18 @@ onBeforeUnmount(() => {
         class="community-message-scroll min-h-0 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5"
       >
         <p
-          v-if="loadError"
+          v-if="loadError || roomError"
           class="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
           role="alert"
         >
-          {{ loadError }}
+          {{ loadError || roomError }}
         </p>
         <div v-if="loading" class="grid place-items-center gap-2 py-16 text-muted-foreground">
           <LoaderCircle class="h-6 w-6 animate-spin" aria-hidden="true" />
           <p class="text-xs">正在连接留言房间…</p>
         </div>
         <div
-          v-else-if="!visibleMessages.length"
+          v-else-if="!visibleMessages.length && !roomError"
           class="grid place-items-center gap-2 py-16 text-center text-muted-foreground"
         >
           <Inbox class="h-8 w-8 opacity-35" aria-hidden="true" />
@@ -1167,7 +1149,7 @@ onBeforeUnmount(() => {
     :root-comment-id="feedbackConvertRootId"
     :topics="feedbackTopics"
     :admin-secret="admin.secret"
-    @converted="loadComments({ quiet: true })"
+    @converted="loadComments()"
   />
 </template>
 

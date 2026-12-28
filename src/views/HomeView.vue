@@ -12,6 +12,9 @@ import { mobileLayout } from '@/lib/mobileLayout'
 import { recordHomeVisit } from '@/lib/homeVisit'
 import CRTShutdown from '@/components/layout/CRTShutdown.vue'
 import { Dialog } from '@/components/ui/dialog'
+// Mount the dialog surfaces on the first click, even while their contents download.
+import BlogCommunityDialog from '@/components/blog/BlogCommunityDialog.vue'
+import DiaryWindow from '@/components/calendar/DiaryWindow.vue'
 import { AdminAuth } from '@/components/auth'
 import type { RecommendationCategory } from '@/api/recommendations'
 import type { DiaryPage } from '@/api/diary'
@@ -34,7 +37,6 @@ const TodayCard = defineAsyncComponent(() => import('@/components/calendar/Today
 const UpcomingHolidays = defineAsyncComponent(() => import('@/components/calendar/UpcomingHolidays.vue'))
 const TodoList = defineAsyncComponent(() => import('@/components/calendar/TodoList.vue'))
 const DeviceStatus = defineAsyncComponent(() => import('@/components/device/DeviceStatus.vue'))
-const BlogCommunityDialog = defineAsyncComponent(() => import('@/components/blog/BlogCommunityDialog.vue'))
 const BlogUpdates = defineAsyncComponent(() => import('@/components/blog/BlogUpdates.vue'))
 const BackgroundLayer = defineAsyncComponent(() => import('@/components/layout/BackgroundLayer.vue'))
 const GestureToggle = defineAsyncComponent(() => import('@/components/gesture/GestureToggle.vue'))
@@ -50,7 +52,6 @@ function openDriftDiary(day: string) {
   selectedDay.value = day
   changeDiaryOpen(true)
 }
-const DiaryNotebook = defineAsyncComponent(() => import('@/components/calendar/DiaryNotebook.vue'))
 const desktopStatus = ref<{ openInbox: (category?: RecommendationCategory) => void }>()
 const deferredInbox = ref<{ category?: RecommendationCategory }>()
 function openDriftInbox(category?: RecommendationCategory) {
@@ -613,7 +614,7 @@ onBeforeUnmount(() => {
     <MusicControls ref="player" :is-compact="isCompact" :mobile="isMobile"
       :target="isMobile ? '#mobile-transport' : '#desktop-transport'" />
 
-      <DiaryNotebook :active="diaryOpen" :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
+      <DiaryWindow :active="diaryOpen" :initial-day="selectedDay" v-if="diaryOpen || diaryClosing" ref="diaryNotebook" @close-auto-focus="restoreDiaryFocus" />
     </Dialog>
     <BlogCommunityDialog v-if="communityMounted" v-model:open="communityOpen" />
 

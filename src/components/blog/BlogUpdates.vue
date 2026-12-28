@@ -6,6 +6,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getBlogPosts, type BlogPostsResponse } from '@/api/blog'
+import { communityModule } from '@/lib/dialogPreload'
 import { useThemeStore } from '@/stores/theme'
 import ProjectCard from './ProjectCard.vue'
 import TimelineCard from './TimelineCard.vue'
@@ -16,6 +17,7 @@ const props = withDefaults(
   defineProps<{ articleCount?: number; autoOpenCommunity?: boolean; communityOpen: boolean }>(),
   { articleCount: 3, autoOpenCommunity: false },
 )
+const communityEvents = communityModule.useTriggerEvents()
 const data = ref<BlogPostsResponse | null>(null)
 const loading = ref(true)
 const activeTab = ref('article')
@@ -85,6 +87,7 @@ onMounted(async () => {
           class="card-action-hint community-action-hint"
           aria-haspopup="dialog"
           :aria-expanded="communityOpen"
+          v-on="communityEvents"
           @click.stop="openCommunity"
         >
           <MessageCircle class="h-3 w-3" aria-hidden="true" />
