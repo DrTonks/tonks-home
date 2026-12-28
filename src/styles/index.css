@@ -60,6 +60,82 @@
   }
 }
 
+/* 默认防止拖动界面时误选文字。放在 body 上，覆盖挂载到页面外层的弹窗。
+   正文内的操作按钮也保持不可选，:where 允许组件用 select-text 等工具类覆盖。 */
+:where(body, button, [role='button'], summary) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 输入、链接、文章、代码和联系方式 */
+:where(
+  input:not([type='range'], [type='checkbox'], [type='radio'], [type='file']),
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable='false']),
+  a[href]:not(.whisper),
+  article,
+  dd,
+  pre,
+  code,
+  [role='alert'],
+  [role='log']
+),
+/* 日记、留言、公告与反馈正文（含预览和引用） */
+:where(
+  .community-markdown,
+  .diary-comparison p,
+  [data-pet-panel='calendar'] .break-words,
+  .qq-community-window aside > h3,
+  .qq-community-window aside > .whitespace-pre-wrap,
+  .qq-reply-context p,
+  .qq-group-section > p,
+  .feedback-info-pane p,
+  .feedback-detail-title,
+  .feedback-resolution,
+  .qq-feedback-card-open > strong,
+  .friend-panel p,
+  .community-image-preview p
+),
+/* 播放器、曲库和歌词 */
+:where(
+  #desktop-transport p,
+  #mobile-transport .track .title,
+  .playlist .pick b,
+  .playlist .pick b + span,
+  .singers button span,
+  .record-room .screen .truncate,
+  .record-room .tracks li p,
+  .record-calibration .song,
+  .record-calibration .details,
+  .pet-bubble .lyric,
+  .floating-lyrics .verse.current
+),
+/* 终端输出、推荐和对话 */
+:where(
+  .boot-log,
+  .command-echo,
+  .command-feedback,
+  .admin-command-note,
+  .manifest-block,
+  .sidebar-bulletin p,
+  .timeline-panel ol,
+  .recommendation-list,
+  [aria-label='推荐列表'] p,
+  .phone-layer .subtitle,
+  .memory-value,
+  .pet-bubble .bubble-text,
+  .welcome .speech .line
+) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 手机歌词容器和淡出的行保持穿透，只让当前歌词及译文接收长按。 */
+.floating-lyrics .verse.current {
+  pointer-events: auto;
+}
+
 @layer utilities {
   /* 磨砂玻璃 blur（所有卡片共享） */
   .glass-blur {
