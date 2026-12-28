@@ -3,10 +3,10 @@ export type HeadGesture = 'curious' | 'warm' | 'listen' | 'beat'
 // Degrees added in local space after Spine has mixed the authored poses.
 // One clock, independent of the arm relay, lip attachment and gaze track.
 const gestures = {
-  curious: { angle: 10, delay: .16, rise: .46, hold: .80, fall: .60 },
-  warm: { angle: 6, delay: .06, rise: .46, hold: .68, fall: .62 },
-  listen: { angle: 7, delay: .08, rise: .34, hold: .52, fall: .46 },
-  beat: { angle: 3, delay: 0, rise: .34, hold: .12, fall: .54 },
+  curious: { angle: 2, delay: .16, rise: .55, hold: .26, fall: .70 },
+  warm: { angle: 1.2, delay: .10, rise: .52, hold: .25, fall: .65 },
+  listen: { angle: 1.5, delay: .12, rise: .48, hold: .26, fall: .60 },
+  beat: { angle: .65, delay: 0, rise: .36, hold: .06, fall: .50 },
 }
 
 export function createHeadMotion() {
@@ -26,7 +26,7 @@ export function createHeadMotion() {
     step(dt: number, base: number) {
       const g = active && gestures[active]
       if (!g) {
-        angle *= Math.exp(-dt / .125)
+        angle *= Math.exp(-dt / .22)
         if (Math.abs(angle) < .01) angle = 0
       } else {
         age += dt
@@ -38,9 +38,9 @@ export function createHeadMotion() {
           if (out >= 1) active = undefined
         }
       }
-      // Limit added rotation when a pose is already tilted in this direction.
-      return angle > 0 ? Math.min(angle, Math.max(0, 13 - base))
-        : Math.max(angle, Math.min(0, -13 - base))
+      // Fade the overlay out on either side of an authored lean. A head-only
+      // rotation looks disconnected when the shoulders are already moving.
+      return angle * (1 - ease(Math.min(1, Math.abs(base) / 4)))
     },
   }
 }
