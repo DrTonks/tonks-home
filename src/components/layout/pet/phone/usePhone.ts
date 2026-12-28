@@ -210,7 +210,11 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     if (!canReact()) return
     stopReaction()
     if (action.pose) pose(action.pose)
-    if (action.glance) props.actor?.glance(action.glance)
+    if (action.glance) {
+      props.actor?.glance(action.glance)
+      if (!priestess && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+        props.actor?.tilt?.('listen', action.glance === 'eye_right' ? -1 : 1)
+    }
     reacting = action
     speakEnd = window.setTimeout(stopReaction, action.ms)
   }

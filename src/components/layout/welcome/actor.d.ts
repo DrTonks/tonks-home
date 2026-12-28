@@ -1,3 +1,4 @@
+import type { HeadGesture } from './headMotion'
 import type { SingingShape } from '../pet/singingViseme'
 
 export interface ActorLook {
@@ -12,6 +13,7 @@ export function defaultLook(signal: AbortSignal): Promise<ActorLook>
 export type Lip = 'wait' | 'smile' | 'surp' | 'anger' | 'shy' | 'sad' | 'rebellion'
 export type Face = 'wait' | 'smile1' | 'smile2' | 'close2' | 'close3' | 'anger1' | 'anger2' | 'rebellion1' | 'rebellion2' | 'sad' | 'shy' | 'serious' | 'surp' | 'excite'
 export interface WelcomeActor {
+  tilt?(kind?: HeadGesture, direction?: number): void
   cancelGlance?(): void
   glance(name: 'eye_left' | 'eye_right' | 'yes' | 'no'): void
   pose(name: 'wait1' | 'wait2' | 'wait3' | 'wait4' | 'touch' | 'shy1' | 'think2' | 'smile2' | 'surp2' | 'anger1' | 'sad1' | 'wait' | 'surp1' | 'smile3' | 'think1' | 'smile1', lip: Lip, face?: Face): void

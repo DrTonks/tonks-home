@@ -1,3 +1,4 @@
+import { createHeadMotion } from './headMotion'
 import { createFrameClock } from './frameRate'
 import { createMouthMotion } from './mouthMotion'
 
@@ -129,6 +130,8 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     return {slot, clip, slots, end:clip.endSlot}
   })
   const motion = createMouthMotion()
+  const tilt = createHeadMotion()
+  const head = skeleton.findBone('head'), neck = skeleton.findBone('neck')
   const mouth = skeleton.findSlot('mouth_close1')
   const openSmile = skeleton.getAttachmentByName('mouth_close1','mouth_open1')
   const closedSmile = skeleton.getAttachmentByName('mouth_close1','mouth_close6')
@@ -161,12 +164,22 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     if (song) {
       const jaw = motion.sing(vocal, dt)
       const lips = motion.lips(vowel?.() ?? 'neutral', dt, jaw)
-      mouth.setAttachment(jaw ? forms[lips.form] ?? openSmile : closedSmile)
+      const opened = jaw && lips.form !== 'closed'
+      mouth.setAttachment(opened ? forms[lips.form] ?? openSmile : closedSmile)
       // The mouth inherits a near-quarter-turn from the torso.
-      mouth.bone.scaleX = jaw ? lips.height : 1
-      mouth.bone.scaleY = jaw ? lips.width : 1
+      mouth.bone.scaleX = opened ? lips.height : 1
+      mouth.bone.scaleY = opened ? lips.width : 1
     }
-    skeleton.updateWorldTransform()
+    // Restore the exact local pose, even for clips with no head keys.
+    if (head && neck) {
+      const h = head.rotation, n = neck.rotation
+      const turn = tilt.step(dt, h - head.data.rotation + n - neck.data.rotation)
+      head.rotation += turn * .82
+      neck.rotation += turn * .18
+      skeleton.updateWorldTransform()
+      head.rotation = h
+      neck.rotation = n
+    } else skeleton.updateWorldTransform()
     for (const eye of eyes) {
       const last = eye.slots.find(slot=>slot.getAttachment())
       if (last) eye.clip.endSlot = last.data
@@ -251,7 +264,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   function cancelGlance() {
     if (state.getCurrent(glanceTrack)) state.setEmptyAnimation(glanceTrack, .18)
   }
-  return { pose, changeExpression, render, extend, glance, cancelGlance }
+  return { pose, changeExpression, render, extend, glance, cancelGlance, tilt }
 }
 
 // All outfits share the same renderer, context and clock. Keep the current
@@ -341,7 +354,11 @@ function createActor(canvas, initial, extra, signal) {
   return {
     play, dispose, change,
     glance(name) { rig.glance(name) },
-    cancelGlance() { rig.cancelGlance() },
+    cancelGlance() { rig.cancelGlance(); rig.tilt.release() },
+    tilt(kind, direction) {
+      if (kind && active) rig.tilt.cue(kind, direction)
+      else rig.tilt.release()
+    },
     pose(...args) {
       currentPose = args
       talking = false

@@ -1,6 +1,6 @@
 import { MOUTH_FPS, sampleMouth } from '@/lib/lip-sync'
 
-export type SingingShape = 'round' | 'wide' | 'open' | 'neutral'
+export type SingingShape = 'round' | 'wide' | 'open' | 'neutral' | 'oval' | 'soft' | 'closed'
 
 // A conservative hint from the original lyric, not phoneme recognition.
 // Unknown words and ambiguous readings keep the normal singing expression.

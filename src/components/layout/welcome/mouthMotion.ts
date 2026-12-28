@@ -30,9 +30,10 @@ export function createMouthMotion() {
       // Ease into the original round / spread attachment. Compensate for
       // their different dimensions so the swap doesn't jump at the threshold.
       const ease = 1 - Math.exp(-dt / .065)
-      round += (Number(shape === 'round') - round) * ease
-      wide += (Number(shape === 'wide') - wide) * ease
+      round += ((shape === 'oval' ? .61 : Number(shape === 'round')) - round) * ease
+      wide += ((shape === 'soft' ? .62 : Number(shape === 'wide')) - wide) * ease
       open += (Number(shape === 'open') - open) * ease
+      if (shape === 'closed') return { form: 'closed', width: 1, height: 0 }
       const width = .87 + .13 * jaw - .31 * round + .12 * wide
       const height = jaw * (1 - .4 * wide + .08 * open)
       if (round > .7) return { form: 'round', width: width / .63, height: height / .92 }
