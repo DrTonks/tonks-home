@@ -56,6 +56,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('refreshes a worker-published alternate once without restarting the current recording', async () => {
+  const store = useMusicStore()
+  const original = { ...store.songs[0]! }
+  const alternate = { ...original, filename: 'take.mp3', versionOf: original.filename }
+  store.versions = [alternate]
+  store.selectPerformance(original.filename, 'upload:take.mp3')
+  const stream = store.currentStreamUrl
+  const job = { filename: alternate.filename, status: 'active', version: 'score-a' }
+  const scored = { ...alternate, lyricsVersion: job.version, lipSyncVersion: job.version }
+  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [original, scored] })
+  await store.syncCalibrations([job])
+  expect(store.currentSong?.lyricsVersion).toBe(job.version)
+  expect(store.currentSong?.lipSyncVersion).toBe(job.version)
+  expect(store.currentStreamUrl).toBe(stream)
+  expect(store.currentTime).toBe(3)
+  expect(store.isPlaying).toBe(true)
+  await store.syncCalibrations([job])
+  expect(getMusicList).toHaveBeenCalledTimes(1)
+  vi.mocked(getMusicList).mockResolvedValueOnce({ success: true, music: [original, alternate] })
+  await store.syncCalibrations([{ ...job, status: 'disabled' }])
+  expect(getMusicList).toHaveBeenCalledTimes(2)
+  expect(store.currentSong?.lyricsVersion).toBeUndefined()
+  expect(store.currentSong?.lipSyncVersion).toBe('v1')
+})
+
 it('keeps the record slide direction across wraps and playlist selections', () => {
   const store = useMusicStore()
   store.songs.push(

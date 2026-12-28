@@ -258,6 +258,18 @@ export const useMusicStore = defineStore('music', () => {
     }
   }
 
+  // A worker can publish while the player is open. Reconcile by recording,
+  // including alternate singers, only when opening or refreshing the admin list.
+  async function syncCalibrations(jobs: readonly { filename: string; status: string; version: string }[]) {
+    const tracks = new Map([...songs.value, ...versions.value].map(song => [song.filename, song]))
+    const changed = jobs.some(job => {
+      const track = tracks.get(job.filename)
+      if (job.status !== 'active') return !!track?.lyricsVersion
+      return track?.lyricsVersion !== job.version || track?.lipSyncVersion !== job.version
+    })
+    if (changed) await fetchList(true, '校准版本已变化，曲库刷新失败，请稍后重试。')
+  }
+
   function play(index: number) {
     if (index < 0 || index >= songs.value.length) return
     slideDirection.value = index < currentIndex.value ? -1 : 1
@@ -474,6 +486,7 @@ export const useMusicStore = defineStore('music', () => {
     cyclePlayMode,
     isEmpty,
     fetchList,
+    syncCalibrations,
     play,
     playSong,
     togglePlay,

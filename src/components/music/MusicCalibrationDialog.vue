@@ -8,7 +8,7 @@ import { useMusicStore } from '@/stores/music'
 
 const labels = {
   available: '可申请', waiting: '等待基础分析', pending: '排队中', working: '正在校准',
-  review: '待复听', active: '已启用', disabled: '已停用', failed: '失败',
+  review: '待启用', active: '已启用', disabled: '已停用', failed: '失败',
 }
 type Status = keyof typeof labels
 type Action = 'enqueue' | 'retry' | 'approve' | 'disable'
@@ -30,7 +30,6 @@ const heading = ref<HTMLElement>()
 const search = ref('')
 const jobs = shallowRef<Job[]>([])
 const selection = shallowRef<Intent>()
-const heard = ref(false)
 const busy = ref(false)
 const saving = ref(false)
 const notice = ref('')
@@ -60,7 +59,6 @@ function valid(job: Job) {
 
 function cancel() {
   selection.value = undefined
-  heard.value = false
   void nextTick(() => (trigger?.isConnected ? trigger : heading.value)?.focus({ preventScroll: true }))
 }
 
@@ -72,7 +70,6 @@ function choose(job: Job, action: Action, event: MouseEvent) {
     return
   }
   selection.value = { job, action }
-  heard.value = false
   void nextTick(() => heading.value?.focus({ preventScroll: true }))
 }
 
@@ -91,7 +88,7 @@ function message(code: string | undefined) {
 // A version belongs to a specific state. Never reuse an old approval after a
 // conflict or an ambiguous network error, even if the recording has not changed.
 async function refresh(intent?: Intent) {
-  if (busy.value || !open.value || (intent?.action === 'approve' && !heard.value)) return
+  if (busy.value || !open.value) return
   const request = new AbortController()
   controller = request
   busy.value = true
@@ -119,6 +116,8 @@ async function refresh(intent?: Intent) {
       jobs.value = []
       return
     }
+    if (!intent) await music.syncCalibrations(data.jobs)
+    if (request.signal.aborted) return
     jobs.value = data.jobs
   } catch (cause) {
     if (request.signal.aborted) return
@@ -135,7 +134,7 @@ async function refresh(intent?: Intent) {
 
 watch(open, visible => {
   controller?.abort()
-  busy.value = saving.value = heard.value = false
+  busy.value = saving.value = false
   selection.value = undefined
   trigger = null
   jobs.value = []
@@ -182,7 +181,7 @@ onBeforeUnmount(() => controller?.abort())
             <span class="state" :data-status="job.status">{{ labels[job.status] }}</span>
             <div class="actions">
               <button v-if="job.status === 'available'" :disabled="busy" @click="choose(job, 'enqueue', $event)">申请校准</button>
-              <button v-if="job.status === 'review'" class="primary" :disabled="busy" @click="choose(job, 'approve', $event)">复核</button>
+              <button v-if="job.status === 'review'" class="primary" :disabled="busy" @click="choose(job, 'approve', $event)">启用</button>
               <button v-if="['failed', 'disabled', 'review'].includes(job.status)" :disabled="busy" @click="choose(job, 'retry', $event)">
                 {{ job.status === 'review' ? '重做' : '重试' }}
               </button>
@@ -199,15 +198,12 @@ onBeforeUnmount(() => controller?.abort())
           <small>{{ selection.job.filename }}</small>
           <small>版本 {{ selection.job.version }}</small>
         </div>
-        <template v-if="selection.action === 'approve'">
-          <p>请在本地校准台复听同一版本，检查句尾、间奏和口型。启用后访客也会使用这份结果。</p>
-          <label><input v-model="heard" type="checkbox" :disabled="busy" />已在本地复听并核对这个版本</label>
-        </template>
-        <p v-else-if="selection.action === 'retry'">重新校准会放弃本次待复听结果，确定继续吗？</p>
+        <p v-if="selection.action === 'approve'">启用后访客也会使用这份歌词和口型。可随时撤回，恢复原始版本。</p>
+        <p v-else-if="selection.action === 'retry'">重新校准会放弃本次待启用结果，确定继续吗？</p>
         <p v-else>停用后将使用原始歌词和口型，未完成的校准也会取消。确定继续吗？</p>
         <div class="actions">
           <button :disabled="busy" @click="cancel">取消</button>
-          <button class="primary" :disabled="busy || (selection.action === 'approve' && !heard)" @click="refresh(selection)">
+          <button class="primary" :disabled="busy" @click="refresh(selection)">
             {{ busy ? '提交中…' : confirmations[selection.action] }}
           </button>
         </div>
@@ -229,7 +225,7 @@ onBeforeUnmount(() => controller?.abort())
   font-size: 14px;
 }
 .record-calibration header { padding-right: 32px; }
-.tools, .actions, .confirmation label { display: flex; align-items: center; gap: 8px; }
+.tools, .actions { display: flex; align-items: center; gap: 8px; }
 .tools input {
   flex: 1; min-width: 0; padding: 8px 12px;
   background: var(--body); border-radius: 8px; font-size: 13px;
@@ -262,7 +258,6 @@ small { font-size: 12px; }
 }
 .confirmation { display: grid; gap: 16px; }
 .details { background: var(--body); padding: 12px; border-radius: 10px; }
-.confirmation label { cursor: pointer; accent-color: var(--accent); padding: 3px; }
 @media (max-width: 540px) {
   .tasks li { grid-template-columns: minmax(0, 1fr) auto; }
   .tasks .actions:not(:empty) { grid-column: 1 / -1; }
