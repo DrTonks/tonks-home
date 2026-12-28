@@ -8,7 +8,7 @@ import { WELCOME_VERSION, hasWelcomeConsent, markWelcomeSeen, isWelcomePreview, 
 import { makeCues } from './welcome/typewriter'
 import type { WelcomeWeather } from './welcome/weather'
 import ClickSparkles from './welcome/ClickSparkles.vue'
-import { lines } from './welcome/lines'
+import { firstRecordedLine, lines, recordingFor } from './welcome/lines'
 import type { WelcomeActor } from './welcome/actor'
 
 const WelcomePet = defineAsyncComponent(() => import('./welcome/WelcomePet.vue'))
@@ -18,7 +18,7 @@ const preview = isWelcomePreview()
 const stage = ref<HTMLDialogElement>()
 const canvas = ref<HTMLCanvasElement>()
 const visible = ref(false)
-const withVoice = ref(false)
+const voiceReady = ref(false)
 const muted = ref(true)
 const voicePlaying = ref(false)
 const voiceLabel = computed(() => muted.value ? 'AI 合成语音 · 点击开启声音' : 'AI 合成语音 · 点击静音')
@@ -27,7 +27,9 @@ const index = ref(0)
 const line = computed(() => lines[index.value]!)
 const nichika = computed(() => 'pose' in line.value)
 const cue = computed(() => line.value.cue)
-const voiceHint = computed(() => withVoice.value && cue.value === 'welcome' && muted.value)
+const clip = computed(() => recordingFor(cue.value, weather))
+const withVoice = computed(() => voiceReady.value && !!clip.value)
+const voiceHint = computed(() => withVoice.value && index.value === firstRecordedLine && muted.value)
 const choosing = computed(() => cue.value === 'cookies')
 const declined = computed(() => cue.value === 'declined')
 const fork = lines.findIndex(item => item.cue === 'cookies')
@@ -114,14 +116,15 @@ let elapsed = 0
 function nextRecording() {
   const next = lines[index.value + 1]
   if (!next || next.cue === 'declined' || (next.cue === 'cookies' && hasWelcomeConsent())) return
-  if (next.cue !== 'weather') return next.cue
+  if (next.cue !== 'weather') return recordingFor(next.cue)
   const forecast = weather ?? readWeather?.()
-  if (forecast && forecast.kind !== 'unavailable') return forecast.clip ?? forecast.kind
+  if (forecast && forecast.kind !== 'unavailable') return recordingFor(next.cue, forecast)
 }
 
 function speakLine() {
-  const clip = cue.value === 'weather' ? weather?.clip ?? weather?.kind : cue.value
-  if (clip) voice?.speak(clip, nextRecording)
+  // Backtracking from a voiced page must also stop any pending decode.
+  if (!clip.value) return voice?.stop()
+  voice?.speak(clip.value, nextRecording)
 }
 
 function finishFarewell() {
@@ -132,7 +135,7 @@ function finishFarewell() {
 }
 
 function toggleVoice() {
-  if (closing || !voice) return
+  if (closing || !voice || !clip.value) return
   voice.setMuted(!muted.value)
   if (!muted.value && !voice.playing()) speakLine()
 }
@@ -390,7 +393,7 @@ onMounted(() => {
       playback(active) { voicePlaying.value = active },
       ended: finishFarewell,
     })
-    withVoice.value = true
+    voiceReady.value = true
     if (nichika.value) actor?.setVocalTrack(voice.mouth)
   }).catch(() => { /* Text remains usable if voice resources are unavailable. */ })
   // Reuse the pet's weather cache. Skip this import on mobile or repeat visits.
@@ -438,7 +441,7 @@ onBeforeUnmount(() => {
           <canvas ref="canvas" aria-hidden="true" :class="{ shown: live }" @webglcontextlost="useStill"></canvas>
           <button v-if="nichika" type="button" class="poke" aria-label="戳戳七草日花" @click="poke" />
         </div>
-        <div class="speech" :class="{ final: choosing, 'with-note': cue === 'weather' || cue === 'welcome', 'seat-ready': seatReady }">
+        <div class="speech" :class="{ final: choosing, 'with-note': cue === 'weather' || index === firstRecordedLine, 'seat-ready': seatReady }">
           <span class="speaker">{{ nichika ? '七草日花' : '普瑞赛斯' }}
             <button v-if="withVoice" type="button" class="voice-switch" aria-label="公告语音"
               :aria-pressed="!muted" :data-playing="voicePlaying || undefined" :title="voiceLabel" @click="toggleVoice">

@@ -1,3 +1,6 @@
+import recordings from '@/assets/welcome-voice/cues.json'
+import type { WelcomeWeather } from './weather'
+
 // 每项一页。保留 cue 以触发对应场景，\n 可手动分行，{weather} 替换为本次天气。
 export const lines = [
   {
@@ -44,3 +47,11 @@ export const lines = [
     pose: 'smile3', lip: 'smile',
   },
 ] as const
+
+// One publication list controls the switch, playback, prefetch and Vite output.
+export function recordingFor(cue: typeof lines[number]['cue'], weather?: WelcomeWeather) {
+  const name = cue === 'weather' ? weather?.clip ?? weather?.kind ?? 'unavailable' : cue
+  return recordings.includes(name) ? name : undefined
+}
+
+export const firstRecordedLine = lines.findIndex(line => recordingFor(line.cue) !== undefined)

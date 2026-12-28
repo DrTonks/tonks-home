@@ -1,4 +1,4 @@
-import { lines } from './lines'
+import { firstRecordedLine, lines, recordingFor } from './lines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { loadWelcomeVoice, shouldShowWelcome, WELCOME_VERSION } from '@/lib/welcomePolicy'
 import { createWelcomeVoice } from './voicePreview'
@@ -36,6 +36,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   Speaker.instances = []
+})
+
+it('starts voice and the speaker hint on Nichika without dropping the silent intro', () => {
+  expect(lines.slice(0, firstRecordedLine).map(line => line.cue)).toEqual(['welcome', 'interaction', 'farewell'])
+  expect(lines[firstRecordedLine]?.cue).toBe('hello')
+  expect(lines.map(line => recordingFor(line.cue))).toEqual([
+    undefined, undefined, undefined, 'hello', 'tour', 'ai', 'unavailable', 'cookies', 'declined',
+  ])
+  expect(recordingFor('weather', { kind: 'sun', clip: 'hot', text: '' })).toBe('hot')
+  expect(recordingFor('weather', { kind: 'rain', text: '' })).toBe('rain')
 })
 
 it('opens muted even with autoplay allowed and never requests voice on navigation alone', () => {
@@ -108,7 +118,7 @@ it('lets only an explicit unmute resume a blocked recording and preserves the pl
   player.dispose()
 })
 
-it('prefetches through the speaker handoff and only finishes the current line', async () => {
+it('supports prefetch across speakers when both have recordings and only finishes the current line', async () => {
   const { player, media, files, ended } = setup()
   player.setMuted(false)
   const [intro, actions, farewell, hello, tour] = lines
