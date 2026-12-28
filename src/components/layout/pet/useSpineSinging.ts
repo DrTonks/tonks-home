@@ -3,17 +3,20 @@ import { getLyrics } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { requestMouthTrack, sampleMouth } from '@/lib/lip-sync'
-import { parseLRC, currentLyric, LYRIC_HOLD_SECONDS, type LyricLine } from '@/lib/lrc'
+import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 import { singingLines, withVocalises, type SingingLine } from './singingCues'
-import { createPhraseSampler, type SingingShape } from './singingViseme'
+import { createAccentTracker, singingJaw, readArticulation, vocalWeight, type Articulation } from './articulation'
+import { singingScore, shapeAt } from './singingScore'
+import type { SingingShape } from './singingViseme'
 import { inNoteCue, musicNoteCues } from './musicNoteCues'
 
 export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolean) {
   const music = useMusicStore()
   const { audioEl, hasSignal } = useAudioAnalyzer()
   const lyrics = shallowRef<LyricLine[]>([])
-  let frames: Uint8Array | undefined
+  const articulation = shallowRef<Articulation>()
+  const trackFrames = shallowRef<Uint8Array>()
   const singing = computed(() => !!music.currentSong && music.isPlaying && !music.duetPending && !suspended())
   // Keep the last song in memory across pauses; discard its requests on change.
   // A shallowRef would force the LRC watcher to reload on every take change.
@@ -26,14 +29,14 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
       const song = music.currentSong
       if (!name || !song?.hasLyrics || name !== song.filename || music.duetPending) return
       if (music.duet) {
-        frames = music.duet.nichika.mouth
-        cleanup(() => { frames = undefined })
+        trackFrames.value = music.duet.nichika.mouth
+        cleanup(() => { trackFrames.value = undefined })
         return
       }
-      const cancel = requestMouthTrack(song, data => { frames = data })
+      const cancel = requestMouthTrack(song, data => { trackFrames.value = data })
       cleanup(() => {
         cancel()
-        frames = undefined
+        trackFrames.value = undefined
       })
     }, { immediate: true })
 
@@ -48,22 +51,28 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
         return
       }
       let cancelled = false
-      void getLyrics(name, undefined, version).then(text => {
+      void getLyrics(name, undefined, version, true).then(text => {
         if (cancelled) return
         lyrics.value = parseLRC(text)
+        if (version) articulation.value = readArticulation(text, lyrics.value)
       })
       cleanup(() => {
         cancelled = true
+        articulation.value = undefined
         lyrics.value = []
       })
     }, { immediate: true })
 
   const phrases = computed(() => singingLines(lyrics.value, music.currentSong?.lipSyncVersion))
-  const line = computed<SingingLine | null>(() => singing.value ? currentLyric(phrases.value, music.currentTime) : null)
   // A wordless solo animates the mouth, without a lyric bubble or a fake interlude.
   const vocals = computed(() => music.duet ? phrases.value
     : withVocalises(phrases.value, music.currentSong?.lipSyncVersion))
-  const cues = computed(() => musicNoteCues(vocals.value, !!music.currentSong?.hasLyrics, music.duet, 'nichika'))
+  const scored = computed(() => singingScore(vocals.value, trackFrames.value ?? new Uint8Array()))
+  const line = computed<SingingLine | null>(() => {
+    const lyric = singing.value ? currentLyric(scored.value, music.currentTime) : null
+    return lyric?.texts.length ? lyric : null
+  })
+  const cues = computed(() => musicNoteCues(scored.value, !!music.currentSong?.hasLyrics, music.duet, 'nichika'))
   const notes = computed(() => singing.value && !line.value && inNoteCue(cues.value, music.currentTime))
   watch([line, notes], ([lyric, showNotes]) => {
     if (lyric) bubble.showLyric(lyric.texts[0] ?? '', lyric.texts[1] ?? '')
@@ -75,9 +84,7 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
   // normal cadence, but look up both jaw and vowel on the actual audio time.
   // Advance a shared cursor between frames and rewind it on backwards seeks.
   const phraseAt = computed(() => {
-    const rows = vocals.value.map((row, i, all) => ({
-      ...row, end: Math.min(row.end ?? row.time + LYRIC_HOLD_SECONDS, all[i + 1]?.time ?? Infinity),
-    }))
+    const rows = scored.value
     let index = 0
     return (time: number) => {
       while (index > 0 && time < rows[index]!.time) index--
@@ -92,46 +99,31 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
         audio.ended || audio.readyState < 3 || document.hidden) return
     return audio.currentTime
   }
-  let lastLine: LyricLine | undefined
-  let lastFrames: Uint8Array | undefined
-  let sampleShape: ReturnType<typeof createPhraseSampler>
   function vowel(): SingingShape {
     const time = playbackTime()
-    if (!frames || time === undefined) return 'neutral'
-    const current = phraseAt.value(time)
-    if (!current) return 'neutral'
-    if (current.sustain) {
-      const [, from, until, shape] = current.sustain
-      return time >= from && time < until ? shape : 'neutral'
-    }
-    if (current !== lastLine || frames !== lastFrames) {
-      lastLine = current
-      lastFrames = frames
-      sampleShape = createPhraseSampler(frames, current.time, current.end, current.texts[0] ?? '')
-    }
-    return sampleShape(time)
+    if (!trackFrames.value || time === undefined) return 'neutral'
+    const row = phraseAt.value(time)
+    return row ? shapeAt(articulation.value?.lines.get(row.time)?.cues ?? row.cues, time) : 'neutral'
   }
 
   // Called by Spine's render loop. No second frame loop or Web Audio context.
   function mouth() {
     const time = playbackTime()
-    if (time === undefined || !phraseAt.value(time)) return 0
-    if (frames) {
-      const value = sampleMouth(frames, time)
-      // Reinforce a local dip between syllables. A quiet sustained note must
-      // retain its opening, so require louder samples on both sides.
-      if (value > .07 && value < .46) {
-        const shoulders = Math.min(sampleMouth(frames, time - .1), sampleMouth(frames, time + .1))
-        return Math.max(0, value - Math.max(0, shoulders - value - .09) * .83)
-      }
-      return value
-    }
+    if (time === undefined) return 0
+    const phrase = phraseAt.value(time)
+    if (!phrase) return 0
+    const weight = articulation.value ? vocalWeight(articulation.value, phrase.time, time) : 1
+    if (!weight) return 0
+    const frames = trackFrames.value
+    if (frames) return singingJaw(frames, time, weight)
     // Newly uploaded songs may still be processing. Match the Live2D fallback.
     return hasSignal.value ? .3 + .23 * Math.sin(time * 21) : 0
   }
   // Only sampled at phrase boundaries. Reuse the precomputed vocal envelope.
   function emphasis(start: number) {
+    const frames = trackFrames.value
     if (!frames) return
+    if (articulation.value?.lines.get(start)?.accents.length) return true
     let sum = 0
     for (let n = 0; n < 16; n++) sum += sampleMouth(frames, start + n / 8)
     return sum / 16 >= .36
@@ -141,5 +133,10 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     const first = phrases.value[0]
     return !!first && first.time - music.currentTime >= 4
   })
-  return { singing, mouth, vowel, line, emphasis, audioEl, introRoom }
+  const beat = createAccentTracker()
+  function onAccent() {
+    const time = playbackTime()
+    return beat(articulation.value, time == null ? undefined : phraseAt.value(time)?.time, time)
+  }
+  return { singing, onAccent, mouth, vowel, line, emphasis, audioEl, introRoom }
 }

@@ -144,7 +144,7 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, mouth, vowel, line, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
+const { singing, onAccent, mouth, vowel, line, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
@@ -286,6 +286,7 @@ function poke(event?: PointerEvent) {
   const now = performance.now()
   if (singing.value && !reduced.value && !petEnv.dialogActive && !menu.value && !wardrobe.value && now - lastNod > 2000) {
     actor.value?.glance('yes')
+    actor.value?.tilt?.('beat', horizontal.value > .5 ? 1 : -1)
     lastNod = now
   }
   if (!reactions.canReply()) return
@@ -527,12 +528,17 @@ async function prepare(explicit = false) {
   }
 }
 
+let sway = 1
 const stage = useNichikaStage(
   () => singing.value && !hidden.value && !reduced.value ? music.currentSong?.filename : undefined,
   line, emphasis,
   () => {
-    if (!dragging.value && !wardrobe.value && performance.now() - lastNod > 2000)
+    if (!dragging.value && !wardrobe.value && performance.now() - lastNod > 2000) {
       actor.value?.glance(pick(['eye_left', 'eye_right', 'yes'] as const))
+      sway *= -1
+      actor.value?.tilt?.('beat', sway)
+      lastNod = performance.now()
+    }
   },
 )
 
@@ -543,6 +549,40 @@ function idleReady() {
 function chatReady() {
   return idleReady() && !document.querySelector('dialog[open],input:focus,textarea:focus,[contenteditable]:focus')
 }
+// Only watch a nearby, stationary mouse while idle. No frame polling or layout reads.
+let lastLook = -Infinity
+watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) => {
+  if (!model) return
+  let timer = 0
+  function move(e: PointerEvent) {
+    clearTimeout(timer)
+    if (e.pointerType !== 'mouse' || e.buttons || performance.now() - lastLook < 24000) return
+    const center = getCenter()
+    const dx = e.clientX - center.x
+    if (Math.abs(dx) < W.value * .15 || Math.abs(dx) > W.value * 1.45 ||
+        Math.abs(e.clientY - center.y) > H.value * .55) return
+    timer = window.setTimeout(() => {
+      if (!chatReady() || !model || model !== actor.value) return
+      lastLook = performance.now()
+      model.glance(dx < 0 ? 'eye_left' : 'eye_right')
+      model.tilt?.('curious', dx < 0 ? 1 : -1)
+    }, 1550)
+  }
+  function cancel() { clearTimeout(timer) }
+  window.addEventListener('pointermove', move, { passive: true })
+  window.addEventListener('pointerdown', cancel)
+  window.addEventListener('blur', cancel)
+  document.addEventListener('mouseleave', cancel)
+  cleanup(() => {
+    cancel()
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerdown', cancel)
+    window.removeEventListener('blur', cancel)
+    document.removeEventListener('mouseleave', cancel)
+    model.tilt?.()
+  })
+}, { immediate: true })
+
 // Guest entrance: acknowledge the other pet without interrupting the song.
 watch([actor, active, () => props.guest], ([model, shown, guest], _, cleanup) => {
   if (!model || !shown || !guest) return
@@ -572,9 +612,11 @@ watch(() => idleReady() && !reduced.value && actor.value, (model, _, cleanup) =>
     timer = window.setTimeout(() => {
       if (!model || model !== actor.value) return
       nextGesture = 0
-      if (!chatReady()) return schedule()
+      if (!chatReady() || performance.now() - lastLook < 2500) return schedule()
       if (Math.random() < .4) {
-        model.glance(pick(['eye_left', 'eye_right', 'yes'] as const))
+        const gaze = pick(['eye_left', 'eye_right', 'yes'] as const)
+        model.glance(gaze)
+        if (gaze !== 'yes') model.tilt?.('curious', gaze === 'eye_left' ? 1 : -1)
       } else {
         const poses: Pose[] = ['wait1', 'wait2', 'wait3', 'wait4', 'wait']
         previous = pick(poses.filter(p => p !== previous))
@@ -593,7 +635,14 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
     if (vocal && wasVocal && previous === model && !call && !wasCalling && oldStage === stage.value) return
     clearTimeout(speechEnd)
     if (!model || call) return
-    if (singing.value) model.setVocalTrack(mouth, 'song', vowel)
+    if (singing.value) model.setVocalTrack(() => {
+      if (onAccent() && !dragging.value && !wardrobe.value && !reduced.value && performance.now() - lastNod > 2000) {
+        sway *= -1
+        model.tilt?.('beat', sway)
+        lastNod = performance.now()
+      }
+      return mouth()
+    }, 'song', vowel)
     else model.setVocalTrack(undefined)
     const speaking = bubble.visible.value && bubble.mode.value === 'typing'
     if (singing.value) model.pose(stage.value, 'smile')
@@ -605,6 +654,13 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
     } else if (speaking) {
       const expression = reactions.expression() ?? delivery(bubble.reactionId.value)
       cleanup(speakLine(model, bubble.cursor, expression, reactions.turns()))
+      if (!reduced.value) {
+        const [pose, lip, face] = expression
+        if (pose === 'think1' || pose === 'think2' || face === 'surp')
+          model.tilt?.('curious', 1)
+        else if (lip === 'shy' || lip === 'smile')
+          model.tilt?.('warm', pose === 'anger1' || pose === 'smile2' ? -1 : 1)
+      }
     } else if (bubble.visible.value && bubble.mode.value === 'emoji')
       model.pose(...restingExpression(reactions.expression() ?? reactionPose(bubble.emoji.value)))
     else if (greeting.value) model.pose('smile1', 'smile')

@@ -74,10 +74,10 @@ export function getMusicCoverUrl(filename: string): string {
 }
 
 /** 获取 LRC 歌词纯文本；无歌词时后端返回 not found，这里兜底成空串 */
-export function getLyrics(filename: string, signal?: AbortSignal, version?: string): Promise<string> {
+export function getLyrics(filename: string, signal?: AbortSignal, version?: string, performance = false): Promise<string> {
   return api
     .get(`/music/lyrics/${encodeURIComponent(filename)}`, {
-      responseType: 'text', signal, params: version ? { v: version } : undefined,
+      responseType: 'text', signal, params: version ? { v: version, ...(performance && { performance: 1 }) } : undefined,
     })
     .then((r) => (typeof r.data === 'string' ? r.data : ''))
     .catch(() => '')
