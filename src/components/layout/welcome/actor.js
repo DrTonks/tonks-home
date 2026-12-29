@@ -138,7 +138,6 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   const forms = {
     normal: openSmile,
     round: skeleton.getAttachmentByName('mouth_close1','mouth_open2'),
-    wide: skeleton.getAttachmentByName('mouth_close1','mouth_open4'),
   }
   let sang = false
   function render(dt, sample, mode, talking, vowel) {
