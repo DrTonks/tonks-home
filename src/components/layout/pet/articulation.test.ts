@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { createAccentTracker, readArticulation, vocalWeight } from './articulation'
+import { createAccentTracker, parseArticulation, readArticulation, vocalWeight } from './articulation'
 import { parseLRC } from '@/lib/lrc'
 
 const text = '[tonks-srt:1]\n[00:01.000]Listen\n[00:03.000]\n'
@@ -23,6 +23,21 @@ it('keeps lyric text intact and drives the right frame after a seek', () => {
 it('falls back on absent, truncated and out-of-line data', () => {
   for (const sample of [text, raw(1100, 'wide'), raw(1400, 'bad'), raw(3100, 'round'), raw(1400, 'round').slice(0, -3)])
     expect(readArticulation(sample, lines)).toBeUndefined()
+})
+
+it('limits duet refinement to the singer’s own indexed intervals', () => {
+  const duet = (data: unknown) => parseArticulation(data, lines, 'duet')
+  const first = [0, [[1100, 1900, 'soft'], [1900, 2150, 'wide']], [[1100, 1200]]]
+  const valid = { rows: [first], breaths: [] }
+  expect(duet(valid)?.lines.get(1)?.cues[1]).toEqual({ from: 1.9, until: 2.15, shape: 'wide' })
+  for (const bad of [
+    undefined, null, {}, { rows: [] }, { ...valid, breaths: [[2400, 2500]] },
+    { ...valid, vocalises: [] }, { ...valid, rows: [first, first] },
+    ...[[1, first[1], []], [0, [], []], [0, [[900, 1200, 'soft']], []],
+      [0, [[1200, 1700, 'soft'], [1620, 1800, 'open']], []],
+      [0, first[1], [[2800, 3100]]], [0, [[1800, 2100, 'unknown']], []],
+    ].map(row => ({ ...valid, rows: [row] })),
+  ]) expect(duet(bad)).toBeUndefined()
 })
 
 it('triggers only a fresh accent attack without replaying beats on a seek', () => {

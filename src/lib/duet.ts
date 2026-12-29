@@ -7,7 +7,8 @@ export interface DuetPart {
 }
 
 export interface Duet {
-  nichika: DuetPart
+  // Only the desktop Spine player validates this optional voice detail.
+  nichika: DuetPart & { performance?: unknown }
   priestess: DuetPart
   harmony?: DuetPart
 }
@@ -52,6 +53,7 @@ export function parseDuetLrc(raw: string): Duet | null {
     const priestess = parsePart(json.priestess)
     if (!nichika || !priestess || nichika.mouth.length !== priestess.mouth.length) return null
     const parts: Duet = { nichika, priestess }
+    if (json.nichika.performance !== undefined) parts.nichika.performance = json.nichika.performance
     // Optional backing cues must never invalidate an otherwise playable duo.
     if (json.harmony) {
       try {

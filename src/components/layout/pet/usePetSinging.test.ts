@@ -195,6 +195,38 @@ describe('uploaded duet score', () => {
     ]) expect(parseDuetLrc(encode({ nichika, priestess, harmony }))).toEqual(pair)
   })
 
+  it('keeps a refined trio on its own clock and drops the override on the next take', async () => {
+    const music = useMusicStore()
+    const harmony = { lines: [[35000, 36000, '和声']], mouth }
+    const rows = [[1, [[35000, 35300, 'closed'], [35300, 38000, 'round']], [[35300, 35400]]]]
+    const trio = (performance: unknown) => encode({ nichika: { ...nichika, performance }, priestess, harmony })
+    vi.mocked(getLyrics).mockClear().mockResolvedValueOnce(trio({ rows, breaths: [] }))
+      .mockResolvedValueOnce(trio({ rows, breaths: [], vocalises: [] }))
+    music.songs = [song, { ...song, filename: 'other.mp3' }]
+    const scope = effectScope()
+    try {
+      const spine = scope.run(() => useSpineSinging(useSpeechBubble(), () => !music.duet))!
+      await nextTick()
+      await nextTick()
+      audioEl.value!.currentTime = 35.1
+      expect(spine.vowel()).toBe('closed')
+      audioEl.value!.currentTime = 35.3
+      expect(spine.vowel()).toBe('round')
+      audioEl.value!.currentTime = 34.7
+      expect(spine.mouth()).toBe(0)
+      music.play(1)
+      await nextTick()
+      await nextTick()
+      music.currentTime = audioEl.value!.currentTime = 35.1
+      await nextTick()
+      expect(spine.vowel()).not.toBe('closed')
+      expect(spine.line.value?.texts).toEqual(['日花和声'])
+      expect(music.duet?.priestess.lines[1]?.texts).toEqual(['阿肆主唱'])
+      expect(music.duet?.harmony?.lines[0]?.texts).toEqual(['和声'])
+      expect(getLyrics).toHaveBeenCalledTimes(2)
+    } finally { scope.stop() }
+  })
+
   it('shares one LRC across solos, overlapping lines, seeking, pause and resume', async () => {
     const music = useMusicStore()
     music.songs = [song]

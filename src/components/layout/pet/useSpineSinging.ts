@@ -6,7 +6,7 @@ import { requestMouthTrack, sampleMouth } from '@/lib/lip-sync'
 import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
 import type { SpeechBubbleApi } from './useSpeechBubble'
 import { singingLines, withVocalises, type SingingLine } from './singingCues'
-import { createAccentTracker, singingJaw, readArticulation, vocalWeight, type Articulation } from './articulation'
+import { createAccentTracker, singingJaw, parseArticulation, readArticulation, vocalWeight, type Articulation } from './articulation'
 import { singingScore, shapeAt } from './singingScore'
 import type { SingingShape } from './singingViseme'
 import { inNoteCue, musicNoteCues } from './musicNoteCues'
@@ -47,7 +47,11 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
       const prepared = music.duet?.nichika.lines ?? music.duetFallback
       if (prepared) {
         lyrics.value = prepared
-        cleanup(() => { lyrics.value = [] })
+        articulation.value = parseArticulation(music.duet?.nichika.performance, prepared, 'duet')
+        cleanup(() => {
+          articulation.value = undefined
+          lyrics.value = []
+        })
         return
       }
       let cancelled = false

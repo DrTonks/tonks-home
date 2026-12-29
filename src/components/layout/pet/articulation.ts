@@ -20,8 +20,21 @@ export function readArticulation(raw: string, lyrics: LyricLine[]): Articulation
   const body = raw.slice(pos + marker.length).trimEnd()
   if (!body.endsWith(']')) return
   try {
-    const { rows, breaths, vocalises = [] } = JSON.parse(body.slice(0, -1))
-    if (!Array.isArray(rows) || rows.length > lyrics.length) return
+    return parseArticulation(JSON.parse(body.slice(0, -1)), lyrics, 'solo')
+  } catch { return }
+}
+
+// The duet header already defines every audible interval and embeds a masked
+// envelope per role. Its optional refinement may only shape existing lines.
+export function parseArticulation(
+  data: unknown, lyrics: LyricLine[], source: 'solo' | 'duet',
+): Articulation | undefined {
+  if (!data || typeof data !== 'object' || !('rows' in data) || !('breaths' in data)) return
+  const { rows, breaths } = data
+  const vocalises = 'vocalises' in data ? data.vocalises : []
+  if (!Array.isArray(rows) || rows.length > lyrics.length || !Array.isArray(breaths) || !Array.isArray(vocalises)) return
+  if (source === 'duet' && (!rows.length || breaths.length || Object.keys(data).length !== 2)) return
+  try {
     const lines: Articulation['lines'] = new Map()
     function spans(list: unknown, lo: number, hi: number, shaped = false) {
       if (!Array.isArray(list) || list.length > 4096) throw Error('Invalid spans')
@@ -34,15 +47,20 @@ export function readArticulation(raw: string, lyrics: LyricLine[]): Articulation
       }
     }
     spans(breaths, 0, 3600000)
-    for (const [i, phones, accents] of rows) {
+    let previous = -1
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 3) return
+      const [i, phones, accents] = row
+      if (!Number.isInteger(i) || i <= previous || !phones?.length) return
       const line = lyrics[i]
-      if (!Number.isInteger(i) || !line || line.end == null || lines.has(line.time)) return
+      if (!line || line.end == null || lines.has(line.time)) return
+      previous = i
       const start = Math.round(line.time * 1000), end = Math.round(line.end * 1000)
       spans(phones, start, end, true)
       spans(accents, start, end)
       const cues: MouthCue[] = []
       for (const [from, until, shape] of phones) cues.push({ from: from / 1000, until: until / 1000, shape })
-      if (cues.length) lines.set(line.time, { cues, accents })
+      lines.set(line.time, { cues, accents })
     }
     // Keep silent text out of the public lyric timeline. Only an authored gap
     // bracketed by real lines can carry a wordless solo.
