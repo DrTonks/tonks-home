@@ -1,4 +1,5 @@
-import { watch } from 'vue'
+import { watch, type Ref } from 'vue'
+import type { VoiceBeat } from './nichikaActing'
 import type { WelcomeActor, Face, Lip } from '../welcome/actor'
 import { clauseEnd, type SpeechBubbleApi } from './useSpeechBubble'
 import { findReaction } from '@/lib/petReactions'
@@ -97,17 +98,24 @@ export function restingExpression(expression: Performance): Performance {
 // Only change lips and facial tracks mid-sentence. No new gesture is queued
 // while sleeves are raising, lowering or a phone call is taking over.
 export function speakLine(model: WelcomeActor, cursor: SpeechBubbleApi['cursor'],
-  initial: Performance, turns: FaceChange[]) {
+  initial: Performance, turns: FaceChange[], beat?: Ref<VoiceBeat | undefined>) {
   let restTimer: ReturnType<typeof setTimeout> | undefined
   let tailTimer: ReturnType<typeof setTimeout> | undefined
-  let active: FaceChange | undefined
+  let active: FaceChange | VoiceBeat | undefined
   let started = false
   let open = false
   model.cancelGlance?.()
-  const stop = watch(cursor, ({ end, talking, done }) => {
-    let turn: FaceChange | undefined
-    for (const item of turns) if (item.at <= end) turn = item
+  const stop = watch([cursor, () => beat?.value], ([progress, timed]) => {
+    const { end } = progress
+    const talking = !timed && progress.talking
+    const done = !timed && progress.done
+    let turn: FaceChange | VoiceBeat | undefined = timed
+    if (!timed) {
+      for (const item of turns) if (item.at <= end) turn = item
+    }
     if (started && turn === active && open === talking && !done) return
+    clearTimeout(restTimer)
+    clearTimeout(tailTimer)
     const expression: Performance = turn ? [initial[0], turn.lip, turn.face] : initial
     if (!started) model.pose(...expression)
     else if (turn !== active) model.expression(expression[1], expression[2])

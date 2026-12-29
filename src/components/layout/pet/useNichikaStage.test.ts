@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import { fallbackPose } from '../welcome/actor'
-import { useNichikaFinish, useNichikaStage } from './useNichikaStage'
+import { useNichikaFinish, useNichikaStage, useRepeatAside } from './useNichikaStage'
 import type { LyricLine } from '@/lib/lrc'
 
 describe('Nichika performance', () => {
@@ -98,6 +98,34 @@ describe('Nichika song endings', () => {
   afterEach(() => {
     scope.stop()
     vi.useRealTimers()
+  })
+
+  it('waits for a real break in a repeated song, once per recording', async () => {
+    const audio = Object.assign(new EventTarget(), { ended: false, paused: true, currentTime: 15 }) as HTMLAudioElement
+    const stream = ref('a')
+    const on = ref(true)
+    const comment = vi.fn()
+    scope.run(() => useRepeatAside(ref(audio), () => stream.value, () => on.value, () => true, comment))
+    const play = async (active: boolean, ms = 1500) => {
+      on.value = active
+      await nextTick()
+      vi.advanceTimersByTime(ms)
+    }
+    audio.dispatchEvent(new Event('ended'))
+    await play(false)
+    await play(true)
+    audio.dispatchEvent(new Event('ended'))
+    await play(false, 200)
+    await play(true)
+    expect(comment).not.toHaveBeenCalled()
+    await play(false)
+    expect(comment).toHaveBeenCalledOnce()
+    await play(true)
+    await play(false)
+    stream.value = 'b'
+    await play(true)
+    await play(false)
+    expect(comment).toHaveBeenCalledOnce()
   })
 
   function setup() {

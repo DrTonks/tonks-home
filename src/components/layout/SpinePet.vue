@@ -5,7 +5,12 @@ import { useMusicStore } from '@/stores/music'
 import type { Occasion } from './pet/phone/occasions'
 import { useCallInvitations } from './pet/phone/useCallInvitations'
 import type { Mode } from './pet/phone/usePhone'
-import { Shirt, ArrowLeftRight, MessagesSquare, Video, Pin } from 'lucide-vue-next'
+import { dailyVoice, setDailyVoice } from './pet/dailyVoicePreference'
+import NichikaVoiceButton from './pet/NichikaVoiceButton.vue'
+import { recordingId, useNichikaVoice } from './pet/useNichikaVoice'
+import { captionActing } from './pet/nichikaActing'
+import { greetings, useReturnGreeting } from './pet/useReturnGreeting'
+import { Volume2, VolumeX, Shirt, ArrowLeftRight, MessagesSquare, Video, Pin } from 'lucide-vue-next'
 import { useAdminStore } from '@/stores/admin'
 import WeatherBubble from './pet/WeatherBubble.vue'
 import MemoryNotebook from './pet/MemoryNotebook.vue'
@@ -20,7 +25,7 @@ import { delivery, restingExpression, speakLine, type FaceChange, type Performan
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
 import { useSpineSinging } from './pet/useSpineSinging'
-import { useNichikaFinish, useNichikaStage } from './pet/useNichikaStage'
+import { useNichikaFinish, useNichikaStage, useRepeatAside } from './pet/useNichikaStage'
 import { useNichikaNotes } from './pet/useNichikaNotes'
 import ClickSparkles from './welcome/ClickSparkles.vue'
 import { usePanelSpeaker } from './pet/usePanelSpeaker'
@@ -155,7 +160,7 @@ const encore = useNichikaFinish(
   stopped => {
     if (bubble.visible.value || performance.now() - lastComment <= 75000 || Math.random() >= .45) return
     if (stopped) {
-      if (chatReady()) react(repertoire.draw(['finish'], true)!, 'n_thanks', 'smile2')
+      if (chatReady()) sayWithVoice(repertoire.draw(['finish'], true)!, 'n_thanks', 'smile2')
       return
     }
     if (!music.duet && music.currentTime < 2 && introRoom.value && !props.songGreeting) {
@@ -174,9 +179,10 @@ const weather = useWeatherVisitor()
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
-const occupiedWithoutDragOrPhone = () => crossing.value || wardrobe.value || !!forecast.value || unavailable.value ||
-  !active.value || hidden.value || singing.value || asking.value ||
+const occupiedOutsideQuestion = () => crossing.value || wardrobe.value || !!forecast.value || unavailable.value ||
+  !active.value || hidden.value || singing.value ||
   menu.value || notebook.value || inbox.value || debug.value
+const occupiedWithoutDragOrPhone = () => asking.value || occupiedOutsideQuestion()
 const occupiedOutsidePhone = () => dragging.value || occupiedWithoutDragOrPhone()
 const occupied = () => !!phone.value || occupiedOutsidePhone()
 const busy = () => occupied() || !!songHello.value
@@ -284,6 +290,56 @@ function react(text: string, id: string, act?: Pose | Performance, turns?: FaceC
   lastComment = performance.now()
   return true
 }
+// Questions are spoken only on demand from their expanded card. They share
+// the same player as ordinary bubbles, so submitting or closing cancels audio.
+const questionText = () => asking.value ? question.value?.personas.nichika ?? '' : ''
+const voice = useNichikaVoice(bubble, () => {
+  if (props.guest || music.isPlaying || music.phoneActive || petEnv.petModal) return true
+  if (asking.value) return occupiedOutsideQuestion() || dragging.value || !!phone.value || petEnv.dialogActive
+  const panel = petEnv.dialogPanel?.dataset.petPanel
+  const panelHint = panel && ['calendar', 'memory', 'help'].includes(panel) &&
+    ['extra_08', 'extra_09', 'extra_10'].includes(recordingId(bubble.text.value) ?? '')
+  return busy() || (petEnv.dialogActive && !panelHint) || writing.value || petEnv.isQuestionActive
+}, questionText)
+
+function canStartSpeech() {
+  return !nativeDialogOpen() && !document.querySelector('input:focus,textarea:focus,[contenteditable]:focus')
+}
+
+// Local answers and diary notices can arrive after a thinking animation.
+// Only consider the new caption once. Never replay when a blocker clears.
+watch(() => bubble.visible.value && bubble.mode.value === 'typing' && recordingId(bubble.text.value), id => {
+  if (id && (id.startsWith('reply_') || ['extra_06', 'extra_07', 'extra_12'].includes(id)) &&
+      canStartSpeech()) voice.play()
+}, { flush: 'post' })
+function sayWithVoice(text: string, id: string, act?: Pose | Performance, turns?: FaceChange[], manual = false) {
+  const take = recordingId(text)
+  const acting = take && !reduced.value
+    ? captionActing(take, text, typeof act === 'string' ? delivery(id, act) : act ?? delivery(id))
+    : undefined
+  if (!react(text, id, acting?.initial ?? act, acting?.turns ?? turns)) return false
+  if (canStartSpeech()) voice.play(manual)
+  return true
+}
+useReturnGreeting(
+  () => !props.guest && active.value,
+  () => chatReady() && !music.isPlaying && !petEnv.petModal && !pendingAction.value &&
+    !petEnv.isQuestionActive && performance.now() - lastComment > 25_000,
+  () => !!music.currentSong && music.currentTime > 4 && music.duration - music.currentTime > 5,
+  key => sayWithVoice(greetings[key], 'n_wave', key === 'wry' ? 'shy1' : 'smile1'),
+)
+// A pause requests quiet. Only an explicit click can voice this aside.
+useRepeatAside(audioEl, () => music.currentStreamUrl, () => music.isPlaying,
+  () => !props.guest && !muted.value && !music.phoneActive && document.hasFocus() &&
+    chatReady() && performance.now() - lastComment > 75_000,
+  () => react('又听了一遍啊。……我都快会唱了。', 'n_star', 'shy1'),
+)
+function toggleDaily() {
+  menu.value = false
+  setDailyVoice(!dailyVoice.value)
+  if (dailyVoice.value && !music.isPlaying && chatReady())
+    sayWithVoice('啊，是你。今天也来听歌吗？', 'n_wave', 'smile1', undefined, true)
+}
 const sparkles = ref<InstanceType<typeof ClickSparkles>>()
 let lastNod = -Infinity
 function poke(event?: PointerEvent) {
@@ -298,12 +354,12 @@ function poke(event?: PointerEvent) {
   if (!reactions.canReply()) return
   const hit = repertoire.poke(now)
   if (!hit) return
-  react(hit.text, hit.sticker, hit.expression, hit.turns)
+  sayWithVoice(hit.text, hit.sticker, hit.expression, hit.turns)
 }
 function signal(_x: number, _y: number, double: boolean) {
-  return double && react('嗯？在叫我吗？', 'n_curious')
+  return double && sayWithVoice('嗯？在叫我吗？', 'n_curious')
 }
-defineExpose({ getCenter, signal, provoke: () => react('喂……这个手势我可是看得懂的。', 'n_angry') })
+defineExpose({ getCenter, signal, provoke: () => sayWithVoice('喂……这个手势我可是看得懂的。', 'n_angry') })
 
 async function showWeather() {
   forecast.value = null
@@ -449,6 +505,10 @@ const items = computed(() => [
   ...(connectEnabled && admin.isLoggedIn ? [
     { label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled: petEnv.isQuestionActive },
   ] : []),
+  ...(!props.guest ? [{
+    label: dailyVoice.value ? '关闭日常语音' : '开启日常 AI 语音',
+    icon: dailyVoice.value ? VolumeX : Volume2, action: toggleDaily,
+  }] : []),
   { label: muted.value ? '跟唱音乐' : '暂停跟唱', icon: Microphone, action: () => { muted.value = !muted.value } },
   { label: '今日天气', icon: Sunny, action: showWeather, disabled: singing.value || asking.value },
   { label: '查看记忆', icon: Notebook, action: () => { notebook.value = true }, disabled: asking.value },
@@ -602,7 +662,7 @@ watch(wardrobe, open => {
   if (open || !changedOutfit) return
   changedOutfit = false
   if (chatReady() && performance.now() - lastComment > 30000)
-    react(repertoire.draw(['outfit'], true)!, 'n_star', 'shy1')
+    sayWithVoice(repertoire.draw(['outfit'], true)!, 'n_star', 'shy1')
 })
 
 // Keep the original deadline across short interruptions. A long interruption
@@ -649,17 +709,22 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
       }
       return mouth()
     }, 'song', vowel)
-    else model.setVocalTrack(undefined)
+    else model.setVocalTrack(voice.mouth)
     const speaking = bubble.visible.value && bubble.mode.value === 'typing'
     if (singing.value) model.pose(stage.value, 'smile')
-    else if (asking.value || (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value))) model.pose('think1', 'wait')
+    else if (asking.value) {
+      model.pose('think1', 'wait')
+      if (!reduced.value) cleanup(watch(voice.beat, beat => {
+        model.expression(beat?.lip ?? 'wait', beat?.face ?? 'wait')
+      }, { immediate: true }))
+    } else if (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value)) model.pose('think1', 'wait')
     else if (songHello.value) {
       model.pose('smile1', 'smile')
       model.speaking(true)
       speechEnd = window.setTimeout(() => model.speaking(false), 1650)
     } else if (speaking) {
       const expression = reactions.expression() ?? delivery(bubble.reactionId.value)
-      cleanup(speakLine(model, bubble.cursor, expression, reactions.turns()))
+      cleanup(speakLine(model, bubble.cursor, expression, reactions.turns(), reduced.value ? undefined : voice.beat))
       if (!reduced.value) {
         const [pose, lip, face] = expression
         if (pose === 'think1' || pose === 'think2' || face === 'surp')
@@ -746,7 +811,7 @@ onMounted(() => {
       if (now < nextChat || now - lastComment < 75000) return reactions.idle()
       nextChat = now + 90000 + Math.random() * 70000
       const text = repertoire.draw(dailyScenes(new Date()))
-      if (text) react(text, 'n_idea', pick(['think2', 'smile2', 'wait3', 'shy1'] as const))
+      if (text) sayWithVoice(text, 'n_idea', pick(['think2', 'smile2', 'wait3', 'shy1'] as const))
     }
   }, chatterTick)
 })
@@ -796,14 +861,20 @@ onBeforeUnmount(() => {
       :writer="songHello ? undefined : bubble" :text="songHello || bubble.text.value"
       :original="bubble.original.value" :translation="bubble.translation.value" :emoji="bubble.emoji.value"
       :emoji-label="bubble.emojiLabel.value" :placement="placement"
-      :vertical-offset="H * .12" :horizontal-offset="aboveHead ? W - 6 : W * .1" />
+      :vertical-offset="H * .12" :horizontal-offset="aboveHead ? W - 6 : W * .1">
+      <template #voice>
+        <NichikaVoiceButton :voice="voice" />
+      </template>
+    </SpeechBubble>
     <QuestionBubble :visible="asking && !!question" :question-text="question?.personas.nichika ?? ''"
       :input-type="question?.inputType" :choices="question?.choices ?? []" :placeholder="question?.placeholder"
       :icon-name="question?.icon" :max-length="question?.maxLength" :permanent-reject="question?.allowPermanentReject"
       :recommendation-category="recommendation.category.value" :recommendation-state="recommendation.state.value"
       placement="top"
       @activity="writing = true" @submit="respond" @recommend="recommendation.recommend"
-      @reject="closeQuestion('reject')" @close="closeQuestion('ignore')" />
+      @answer-input="voice.stop" @reject="closeQuestion('reject')" @close="closeQuestion('ignore')">
+      <template #voice><NichikaVoiceButton :voice="voice" /></template>
+    </QuestionBubble>
     <WeatherBubble :visible="!!forecast" :weather-data="forecast" :placement="placement"
       :vertical-offset="-H * .38" @close="forecast = null" />
     <MemoryNotebook :visible="notebook" @close="notebook = false" />
@@ -827,6 +898,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.nichika-pet :deep(.pet-bubble:has(.line-voice)) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(272px, 48vw);
+}
+.nichika-pet :deep(.pet-bubble:has(.line-voice) .bubble-text) {
+  text-wrap: balance;
+}
+.nichika-pet :deep(.place-right:has(.line-voice)) { flex-direction: row-reverse; }
+.nichika-pet :deep(.place-right .line-voice) { margin: -3px 4px -3px -4px; }
+
 .nichika-pet { pointer-events: none !important; transform-origin: center bottom; }
 /* The parent owns opacity and scale during switches and home collapse. */
 .nichika-pet:not(.dragging, .crossing, .pet-fade-enter-active, .pet-fade-leave-active, .guest-enter-active, .guest-leave-active, .pet-collapsing) {

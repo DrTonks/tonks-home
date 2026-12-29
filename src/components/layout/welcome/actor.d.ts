@@ -6,6 +6,7 @@ export interface ActorLook {
   atlas: string
   image: HTMLImageElement
 }
+export function armTiming(clip: object): { first: number; last: number; settled: number }
 export function fallbackPose(name: string, voice: string, song: boolean): string
 export function runtime(signal: AbortSignal): Promise<void>
 export function decodeTexture(blob: Blob): Promise<HTMLImageElement>

@@ -340,6 +340,15 @@
   line-height: 1.4;
   pointer-events: none;
 }
+.daily-choice {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
 .voice-hint { color: #1d629a; }
 .dark .voice-hint { color: var(--light); }
 .welcome:focus { outline: none; }

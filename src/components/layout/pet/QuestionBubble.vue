@@ -63,6 +63,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   activity: []
+  'answer-input': []
   submit: [answer: string]
   reject: []
   close: []
@@ -231,6 +232,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 function selectChoice(c: string) {
+  emit('answer-input')
   selectedChoice.value = c
   inputValue.value = c
 }
@@ -281,7 +283,7 @@ function selectChoice(c: string) {
         @pointerup="onDragPointerUp"
         @pointercancel="onDragPointerUp"
       >
-        <p class="cloud-question-text">{{ questionText }}</p>
+        <p class="cloud-question-text"><span>{{ questionText }}</span><slot name="voice" /></p>
         <p v-if="recommendationCategory" class="cloud-recommend-notice">
           (可以将你喜欢的作品向我推荐~)
         </p>
@@ -304,6 +306,7 @@ function selectChoice(c: string) {
           <input
             ref="inputRef"
             v-model="inputValue"
+            @input="emit('answer-input')"
             class="cloud-input"
             :placeholder="placeholder || '输入...'"
             :maxlength="maxLength"
@@ -490,6 +493,22 @@ function selectChoice(c: string) {
   text-align: center;
   margin: 0;
   word-break: break-word;
+}
+
+.cloud-expanded:has(.line-voice) {
+  width: 260px;
+  padding-inline: 14px;
+}
+.cloud-expanded:has(.line-voice) .cloud-choice-btn {
+  padding-inline: 8px;
+}
+
+.cloud-question-text:has(.line-voice) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-wrap: balance;
 }
 
 .cloud-recommend-notice {

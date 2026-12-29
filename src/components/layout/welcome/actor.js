@@ -70,11 +70,35 @@ export function fallbackPose(name, voice, song) {
   return 'smile1'
 }
 
+// Read the outfit's own alpha keys once. Keep its curves, meshes and draw
+// order intact. Several sleeves have extra layers or a second release clip.
+export function armTiming(clip) {
+  let first = Infinity, last = 0
+  for (const [name, slot] of Object.entries(clip.slots ?? {})) {
+    if (!/^(arm|hand|sleeve)_/.test(name)) continue
+    const frames = slot.color ?? []
+    for (let i = 1; i < frames.length; i++) {
+      const a = frames[i - 1], b = frames[i]
+      if (a.color.slice(-2) === b.color.slice(-2)) continue
+      first = Math.min(first, a.time ?? 0)
+      last = Math.max(last, b.time)
+    }
+  }
+  // Finish the visible swap before interrupting the reach. Some hands
+  // settle well after the initial lift, others have no opacity animation.
+  return { first, last, settled: Math.max(.5, last + .12) }
+}
+
 function buildRig(canvas, renderer, gl, atlas, model) {
   const spine = window.spine
   const reader = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas))
-  const data = reader.readSkeletonData(model)
   const clips = { ...model.animations }
+  const data = reader.readSkeletonData(model)
+  const timings = new Map()
+  function armClock(name) {
+    if (!timings.has(name)) timings.set(name, armTiming(clips[name]))
+    return timings.get(name)
+  }
   function extend(pack, [poseName, voice, face]) {
     if (!pack) return
     const missing = [poseName, 'lip_' + voice, 'face_' + face].filter(key => !clips[key])
@@ -112,7 +136,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   }
   const skeleton = new spine.Skeleton(data)
   const mix = new spine.AnimationStateData(data)
-  mix.defaultMix = .27
+  mix.defaultMix = .30
   const state = new spine.AnimationState(mix)
   skeleton.setToSetupPose()
   skeleton.updateWorldTransform()
@@ -158,6 +182,14 @@ function buildRig(canvas, renderer, gl, atlas, model) {
       mouth.bone.scaleY = mouth.bone.data.scaleY
     }
     sang = song
+    // Slow the initial reach, then ease back to the original loop speed.
+    // Keep the lip and facial clocks independent of the arm movement.
+    const body = state.getCurrent(0)
+    if (body && body.animationStart === 0 && body.timeScale < 1) {
+      const last = armClock(body.animation.name).last
+      const t = Math.max(0, Math.min(1, (body.trackTime - last) / .24))
+      body.timeScale = .86 + .14 * t * t * (3 - 2 * t)
+    }
     state.update(dt)
     state.apply(skeleton)
     if (song) {
@@ -219,43 +251,49 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     lip = clips['lip_' + voice] ? voice : 'wait'
     if (!clips[name]) name = fallbackPose(name, voice, song)
     if (!clips[name]) name = 'wait'
-    const loop = clips[name].events?.find(e=>e.name==='loop_start')
+    const loopAt = clips[name].events?.find(e => e.name === 'loop_start')?.time
+    const duration = data.findAnimation(name).duration
+    const tail = loopAt > 0 && loopAt < duration
+    const repeat = !tail && name === 'wait'
     const prev = state.getCurrent(0)
-    // Wait has no arm slot timelines. Mixing straight into it makes the bent
-    // and resting sleeves translucent together. Respect the outgoing pose's
-    // authored arm_down / arm_down_L / arm_down_R relay, even on return to idle.
-    const relay = prev && clips[prev.animation.name].events?.find(e=>e.name==='relay')?.string
-    let entry
-    if (prev?.animation.name === name && (!prev.next || prev.next.animation.name === name)) {
-      speaking(false,true)
+    const from = prev?.animation.name
+    const relay = from && clips[from].events?.find(e => e.name === 'relay')?.string
+    const releasing = from?.startsWith('arm_down')
+    // A face change or a repeated click must not restart the same gesture.
+    const target = releasing ? prev.next : prev?.next?.animation.name.startsWith('arm_down') ? prev.next.next : prev
+    if (target?.animation.name === name) {
+      speaking(false, true)
       return
     }
-    if (prev?.animation.name.startsWith('arm_down')) {
-      // A second command may change the destination, but never cut a sleeve swap.
+    let down
+    if (releasing) {
+      down = prev
       state.disposeNext(prev)
-      entry = state.addAnimation(0,name,!loop,.65)
-      entry.mixDuration = .18
     } else if (relay && clips[relay] && (prev.trackTime > 0 || prev.animationStart > 0)) {
-      // The outfits swap to bent sleeves at different times. For an early
-      // interruption, finish the raise before lowering instead of guessing
-      // which layer is on screen. Replace the queued hold, not the current pose.
-      const raising = prev.animationStart === 0 && prev.trackTime < .55
-      if (raising) {
+      const ready = armClock(from).settled
+      if (!prev.animationStart && prev.trackTime < ready) {
         state.disposeNext(prev)
-        prev.timeScale = 1.4
+        down = state.addAnimation(0,relay,false,ready)
+      } else {
+        down = state.setAnimation(0,relay,false)
       }
-      const down = raising ? state.addAnimation(0,relay,false,.55) : state.setAnimation(0,relay,false)
-      down.timeScale = name === 'wait' ? 1.32 : 1.65
-      down.mixDuration = .17
-      entry = state.addAnimation(0,name,!loop,.65)
-      entry.mixDuration = .18
+      down.mixDuration = Math.min(mix.defaultMix, Math.max(.14, armClock(relay).first))
+    }
+    let entry
+    if (down) {
+      // Crossfade only after the costume's own final change of sleeve.
+      const end = down.animationEnd
+      const delay = Math.min(end, Math.max(armClock(down.animation.name).last + .05, end - mix.defaultMix))
+      entry = state.addAnimation(0,name,repeat,delay)
+      entry.mixDuration = Math.min(mix.defaultMix, end - delay)
     } else {
-      entry = state.setAnimation(0,name,!loop)
+      entry = state.setAnimation(0,name,repeat)
       if (!prev) entry.mixDuration = 0
     }
-    if (loop) {
+    if (clips[name].events?.some(e => e.name === 'relay')) entry.timeScale = .86
+    if (tail) {
       const hold = state.addAnimation(0,name,true,entry.animationEnd)
-      hold.animationStart = loop.time
+      hold.animationStart = loopAt
       hold.mixDuration = 0
     }
     speaking(false,true)

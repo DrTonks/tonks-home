@@ -15,6 +15,21 @@ export default defineConfig(({ mode, command }) => {
   // Keep the voice manifest out of the initial page. Only the lazy player imports it.
   const clips: Record<string, string> = {}
   const audio = new Map<string, Buffer>()
+  // Like the tour, daily speech needs synchronous URLs for a user-initiated
+  // play(). In dev use the source URL directly, without a module per MP3.
+  const dailyClips: Record<string, string> = {}
+  if (command === 'build') {
+    const dir = new URL('./src/assets/nichika-voice/', import.meta.url)
+    const lines: { id: string }[] = JSON.parse(readFileSync(new URL('lines.json', dir), 'utf8'))
+    for (const { id } of lines) {
+      const mp3 = readFileSync(new URL(id + '.mp3', dir))
+      if (!mp3.length) throw new Error('Empty daily audio: ' + id)
+      const hash = createHash('sha256').update(mp3).digest('hex').slice(0, 12)
+      const file = 'assets/nichika-voice/' + id + '-' + hash + '.mp3'
+      dailyClips[id] = '/' + file
+      audio.set(file, mp3)
+    }
+  }
   if (command === 'build' && env.VITE_WELCOME_VOICE !== 'false') {
     const dir = new URL('./src/assets/welcome-voice/', import.meta.url)
     const cues: string[] = JSON.parse(readFileSync(new URL('cues.json', dir), 'utf8'))
@@ -31,10 +46,11 @@ export default defineConfig(({ mode, command }) => {
   }
   return {
     define: {
+      'import.meta.env.NICHIKA_CLIPS': JSON.stringify(dailyClips),
       'import.meta.env.WELCOME_CLIPS': JSON.stringify(clips),
     },
     plugins: [vue(), searchPlugin(), {
-      name: 'welcome-recordings',
+      name: 'pet-recordings',
       apply: 'build',
       generateBundle() {
         for (const [fileName, source] of audio) this.emitFile({ type: 'asset', fileName, source })

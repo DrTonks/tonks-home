@@ -110,3 +110,32 @@ export function useNichikaFinish(
   }, { immediate: true })
   return caption
 }
+
+// Count natural restarts of this recording only. Never talk over the music,
+// infer loops from seeks, or keep a listening history beyond the current song.
+export function useRepeatAside(
+  player: Ref<HTMLAudioElement | null>, source: () => string, playing: () => boolean,
+  eligible: () => boolean, comment: () => void,
+) {
+  let finishes = 0
+  let shown = false
+  watch([player, source], ([audio, url], _, cleanup) => {
+    finishes = 0
+    shown = false
+    if (!audio || !url) return
+    const end = () => { finishes++ }
+    audio.addEventListener('ended', end, true)
+    cleanup(() => audio.removeEventListener('ended', end, true))
+  }, { immediate: true })
+
+  watch([playing, player, source], ([on, audio, url], [wasPlaying, previous, track], cleanup) => {
+    if (!wasPlaying || on || audio !== previous || url !== track || !audio ||
+      audio.ended || finishes < 2 || shown || !eligible()) return
+    const timer = setTimeout(() => {
+      if (audio.ended || !audio.paused || audio.currentTime < 5 || !eligible()) return
+      shown = true
+      comment()
+    }, 1400)
+    cleanup(() => clearTimeout(timer))
+  })
+}

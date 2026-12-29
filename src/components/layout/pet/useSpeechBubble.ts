@@ -40,6 +40,10 @@ export function useSpeechBubble({ expressive = false } = {}) {
   // Offsets can slice JS strings, while timing counts complete Unicode characters.
   const cursor = shallowRef({ end: 0, talking: false, done: false })
   const visible = ref(false)
+  const holding = ref(false)
+  let extraReading = 0, keepUntil = 0
+  function extendReading(ms: number) { extraReading = ms }
+  function keepVisible(ms: number) { keepUntil = performance.now() + ms }
   const mode = ref<BubbleMode>('thinking')
   const text = ref('')
   const original = ref('')
@@ -63,6 +67,8 @@ export function useSpeechBubble({ expressive = false } = {}) {
   }
 
   function clearTimers() {
+    holding.value = false
+    extraReading = keepUntil = 0
     cancelPendingReaction()
     if (thinkTimer) {
       clearTimeout(thinkTimer)
@@ -130,10 +136,14 @@ export function useSpeechBubble({ expressive = false } = {}) {
         }
         // Start the full reading allowance only once the final glyph appears,
         // including for replies with a sticker and when timers are throttled.
-        hideTimer = setTimeout(() => {
+        hideTimer = setTimeout(function finish() {
+          // A recorded line or a replay may outlast the text clock.
+          if (holding.value) { hideTimer = setTimeout(finish, 250); return }
+          const remaining = keepUntil - performance.now()
+          if (remaining > 0) { hideTimer = setTimeout(finish, Math.ceil(remaining)); return }
           if (pendingImage) showImage(FOLLOW_UP_EMOJI_MS)
           else hide()
-        }, readingMs)
+        }, readingMs + extraReading)
       }
       hideTimer = setTimeout(tick, expressive ? 135 : speed)
     }
@@ -190,6 +200,9 @@ export function useSpeechBubble({ expressive = false } = {}) {
 
   return {
     visible,
+    holding,
+    extendReading,
+    keepVisible,
     cursor,
     mode,
     text,

@@ -45,6 +45,7 @@ export async function loadPortrait(canvas, signal) {
     const rig = new spine.Skeleton(data)
     const idle = data.findAnimation('idle')
     const speech = rig.findSlot('speech')
+    const chest = rig.findBone('chest'), neck = rig.findBone('neck'), head = rig.findBone('head')
     const [vowel, top, floor, jaw] = ['vowel', 'lip_top', 'lip_floor', 'jaw'].map(name => rig.findBone(name))
     let elapsed = 0, openness = 0
 
@@ -72,6 +73,16 @@ export async function loadPortrait(canvas, signal) {
       idle.apply(rig, -1, elapsed, true, null, 1, spine.MixPose.setup, spine.MixDirection.in)
       if (faces[face]) {
         data.findAnimation('expr_' + faces[face]).apply(rig, -1, 0, false, null, 1, spine.MixPose.setup, spine.MixDirection.in)
+      }
+      // The cameo stays centred. Keep vertical breathing, hair, eyes and lips,
+      // including the farewell smile. Calls still use the complete idle track.
+      if (view === 'cameo') {
+        chest.x = chest.data.x
+        chest.rotation = chest.data.rotation
+        neck.x = neck.data.x
+        head.x = head.data.x
+        head.rotation = head.data.rotation
+        head.scaleX = head.data.scaleX
       }
       // Follow the played PCM envelope, with a softer release between syllables.
       // Reduced motion renders a still with dt = 0. Release even mid-syllable.

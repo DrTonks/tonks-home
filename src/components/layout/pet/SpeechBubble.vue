@@ -129,7 +129,10 @@ const noteSymbols = computed(() => NOTE_SYMBOLS)
       </span>
 
       <!-- 日常句：打字机 -->
-      <span v-else-if="mode === 'typing'" class="bubble-text">{{ displayed }}<i v-if="typing" class="caret" /></span>
+      <template v-else-if="mode === 'typing'">
+        <span class="bubble-text">{{ displayed }}<i v-if="typing" class="caret" /></span>
+        <slot name="voice" />
+      </template>
 
       <!-- 歌词：原文主 + 译文次 -->
       <span v-else-if="mode === 'lyric'" class="lyric">

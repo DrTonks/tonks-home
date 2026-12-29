@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowUpRight, ChevronsRight, Volume2, VolumeX } from 'lucide-vue-next'
+import { dailyVoice, setDailyVoice } from './pet/dailyVoicePreference'
 import { setCookiePreference } from '@/lib/cookiePreference'
 import { syncExistingCommunityIdentity } from '@/lib/community-identity'
 import { syncFriendApplicationTokens } from '@/lib/friend-application-tracking'
@@ -452,6 +453,10 @@ onBeforeUnmount(() => {
           <span id="welcome-line" class="sr-only" aria-live="polite" aria-atomic="true">{{ full }}</span>
           <span :key="index" class="line" aria-hidden="true">{{ full.slice(0, end) }}<span class="unread">{{ full.slice(end) }}</span></span>
           <small v-if="voiceHint" class="speech-note voice-hint" role="status">点击名字右侧的扬声器，即可播放语音</small>
+          <label v-else-if="withVoice && index === firstRecordedLine && !preview" class="speech-note daily-choice" @click.stop>
+            <input type="checkbox" :checked="dailyVoice" @change="setDailyVoice(!dailyVoice)" />
+            也开启日花桌宠的日常 AI 语音（含切回问候）
+          </label>
           <small v-else-if="cue === 'weather'" class="speech-note weather-source">天气由 IP 估算，结果在本机和服务器短时缓存</small>
           <button v-if="!declined && (!choosing || !complete)" class="advance-hit" type="button"
             :aria-label="complete ? '下一句' : '显示整句'" aria-describedby="welcome-line" @click="advance">

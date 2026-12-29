@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { delivery, readCue, speakLine } from './nichikaExpression'
 import { shallowRef, nextTick } from 'vue'
+import { captionActing, voiceBeats } from './nichikaActing'
 import { stageTap } from './nichikaLife'
 import type { WelcomeActor } from '../welcome/actor'
 
@@ -62,6 +63,27 @@ it('ignores a matching title and times a pair of AI shifts against the review te
   expect(readCue(cue, line + line)?.turns).toEqual([])
   expect(readCue({ ...cue, changes: [...changes, {}] }, line)?.turns).toEqual([])
   expect(readCue({ ...cue, changes: [{ ...changes[0], emotion: 'constructor' }] }, line)?.turns).toEqual([])
+})
+
+it('lets the recorded pause override fast subtitles without lifting the arms again', async () => {
+  const model = { pose: vi.fn(), speaking: vi.fn(), expression: vi.fn() }
+  const text = '回来啦。……我可没在等你哦？'
+  const { initial, turns } = captionActing('back_wry', text, ['shy1', 'shy'])!
+  expect(turns[0]?.at).toBe(text.indexOf('我'))
+  const score = voiceBeats.back_wry!
+  const beat = shallowRef(score[0])
+  const cursor = shallowRef({ end: 0, talking: false, done: false })
+  const stop = speakLine(model as unknown as WelcomeActor, cursor, initial, turns, beat)
+  cursor.value = { end: text.length, talking: false, done: true }
+  await nextTick()
+  expect(model.expression).not.toHaveBeenCalled()
+  beat.value = score[1]
+  await nextTick()
+  beat.value = score[2]
+  await nextTick()
+  expect(model.pose).toHaveBeenCalledExactlyOnceWith('shy1', 'smile', 'excite')
+  expect(model.expression.mock.calls).toEqual([['wait', 'shy'], ['rebellion', 'rebellion1']])
+  stop()
 })
 
 it('changes a mock pout into a smile at the written break and leaves the arms alone', async () => {
