@@ -24,6 +24,7 @@ import { useSpeechBubble } from './pet/useSpeechBubble'
 import { delivery, restingExpression, speakLine, type FaceChange, type Performance } from './pet/nichikaExpression'
 import { reactionPose, useNichikaReactions } from './pet/useNichikaReactions'
 import { createRepertoire, dailyScenes, extraMotions, pick, type Pose } from './pet/nichikaLife'
+import type { BodyReader } from './welcome/bodyMotion'
 import { useSpineSinging } from './pet/useSpineSinging'
 import { useNichikaFinish, useNichikaStage, useRepeatAside } from './pet/useNichikaStage'
 import { useNichikaNotes } from './pet/useNichikaNotes'
@@ -149,7 +150,7 @@ const questions = usePetQuestions(() => false)
 const writing = ref(false)
 const { currentQuestion: question, isActive: asking } = questions
 // Let an open question finish, even if music starts while the visitor types.
-const { singing, onAccent, mouth, vowel, phrase, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
+const { singing, onAccent, sampleSong, mouth, vowel, phrase, emphasis, audioEl, introRoom } = useSpineSinging(bubble, () =>
   !!phone.value || muted.value || writing.value || !active.value ||
   (props.guest && !music.nichikaSource && !music.duet) ||
   (bubble.visible.value && !bubble.isMusicMode()))
@@ -737,6 +738,36 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
     else if (greeting.value) model.pose('smile1', 'smile')
     else model.pose('wait', 'wait')
 })
+// The resident owns the optional torso pass. Guests, dialogs and the phone
+// keep their original animation. Never move the DOM element or its hitbox.
+const editing = ref(false)
+function checkEditor() {
+  // A seek leaves focus on the range for keyboard control. The audio clock
+  // already suspends singing motion while the player is seeking.
+  const element = document.activeElement
+  editing.value = element instanceof HTMLElement &&
+    (element.isContentEditable || element.matches('textarea, input:not([type="range"])'))
+}
+const residentMotion: BodyReader = out => {
+  if (trip?.playState === 'running') return
+  if (singing.value) sampleSong(out)
+  else {
+    voice.sampleSpeech(out)
+    if (horizontal.value > .5) out.side *= -1
+  }
+}
+const bodyReader = computed(() => {
+  if (props.guest || !active.value || hidden.value || reduced.value || still.value ||
+      phone.value || wardrobe.value || menu.value || dragging.value || crossing.value ||
+      editing.value || writing.value || asking.value || pressed.value || pendingAction.value ||
+      petEnv.petModal || petEnv.dialogActive || music.phoneActive || loading.value ||
+      notebook.value || inbox.value || debug.value || forecast.value) return
+  return singing.value || voice.playing.value ? residentMotion : undefined
+})
+watch([actor, bodyReader], ([model, read], [previous]) => {
+  if (previous && previous !== model) previous.setBodyMotion?.()
+  model?.setBodyMotion?.(read)
+})
 watch([actor, hidden, reduced, active], () => {
   actor.value?.play(active.value && !hidden.value && !reduced.value)
 })
@@ -797,6 +828,9 @@ watch(() => admin.secret, () => {
   if (phone.value) closePhone()
 })
 onMounted(() => {
+  checkEditor()
+  document.addEventListener('focusin', checkEditor, { signal: controller.signal })
+  document.addEventListener('focusout', checkEditor, { signal: controller.signal })
   void prepare()
   if (!props.guest) void weather.ensureLoaded()
   window.addEventListener('resize', resize)

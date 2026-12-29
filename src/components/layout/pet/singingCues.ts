@@ -7,9 +7,10 @@ export type SingingLine = LyricLine & { sustain?: Cue }
 // Optional per-recording refinements, in media seconds. Match the envelope
 // version and original LRC timestamp so a replacement take falls back to
 // automatic shaping. Never change the stored lyrics or another pet's part.
+export const moonTake = '729847f8f527fbc7d1d9'
 const recordings: Record<string, readonly Cue[]> = {
   // Talking to the Moon, +4. Sustains and shorter echoes from the mix session.
-  '729847f8f527fbc7d1d9': [
+  [moonTake]: [
     [44.51, 46.457, 50.885, 'round'],
     [51.40, 53.018, 58.195, 'round'],
     [70.58, 72.332, 74.285, 'round'],
@@ -32,7 +33,7 @@ const vocalises = [
 ] as const
 
 export function withVocalises(lines: SingingLine[], version?: string | null): SingingLine[] {
-  if (version !== '729847f8f527fbc7d1d9') return lines
+  if (version !== moonTake) return lines
   const rows: SingingLine[] = []
   for (const [i, line] of lines.entries()) {
     rows.push(line)

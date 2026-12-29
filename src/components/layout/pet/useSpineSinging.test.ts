@@ -263,3 +263,60 @@ it('shows notes for each scored vocalise without an interlude cooldown, text or 
     expect(bubble.mode.value).toBe('lyric')
   } finally { scope.stop() }
 })
+
+it.each([
+  ['Talking to the moon', '02:24.000'],
+  ['Talking to you', '02:26.060'],
+])('skips the +4 bridge with an edited lead line or cutoff (%s, %s)', async (text, end) => {
+  vi.stubGlobal('document', { hidden: false })
+  Object.assign(music, { currentSong: { filename: 'moon', hasLyrics: true, lipSyncVersion: '729847f8f527fbc7d1d9' } })
+  lyrics.mockResolvedValue('[tonks-srt:1]\n[02:22.920]' + text + '\n[' + end + ']\n[02:34.570]next\n[02:38.350]')
+  const scope = effectScope()
+  try {
+    const { sampleSong } = scope.run(() => useSpineSinging(useSpeechBubble(), () => false))!
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    request.mock.calls[0]![1](new Uint8Array(4200).fill(200))
+    audio.currentTime = 150.5
+    const out = { side: 0, lift: 0 }
+    sampleSong(out)
+    expect(out).toEqual({ side: 0, lift: 0 })
+  } finally { scope.stop() }
+})
+
+it('only sways in the marked +4 bridge and never drives the jaw from the backing cue', async () => {
+  vi.stubGlobal('document', { hidden: false })
+  Object.assign(music, { currentSong: { filename: 'moon', hasLyrics: true, lipSyncVersion: '729847f8f527fbc7d1d9' } })
+  lyrics.mockResolvedValue('[tonks-srt:1]\n[02:22.920]Talking to the moon\n[02:26.060]\n[02:34.570]next\n[02:38.350]')
+  const scope = effectScope()
+  try {
+    const bubble = useSpeechBubble()
+    const { sampleSong, mouth } = scope.run(() => useSpineSinging(bubble, () => false))!
+    music.isPlaying = true
+    await nextTick()
+    await nextTick()
+    const sample = () => {
+      const out = { side: 0, lift: 0 }
+      sampleSong(out)
+      return out.side
+    }
+    audio.currentTime = 150.5
+    expect(sample()).toBe(0)
+    request.mock.calls[0]![1](new Uint8Array(4200).fill(200))
+    expect(sample()).toBeCloseTo(-.96)
+    expect(mouth()).toBe(0)
+    audio.seeking = true
+    expect(sample()).toBe(0)
+    audio.seeking = false
+    audio.currentTime = 147.3
+    expect(sample()).toBeCloseTo(.91)
+    audio.paused = true
+    expect(sample()).toBe(0)
+    audio.paused = false
+    Object.assign(music.currentSong, { lipSyncVersion: 'other' })
+    await nextTick()
+    request.mock.calls.at(-1)![1](new Uint8Array(4200).fill(200))
+    expect(sample()).toBe(0)
+  } finally { scope.stop() }
+})

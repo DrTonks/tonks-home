@@ -1,3 +1,4 @@
+import { createBodyMotion } from './bodyMotion'
 import { createHeadMotion } from './headMotion'
 import { createFrameClock } from './frameRate'
 import { createMouthMotion } from './mouthMotion'
@@ -155,6 +156,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   })
   const motion = createMouthMotion()
   const tilt = createHeadMotion()
+  const torso = createBodyMotion(skeleton)
   const head = skeleton.findBone('head'), neck = skeleton.findBone('neck')
   const mouth = skeleton.findSlot('mouth_close1')
   const openSmile = skeleton.getAttachmentByName('mouth_close1','mouth_open1')
@@ -164,7 +166,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
     round: skeleton.getAttachmentByName('mouth_close1','mouth_open2'),
   }
   let sang = false
-  function render(dt, sample, mode, talking, vowel) {
+  function render(dt, sample, mode, talking, vowel, readBody, cssHeight) {
     if (gl.isContextLost()) return
     const camera = renderer.camera
     const viewHeight = Math.max(top+cy-offset.y-28,width * canvas.height/canvas.width)
@@ -207,9 +209,22 @@ function buildRig(canvas, renderer, gl, atlas, model) {
       const turn = tilt.step(dt, h - head.data.rotation + n - neck.data.rotation)
       head.rotation += turn * .82
       neck.rotation += turn * .18
-      skeleton.updateWorldTransform()
-      head.rotation = h
-      neck.rotation = n
+      const extra = readBody && torso
+      let applied = false
+      try {
+        if (extra) {
+          const now = state.getCurrent(0)
+          const settled = now && !now.mixingFrom && !now.animation.name.startsWith('arm_down') &&
+            (now.animationStart > 0 || now.trackTime >= armClock(now.animation.name).settled)
+          extra.apply(readBody, dt, cssHeight, settled)
+          applied = true
+        }
+        skeleton.updateWorldTransform()
+      } finally {
+        if (applied) extra.restore()
+        head.rotation = h
+        neck.rotation = n
+      }
     } else skeleton.updateWorldTransform()
     for (const eye of eyes) {
       const last = eye.slots.find(slot=>slot.getAttachment())
@@ -301,7 +316,7 @@ function buildRig(canvas, renderer, gl, atlas, model) {
   function cancelGlance() {
     if (state.getCurrent(glanceTrack)) state.setEmptyAnimation(glanceTrack, .18)
   }
-  return { pose, changeExpression, render, extend, glance, cancelGlance, tilt }
+  return { pose, changeExpression, render, extend, glance, cancelGlance, tilt, torso }
 }
 
 // All outfits share the same renderer, context and clock. Keep the current
@@ -317,7 +332,7 @@ function createActor(canvas, initial, extra, signal) {
   configure()
   canvas.addEventListener('webglcontextrestored',configure,true)
   const renderer = new spine.webgl.SceneRenderer(canvas,context,true)
-  let rig, sample, mode, vowel, currentPose = ['wait'], talking = false
+  let rig, sample, mode, vowel, readBody, cssHeight = 0, currentPose = ['wait'], talking = false
   function applyPose(target) {
     target.pose(currentPose[0], currentPose[1], mode === 'song', currentPose[2])
   }
@@ -346,6 +361,7 @@ function createActor(canvas, initial, extra, signal) {
   let active = false, frame = 0, step
   function resize() {
     if (!canvas.clientHeight || !canvas.clientWidth) return
+    cssHeight = canvas.clientHeight
     const density = Math.min(1.5, window.devicePixelRatio || 1)
     const w = Math.round(canvas.clientWidth * density)
     const h = Math.round(canvas.clientHeight * density)
@@ -353,15 +369,16 @@ function createActor(canvas, initial, extra, signal) {
     canvas.width = w
     canvas.height = h
     gl.viewport(0, 0, w, h)
-    rig.render(0, sample, mode, talking, vowel)
+    rig.render(0, sample, mode, talking, vowel, readBody, cssHeight)
   }
   function tick(ms) {
     frame = requestAnimationFrame(tick)
     const dt = step(ms)
-    if (dt !== undefined) rig.render(dt, sample, mode, talking, vowel)
+    if (dt !== undefined) rig.render(dt, sample, mode, talking, vowel, readBody, cssHeight)
   }
   function play(value) {
     if (active === value) return
+    if (!value) rig?.torso?.reset()
     active = value
     cancelAnimationFrame(frame)
     if (active) {
@@ -408,6 +425,10 @@ function createActor(canvas, initial, extra, signal) {
     },
     speaking(value) {
       talking = value
+    },
+    setBodyMotion(read) {
+      if (read !== readBody) rig?.torso?.reset()
+      readBody = read
     },
     setVocalTrack(read, kind = 'speech', shape) {
       vowel = shape

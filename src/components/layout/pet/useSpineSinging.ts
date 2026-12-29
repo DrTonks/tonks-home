@@ -1,11 +1,12 @@
 import { computed, ref, shallowRef, watch } from 'vue'
+import { bridgeMotion, sungMotion, type BodySample } from '../welcome/bodyMotion'
 import { getLyrics } from '@/api/music'
 import { useMusicStore } from '@/stores/music'
 import { useAudioAnalyzer } from '@/composables/useAudioAnalyzer'
 import { requestMouthTrack, sampleMouth } from '@/lib/lip-sync'
 import { parseLRC, currentLyric, type LyricLine } from '@/lib/lrc'
 import type { SpeechBubbleApi } from './useSpeechBubble'
-import { singingLines, withVocalises, type SingingLine } from './singingCues'
+import { moonTake, singingLines, withVocalises, type SingingLine } from './singingCues'
 import { createAccentTracker, singingJaw, parseArticulation, readArticulation, vocalWeight, type Articulation } from './articulation'
 import { singingScore, shapeAt } from './singingScore'
 import type { SingingShape } from './singingViseme'
@@ -142,10 +143,35 @@ export function useSpineSinging(bubble: SpeechBubbleApi, suspended: () => boolea
     const first = phrases.value[0]
     return !!first && first.time - music.currentTime >= 4
   })
+  // Same recording and two adjacent lyric anchors as the approved +4 bridge.
+  // A lyric gap alone is never a reason to synthesize a backing-vocal cue.
+  const bridge = computed(() => !music.duet && !music.duetFallback &&
+    music.currentSong?.lipSyncVersion === moonTake &&
+    vocals.value.some((line, i, rows) => line.time === 142.92 &&
+      line.sustain?.[2] === 146.012 && line.end != null && line.end >= 145.96 && line.end <= 146.06 &&
+      rows[i + 1]?.time === 154.57 && /\bmoon\b[\p{P}\s~♪♫]*$/iu.test(line.texts[0] ?? '')))
+  let sampledRow: SingingLine | undefined
+  let strong = false
+  function sampleSong(out: BodySample) {
+    const time = playbackTime()
+    if (time == null || !trackFrames.value) return
+    if (time >= 146.06 && time < 154.57 && bridge.value) {
+      bridgeMotion(out, time)
+      return
+    }
+    const row = phraseAt.value(time)
+    if (!row?.texts.length) return
+    if (row !== sampledRow) {
+      sampledRow = row
+      strong = emphasis(row.time) === true
+    }
+    sungMotion(out, time, row.time, row.end, strong)
+  }
+
   const beat = createAccentTracker()
   function onAccent() {
     const time = playbackTime()
     return beat(articulation.value, time == null ? undefined : phraseAt.value(time)?.time, time)
   }
-  return { singing, onAccent, mouth, vowel, line, phrase: current, emphasis, audioEl, introRoom }
+  return { singing, onAccent, sampleSong, mouth, vowel, line, phrase: current, emphasis, audioEl, introRoom }
 }

@@ -60,7 +60,19 @@ describe('Nichika daily speech', () => {
   let scope: EffectScope
   const play = vi.fn<() => Promise<void>>()
   const pause = vi.fn()
-  let player: { currentTime: number; onended?: () => void; ontimeupdate?: () => void }
+  class TestPlayer {
+    src = ''
+    currentTime = .3
+    readyState = 4
+    onended?: () => void
+    ontimeupdate?: () => void
+    getAttribute() { return this.src }
+    removeAttribute() { this.src = '' }
+    load() {}
+    play = play
+    pause = pause
+  }
+  let player: TestPlayer
   beforeEach(() => {
     vi.useFakeTimers()
     scope = effectScope()
@@ -69,16 +81,7 @@ describe('Nichika daily speech', () => {
     pause.mockReset()
     vi.stubGlobal('window', globalThis)
     vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }))
-    vi.stubGlobal('Audio', class {
-      src = ''
-      currentTime = .3
-      constructor() { player = this }
-      getAttribute() { return this.src }
-      removeAttribute() { this.src = '' }
-      load() {}
-      play = play
-      pause = pause
-    })
+    vi.stubGlobal('Audio', function () { return player = new TestPlayer() })
   })
   afterEach(() => {
     scope.stop()
@@ -93,6 +96,28 @@ describe('Nichika daily speech', () => {
     b.say(greetings.short, true, true)
     return { b, voice, blocked }
   }
+
+  it('keeps the body still during the lead-in and uses the actual player clock', async () => {
+    dailyVoice.value = true
+    const { voice } = setup()
+    const sample = () => {
+      const out = { side: 0, lift: 0 }
+      voice.sampleSpeech(out)
+      return out.side
+    }
+    voice.play()
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(voice.beat.value).toBeTruthy()
+    expect(sample()).toBe(0)
+    await vi.advanceTimersByTimeAsync(250)
+    player.currentTime = 1.10
+    expect(sample()).toBeCloseTo(.38)
+    player.readyState = 2
+    expect(sample()).toBe(0)
+    player.readyState = 4
+    voice.stop()
+    expect(sample()).toBe(0)
+  })
 
   it('plays a question only on demand and stops it when the visitor answers', async () => {
     dailyVoice.value = true

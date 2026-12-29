@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { spokenMotion, type BodySample } from '../welcome/bodyMotion'
 import { voiceBeats, type VoiceBeat } from './nichikaActing'
 import { dailyVoice } from './dailyVoicePreference'
 import recordings from '@/assets/nichika-voice/lines.json'
@@ -103,6 +104,13 @@ export function useNichikaVoice(bubble: SpeechBubbleApi, blocked: () => boolean,
     else timer = window.setTimeout(() => start(false), observationMs)
   }
 
+  function sampleSpeech(out: BodySample) {
+    const take = clip.value
+    if (!take || !playing.value || !audio || audio.paused || audio.ended || audio.seeking ||
+        audio.readyState < 3 || document.hidden) return
+    spokenMotion(out, take.id, audio.currentTime)
+  }
+
   function mouth() {
     const track = clip.value?.mouth
     if (playing.value && track && audio) {
@@ -131,7 +139,7 @@ export function useNichikaVoice(bubble: SpeechBubbleApi, blocked: () => boolean,
   const label = computed(() => playing.value ? '停止播放' : loading.value ? '取消加载' :
     denied.value ? '浏览器已拦截，点击播放' : failed.value ? '播放失败，点击重试' :
     replay.value ? '重播这句 AI 语音' : '播放这句 AI 语音')
-  return { playing, loading, replay, available, label, denied, failed, beat, play, mouth, stop,
+  return { playing, loading, replay, available, label, denied, failed, beat, play, mouth, stop, sampleSpeech,
     toggle: () => { if (playing.value || loading.value) finish(); else play(true) },
   }
 }

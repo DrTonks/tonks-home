@@ -24,7 +24,15 @@ describe('Nichika repertoire', () => {
         const hit = hits[n - 1]!
         expect(lines[hit.scene]).toContain(hit.text)
         expect(findReaction('nichika', hit.sticker)).toBeDefined()
-        looks.add(hit.expression.join('/'))
+        // On a two-clause indulgent line the chosen smile is delayed until
+        // the turn. The randomly drawn wording must not hide that look.
+        if (hit.scene === 'indulgent' && hit.turns.length) {
+          expect(hit.expression).toEqual(['anger1', 'anger', 'anger2'])
+          const turn = hit.turns[0]!
+          expect(turn.at).toBeGreaterThan(0)
+          expect(turn.at).toBeLessThan(hit.text.length)
+          looks.add([hit.expression[0], turn.lip, turn.face].join('/'))
+        } else looks.add(hit.expression.join('/'))
       }
       expect([...looks]).toEqual(expect.arrayContaining([
         'anger1/smile/smile2', 'anger1/smile/excite', 'anger1/anger/close3', 'anger1/anger/anger2',

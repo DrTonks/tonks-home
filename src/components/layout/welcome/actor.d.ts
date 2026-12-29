@@ -21,6 +21,7 @@ export interface WelcomeActor {
   expression(lip: Lip, face?: Face): void
   speaking(value: boolean): void
   change(look: ActorLook): void
+  setBodyMotion?(read?: import('./bodyMotion').BodyReader): void
   setVocalTrack(read?: () => number | undefined, mode?: 'speech' | 'song', vowel?: () => SingingShape): void
   play(active: boolean): void
   dispose(): void
