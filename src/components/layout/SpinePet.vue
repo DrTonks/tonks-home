@@ -718,7 +718,10 @@ watch([actor, singing, phone, stage, asking, bubble.mode, bubble.visible, bubble
       if (!reduced.value) cleanup(watch(voice.beat, beat => {
         model.expression(beat?.lip ?? 'wait', beat?.face ?? 'wait')
       }, { immediate: true }))
-    } else if (bubble.visible.value && ['thinking', 'status'].includes(bubble.mode.value)) model.pose('think1', 'wait')
+    } else if (bubble.visible.value && bubble.mode.value === 'thinking') {
+      // The 600 ms typing prelude is too short to raise and lower a hand.
+      model.expression('wait', 'serious')
+    } else if (bubble.visible.value && bubble.mode.value === 'status') model.pose('think1', 'wait')
     else if (songHello.value) {
       model.pose('smile1', 'smile')
       model.speaking(true)
