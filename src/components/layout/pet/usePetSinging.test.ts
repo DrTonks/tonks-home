@@ -12,6 +12,7 @@ import { useLive2DSinging } from './live2d/useLive2DSinging'
 import { useSongGuest } from './useSongGuest'
 import { useSpineSinging } from './useSpineSinging'
 import { usePetLyrics } from './usePetLyrics'
+import { useCameoMusic } from './useCameoMusic'
 import { usePetSinging } from './usePetSinging'
 import { usePetWalk } from './usePetWalk'
 import { useSpeechBubble } from './useSpeechBubble'
@@ -706,4 +707,32 @@ describe('singing across an interlude walk', () => {
     expect(reopened.auto.check(deadline - 1, false)).toBe(false)
     expect(reopened.auto.check(deadline, false)).toBe(true)
   })
+})
+
+it('lets the portrait share the lyric clock and restores listening after a change of song', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })))
+  const { store, bubble } = await mountPet()
+  const scope = effectScope()
+  const portrait = scope.run(() => useCameoMusic(bubble, () => true))!
+  try {
+    expect(portrait.singing.value).toBe(false)
+    expect(portrait.sing()).toBe(true)
+    // The fixture starts at 30s in a long interlude. Seek into the first sung line.
+    store.currentTime = audioEl.value!.currentTime = 2
+    await nextTick()
+    expect(portrait.singing.value).toBe(true)
+    expect(bubble.mode.value).toBe('lyric')
+    expect(portrait.vocal()).toBeGreaterThan(0)
+    audioEl.value!.currentTime = 0
+    expect(portrait.vocal()).toBe(0)
+    store.songs.push({ filename: 'plain.mp3', artist: 'test', title: 'plain' })
+    store.play(1)
+    await nextTick()
+    expect(portrait.singing.value).toBe(false)
+    expect(portrait.sing()).toBe(false)
+    expect(store.currentIndex).toBe(1)
+    store.isPlaying = false
+    expect(portrait.sing()).toBe(true)
+    expect(store.currentIndex).toBe(0)
+  } finally { scope.stop() }
 })

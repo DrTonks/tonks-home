@@ -7,6 +7,14 @@ import { PhoneAudio } from './audio'
 import { ListeningRhythm, reactionCooldown, reactions, sensePauses, type Reaction } from './callReactions'
 import { GUEST_MESSAGE_LENGTH, guestTicket } from './guestChat'
 
+// Only coarse, enumerated scene hints. Never serialize the notebook, location or track metadata.
+export interface CameoScene {
+  stage: number
+  duration: number
+  interaction: 'none' | 'head' | 'face' | 'badge' | 'case' | 'poke' | 'stay' | 'weather' | 'about'
+  music: 'quiet' | 'singing' | 'listening'
+  weather: number
+}
 export type Character = 'nichika' | 'priestess'
 export type Mode = 'chat' | 'dial' | 'incoming'
 export type Pose = Parameters<WelcomeActor['pose']>[0]
@@ -18,7 +26,7 @@ export const occasions: Record<Occasion, string> = {
 
 export type Phase = Mode | 'opening' | 'live' | 'ended'
 type Line = { me: boolean; text: string }
-export function usePhone(props: { character?: Character; mode: Mode; occasion: Occasion; actor?: WelcomeActor },
+export function usePhone(props: { character?: Character; mode: Mode; occasion: Occasion; actor?: WelcomeActor; cameo?: () => CameoScene },
                          exit: () => void, shown: () => void) {
   const music = useMusicStore()
   const admin = useAdminStore()
@@ -69,6 +77,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
   let start = 0
   let limit = 300
   let ticket = ''
+  let supportsScene = false
   let expires = 0
   let audio: PhoneAudio | undefined
   let socket: WebSocket | undefined
@@ -183,7 +192,8 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     props.actor?.speaking(false)
     pose('think1')
     messages.value.push({ me: true, text }, { me: false, text: '' })
-    socket.send(JSON.stringify({ text }))
+    const cameo = supportsScene ? props.cameo?.() : undefined
+    socket.send(JSON.stringify({ text, cameo }))
     pin()
   }
   function stopReaction() {
@@ -298,6 +308,7 @@ export function usePhone(props: { character?: Character; mode: Mode; occasion: O
     }
     switch (packet.type) {
       case 'ready':
+        supportsScene = priestess && chat.value && packet.cameo === 1
         ready.value = true
         if (!chat.value) {
           audio?.setOutputRate(packet.sampleRate ?? 16000)

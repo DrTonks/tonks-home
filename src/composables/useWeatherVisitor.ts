@@ -10,6 +10,15 @@
 
 import { ref, type Ref } from 'vue'
 import { usePetMemory } from './usePetMemory'
+import { seniverseCodeToIcon, type WeatherIcon } from '@/data/weatherConditions'
+
+export type { WeatherIcon } from '@/data/weatherConditions'
+
+// 晴和普通云量变化时才让气温优先。雾、风沙、降水等保留各自的提醒。
+const neutralIcons = new Set<WeatherIcon>([
+  'sunny', 'clear-night', 'partly-cloudy', 'partly-cloudy-night',
+  'cloudy', 'mostly-cloudy', 'mostly-cloudy-night', 'overcast',
+])
 
 // ===== 类型 =====
 
@@ -38,40 +47,6 @@ export interface WeatherData {
     desc: string
     weatherCode: number
   }
-}
-
-export type WeatherIcon = 'sunny' | 'partly-cloudy' | 'cloudy' | 'rain' | 'snow' | 'thunder' | 'fog' | 'shower'
-
-// ===== 心知天气码 → 内部图标映射 =====
-// 心知天气 V3 天气码表：https://seniverse.yuque.com/hyper_data/api_v3/format
-//   0-1=晴, 2-3=晴(夜间), 4-5=多云/晴间多云, 6-8=多云/阴(夜间变种),
-//   9=阴, 10=阵雨, 11-12=雷阵雨, 13-19=雨, 20-25=雪,
-//   26-29=雨夹雪/沙尘, 30-32=浮尘/扬沙/沙尘暴,
-//   33-38=霾, 99=未知
-function seniverseCodeToIcon(code: number): WeatherIcon {
-  if (code === 0 || code === 1) return 'sunny'
-  if (code === 10) return 'shower'
-  if (code === 11 || code === 12) return 'thunder'
-  if (code >= 20 && code <= 25) return 'snow'
-  if (code >= 30 && code <= 32) return 'fog'
-  if (code >= 13 && code <= 19) return 'rain'
-  // 夜间变种(2,3,6,7,8) / 多云(4,5) / 阴(9) / 雨夹雪(26-29) / 霾(33-38) / 未知(99)
-  // 统一下方 cloudy
-  // 4-5=多云/晴间多云 → 映射为 cloudy（与 partly-cloudly 区分，partly-cloudly 仅用于 WMO code 1）
-  return 'cloudy'
-}
-
-/** 图标 → 对话句类型 key */
-function iconToWeatherType(icon: WeatherIcon): string {
-  if (icon === 'sunny') return 'sunny'
-  if (icon === 'partly-cloudy') return 'partly_cloudy'
-  if (icon === 'cloudy') return 'cloudy'
-  if (icon === 'shower') return 'rain' // 阵雨归类到雨
-  if (icon === 'rain') return 'rain'
-  if (icon === 'snow') return 'snow'
-  if (icon === 'thunder') return 'rain' // 雷暴归类到雨
-  if (icon === 'fog') return 'cloudy'
-  return 'default'
 }
 
 // ===== 缓存 keys =====
@@ -155,6 +130,10 @@ export function useWeatherVisitor() {
       const data = JSON.parse(raw)
       // 最多保留 6 小时旧数据；超过 1 小时时仍会请求刷新，失败才继续显示旧值。
       if (!Number.isFinite(data?._cachedAt) || Date.now() - data._cachedAt > 6 * 60 * 60 * 1000) return null
+      if (!data.tomorrow) return null
+      // 缓存可能由旧版写入，不能沿用当时的图标分类。
+      data.icon = seniverseCodeToIcon(data.weatherCode)
+      data.tomorrow.icon = seniverseCodeToIcon(data.tomorrow.weatherCode)
       return data as CachedWeather
     } catch { return null }
   }
@@ -288,26 +267,15 @@ export function useWeatherVisitor() {
 
   // ===== 对话句选取 =====
 
-  /** 只有"中性天气"才允许温度覆盖——雨/雪/雷暴等确定性天气保持自己的专属台词 */
-  const NEUTRAL_ICONS = new Set<WeatherIcon>(['sunny', 'partly-cloudy', 'cloudy', 'fog'])
-
   function pickWeatherLine(weatherTalk?: Record<string, string[]>, w: WeatherData | null = weatherData.value): string | null {
     if (!weatherTalk || !w) return null
 
-    const iconType = iconToWeatherType(w.icon)
-    let type: string
-
-    // 极端温度 + 中性天气（晴/多云/雾）→ hot/cold 覆盖；雪/雨/雷暴不受影响
-    if (w.temp >= 30 && NEUTRAL_ICONS.has(w.icon) && weatherTalk['hot']) {
-      type = 'hot'
-    } else if (w.temp <= 5 && NEUTRAL_ICONS.has(w.icon) && weatherTalk['cold']) {
-      type = 'cold'
-    } else {
-      // More specific lines are optional. Older pets group showers and thunder under rain.
-      type = weatherTalk[w.icon]?.length ? w.icon : iconType
-    }
-
-    const lines = weatherTalk[type] || weatherTalk['default']
+    const temperature = w.temp >= 30 ? 'hot' : w.temp <= 5 ? 'cold' : null
+    const key = w.icon.replace(/-/g, '_')
+    const fallback = w.icon === 'shower' || w.icon === 'thunder' ? 'rain' : 'default'
+    const lines = (temperature && neutralIcons.has(w.icon) && weatherTalk[temperature]?.length)
+      ? weatherTalk[temperature]
+      : weatherTalk[key] ?? weatherTalk[fallback] ?? weatherTalk.default
     if (!lines?.length) return null
     const line = lines[Math.floor(Math.random() * lines.length)]
     return line

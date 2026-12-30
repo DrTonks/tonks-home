@@ -48,7 +48,7 @@ import { usePetQuestions, type PetQuestion } from '@/composables/usePetQuestions
 import { usePetQuestionResponder } from '@/composables/usePetQuestionResponder'
 import { usePetRecommendation } from '@/composables/usePetRecommendation'
 import { useSpecialDate } from '@/composables/useSpecialDate'
-import { useWeatherVisitor, type WeatherIcon } from '@/composables/useWeatherVisitor'
+import { useWeatherVisitor, type WeatherData } from '@/composables/useWeatherVisitor'
 import WeatherBubble from './pet/WeatherBubble.vue'
 
 const emit = defineEmits<{ rage: []; rageStart: []; balances: [] }>()
@@ -284,7 +284,7 @@ const showDevPanel = ref(false)
 const showRecommendations = ref(false)
 // 天气气泡状态
 const weatherBubbleVisible = ref(false)
-const weatherBubbleData = ref<ReturnType<typeof weatherVisitor.getWeatherData>>(null)
+const weatherBubbleData = ref<WeatherData | null>(null)
 const weatherCareText = ref('')
 const ctxMenuShow = ref(false)
 const ctxMenuX = ref(0)
@@ -578,13 +578,13 @@ function grab(e: PointerEvent) {
 // Do not use walkBlocked() for the ongoing visit. It includes pixelAway
 // itself, so the portrait would dismiss itself the moment it became visible.
 const visitLeft = computed(() => state.pos.value.x + W / 2 < window.innerWidth / 2)
-const canVisit = () => resident.value && !petEnv.isCollapsing && !petEnv.dialogActive &&
-  !petEnv.petModal && !petEnv.nichikaOnStage && !petEnv.nichikaInteracting &&
+const canVisit = () => resident.value && !petEnv.isCollapsing && !petEnv.petModal && (humanShown.value || (
+  !petEnv.dialogActive && !petEnv.nichikaOnStage && !petEnv.nichikaInteracting &&
   !petEnv.isMusicPlaying && !state.singingState.value && !petEnv.isQuestionActive &&
   !questions.isActive.value && !showNotebook.value && !showDevPanel.value && !showRecommendations.value &&
   !specialDate.isCelebrating.value && !introPlaying.value && !state.rageActive.value &&
-  !state.dragging.value && !state.walking.value && !wakeGlance.active.value && !rising.value
-const { Cameo, mounted: visiting, ready: showHuman, dismiss: endVisit, preview } =
+  !state.dragging.value && !state.walking.value && !wakeGlance.active.value && !rising.value))
+const { Cameo, mounted: visiting, ready: showHuman, dismiss: endVisit, preview, unlocked, summon, encounter } =
   usePriestessCameo(humanShown, canVisit, () => !ctxMenuShow.value && !bubble.visible.value &&
     !weatherBubbleVisible.value && state.mood.value === 'idle' && !state.tracking.value &&
     !state.turnDirection.value && !seated.value && !walk.pending.value && state.action.value === 'idle')
@@ -615,6 +615,10 @@ const ctxMenuItems = computed<ContextMenuItem[]>(() => {
     items.push({ label: '自由聊天', icon: MessagesSquare, action: () => openPhone('chat'), disabled })
     if (phoneAllowed.value) items.push({ label: '视频电话', icon: Video, action: () => openPhone('dial'), disabled })
   }
+  if (unlocked.value) items.push({
+    label: '能再见你一次吗？', icon: Radio, disabled: !canVisit() || visiting.value,
+    action: () => { wakeUp(); summon() },
+  })
   if (import.meta.env.DEV) items.push({
     label: '预览人形彩蛋', icon: Radio, disabled: !canVisit(),
     action: () => { wakeUp(); preview() },
@@ -769,34 +773,15 @@ function onDevTriggerMemory() {
   if (memLine) bubble.say(memLine, true)
 }
 
-function onDevTriggerWeather(icon: string, desc: string, temp: number, tMin: number, tMax: number) {
-  const city = weatherVisitor.getLocationData()?.city || '模拟城市'
-  // 模拟心知天气码（用于 weatherCode 字段，图标由 icon 参数直接指定）
-  const mockCode: Record<string, number> = {
-    sunny: 0,
-    'partly-cloudy': 4,
-    cloudy: 3,
-    rain: 14,
-    shower: 10,
-    snow: 21,
-    thunder: 11,
-    fog: 30,
-  }
-  const wCode = mockCode[icon] ?? 2
-  weatherBubbleData.value = {
-    icon: icon as WeatherIcon,
-    temp,
-    desc,
-    city,
-    weatherCode: wCode,
-    tomorrow: { icon: icon as WeatherIcon, tempMin: tMin, tempMax: tMax, desc, weatherCode: wCode },
-  }
-  weatherCareText.value = weatherVisitor.pickWeatherCareLine(
-    (dialogue as Record<string, unknown>).weather_talk as Record<string, string[]> | undefined,
-  )
+function onDevTriggerWeather(forecast: WeatherData) {
+  displayWeather({ ...forecast, city: weatherVisitor.getLocationData()?.city || forecast.city })
+}
+
+function displayWeather(data: WeatherData) {
+  weatherBubbleData.value = data
+  weatherCareText.value = weatherVisitor.pickWeatherCareLine(dialogue.weather_talk, data)
   weatherBubbleVisible.value = true
   bubble.hide()
-  console.log('[DesktopPet] 模拟天气气泡:', weatherBubbleData.value)
 }
 
 // ===== 天气气泡 =====
@@ -812,13 +797,7 @@ async function showWeatherBubble() {
     bubble.say('天气数据获取失败…请稍后再试', true)
     return
   }
-  console.log('[DesktopPet] showWeatherBubble 数据:', data)
-  weatherBubbleData.value = data
-  weatherCareText.value = weatherVisitor.pickWeatherCareLine(
-    (dialogue as Record<string, unknown>).weather_talk as Record<string, string[]> | undefined,
-  )
-  weatherBubbleVisible.value = true
-  bubble.hide() // 互斥
+  displayWeather(data)
 }
 
 function onWeatherBubbleClose() {
@@ -867,12 +846,7 @@ async function initResident() {
       if (disposed) return
       const wData = weatherVisitor.getWeatherData()
       if (wData && canGreet()) {
-        weatherBubbleData.value = wData
-        weatherCareText.value = weatherVisitor.pickWeatherCareLine(
-          (dialogue as Record<string, unknown>).weather_talk as
-            Record<string, string[]> | undefined,
-        )
-        weatherBubbleVisible.value = true
+        displayWeather(wData)
         weatherVisitor.markDailyWeatherShown()
         // 7s 后关闭天气气泡并问候
         greetTimer = setTimeout(() => {
@@ -922,8 +896,7 @@ async function initResident() {
       // 30% 概率尝试触发天气闲聊句（1.2 新增）
       if (Math.random() < 0.3) {
         const weatherLine = weatherVisitor.pickWeatherLine(
-          (dialogue as Record<string, unknown>).weather_talk as
-            Record<string, string[]> | undefined,
+          dialogue.weather_talk,
         )
         if (weatherLine) {
           bubble.say(weatherLine)
@@ -988,7 +961,7 @@ onBeforeUnmount(() => {
   >
     <Teleport to="body">
       <span v-if="seatHint" class="seat-hint" :style="seatHint">松手坐下</span>
-      <Cameo v-if="visiting" :shown="humanShown" :left="visitLeft"
+      <Cameo v-if="visiting" :shown="humanShown" :left="visitLeft" :lyrics="bubble" :encounter="encounter"
         @ready="showHuman" @close="endVisit" />
       <PhoneScreen v-if="phone && (phone.mode === 'chat' ? chatAllowed : phoneAllowed)" v-bind="phone" character="priestess"
         :can-present="canPresentPhone" @vue:mounted="phoneMounted" @offered="phoneOffered" @close="closePhone" />

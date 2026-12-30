@@ -4,7 +4,7 @@ import { useDocumentVisibility, useMediaQuery } from '@vueuse/core'
 import type { Pose } from './phone/usePhone'
 import type { Framing, loadPortrait } from './priestessPortrait'
 
-const props = defineProps<{ view: Framing; face: Pose; level: number }>()
+const props = defineProps<{ view: Framing; face: Pose; level: number; vocal?: () => number; paused?: boolean }>()
 const emit = defineEmits<{ ready: []; failed: [] }>()
 const canvas = ref<HTMLCanvasElement>()
 const visible = useDocumentVisibility()
@@ -29,14 +29,14 @@ function fail() {
   emit('failed')
 }
 function paint(now: number) {
-  if (!actor || visible.value !== 'visible') return
+  if (!actor || props.paused || visible.value !== 'visible') return
   if (!reduce.value) frame = requestAnimationFrame(paint)
   if (now < next - .5) return
   const dt = last ? Math.min(.1, (now - last) / 1000) : 0
   last = now
   next = Math.max(now, next + 1000 / 30)
   try {
-    if (actor.draw(props.view, props.face, reduce.value ? undefined : props.level, dt) && !rendered) {
+    if (actor.draw(props.view, props.face, reduce.value ? undefined : (props.vocal?.() ?? props.level), dt) && !rendered) {
       rendered = true
       clearTimeout(timeout)
       emit('ready')
@@ -50,7 +50,7 @@ function restart() {
   last = next = 0
   if (actor && visible.value === 'visible') frame = requestAnimationFrame(paint)
 }
-watch([visible, reduce, () => props.view], restart)
+watch([visible, reduce, () => props.paused, () => props.view], restart)
 watch(() => props.face, () => { if (reduce.value) restart() })
 onMounted(async () => {
   const el = canvas.value!

@@ -38,7 +38,7 @@ import { usePetQuestions, type PetQuestion } from '@/composables/usePetQuestions
 import { usePetMemory } from '@/composables/usePetMemory'
 import { usePetRecommendation } from '@/composables/usePetRecommendation'
 import { usePetQuestionResponder } from '@/composables/usePetQuestionResponder'
-import { useWeatherVisitor, type WeatherData, type WeatherIcon } from '@/composables/useWeatherVisitor'
+import { useWeatherVisitor, type WeatherData } from '@/composables/useWeatherVisitor'
 import dialogue from '@/data/pet-dialogue-nichika.json'
 import type { WelcomeActor, ActorLook } from './welcome/actor'
 import { useOutfitClock } from './pet/useOutfitClock'
@@ -391,12 +391,9 @@ function debugMemory() {
   const text = memory.pickMemoryLine(['我记得，你喜欢{{favorite_color}}，对吧？', '{{user_name}}，今天也来啦。'])
   say(text ?? '上次的事情，我都记在笔记里了哦。')
 }
-function debugWeather(name: string, desc: string, temp: number, tempMin: number, tempMax: number) {
-  const icon = name as WeatherIcon
-  const code = { sunny: 0, 'partly-cloudy': 4, cloudy: 3, rain: 14, shower: 10, snow: 21, thunder: 11, fog: 30 }[icon]
+function debugWeather(data: WeatherData) {
   bubble.hide()
-  forecast.value = { city: '模拟城市', temp, desc, icon, weatherCode: code,
-    tomorrow: { icon, tempMin, tempMax, desc, weatherCode: code } }
+  forecast.value = { ...data, city: weather.getLocationData()?.city || data.city }
 }
 
 async function openWardrobe() {

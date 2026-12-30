@@ -34,10 +34,10 @@ class Socket {
   event(data: object) { this.onmessage?.({ data: JSON.stringify(data) }) }
 }
 let unmount: () => void
-async function mount(mode: Mode, actor?: Parameters<typeof usePhone>[0]['actor'], character?: 'priestess', occasion: 'christmas' | 'outgoing' = 'christmas') {
+async function mount(mode: Mode, actor?: Parameters<typeof usePhone>[0]['actor'], character?: 'priestess', occasion: 'christmas' | 'outgoing' = 'christmas', cameo?: Parameters<typeof usePhone>[0]['cameo']) {
   let model!: ReturnType<typeof usePhone>
   const app = host.createApp({ setup() {
-    model = usePhone({ mode, character, occasion, actor }, exit, shown)
+    model = usePhone({ mode, character, occasion, actor, cameo }, exit, shown)
     return () => null
   } })
   app.mount({})
@@ -739,4 +739,20 @@ it('cancels the final speech timer when leaving and never takes the actor back f
   expect(actor.pose).not.toHaveBeenCalled()
   expect(actor.speaking).not.toHaveBeenCalled()
   expect(ws.close).toHaveBeenCalledOnce()
+})
+
+it.each([0, 1])('provides scene hints only on supported Priestess chat sessions (%i)', async capability => {
+  asVisitor()
+  guestGrant('priestess')
+  const scene = { stage: 1, duration: 0, interaction: 'badge', music: 'quiet', weather: 99 } as const
+  const model = await mount('chat', undefined, 'priestess', 'outgoing', () => scene)
+  const ws = Socket.latest!
+  ws.event({ type: 'ready', cameo: capability, remaining: 4 })
+  expect(ws.send).not.toHaveBeenCalled()
+  model.draft.value = '那张照片呢？'
+  model.submit()
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({
+    text: '那张照片呢？', ...(capability ? { cameo: scene } : {}),
+  })
+  expect(mic.open).not.toHaveBeenCalled()
 })

@@ -1,3 +1,6 @@
+import priestess from '@/data/pet-dialogue.json'
+import uChan from '@/data/pet-dialogue-live2d.json'
+import { seniverseCodeToIcon, weatherConditions } from '@/data/weatherConditions'
 import nichika from '@/data/pet-dialogue-nichika.json'
 import type { WeatherData } from './useWeatherVisitor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -113,6 +116,56 @@ describe('useWeatherVisitor secure backend weather flow', () => {
     expect(cachedLocation).not.toHaveProperty('ip')
     expect(cachedLocation).not.toHaveProperty('lat')
     expect(cachedLocation).not.toHaveProperty('lon')
+  })
+
+  it('covers the Seniverse V3 codes and keeps unknown weather distinct', () => {
+    const expected = [
+      'sunny', 'clear-night', 'sunny', 'clear-night', 'cloudy', 'partly-cloudy', 'partly-cloudy-night',
+      'mostly-cloudy', 'mostly-cloudy-night', 'overcast', 'shower', 'thunder', 'hail', 'rain', 'rain',
+      'heavy-rain', 'rainstorm', 'rainstorm', 'rainstorm', 'freezing-rain', 'sleet', 'snow-shower',
+      'snow', 'snow', 'heavy-snow', 'blizzard', 'dust', 'dust', 'sandstorm', 'sandstorm', 'fog',
+      'haze', 'wind', 'strong-wind', 'cyclone', 'cyclone', 'tornado', 'cold', 'hot',
+    ]
+    expect(expected.map((_, code) => seniverseCodeToIcon(code))).toEqual(expected)
+    expect(Object.keys(weatherConditions).map(Number)).toEqual([...expected.keys(), 99])
+    for (const code of [39, 98, 99, -1, 1.5, NaN]) expect(seniverseCodeToIcon(code)).toBe('unknown')
+  })
+
+  it('reclassifies both icons from old cached codes without a network request', async () => {
+    cacheLocation()
+    cacheWeather()
+    const old = JSON.parse(localStorage.getItem('pet_weather_cache')!)
+    old.weatherCode = 1
+    Object.assign(old.tomorrow, { desc: '沙尘暴', weatherCode: 28 })
+    localStorage.setItem('pet_weather_cache', JSON.stringify(old))
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const visitor = await loadWeatherVisitor()
+    await visitor.ensureLoaded()
+    expect(visitor.getFreshWeatherData()).toMatchObject({ icon: 'clear-night', tomorrow: { icon: 'sandstorm' } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('selects a dedicated line for every pet and condition, even during temperature extremes', async () => {
+    const { pickWeatherCareLine } = await loadWeatherVisitor()
+    const talks: Record<string, string[]>[] = [priestess.weather_talk, uChan.weather_talk, nichika.weather_talk]
+    for (const [code, { icon, desc }] of Object.entries(weatherConditions)) {
+      const weatherCode = Number(code)
+      const key = icon.replace(/-/g, '_')
+      const forecast = {
+        city: '成都', icon, desc, weatherCode,
+        tomorrow: { icon, desc, weatherCode, tempMin: 0, tempMax: 8 },
+      }
+      for (const talk of talks) {
+        expect(new Set(talk[key]).size).toBeGreaterThanOrEqual(2)
+        for (const temp of weatherCode < 10 ? [18] : [-5, 18, 35]) {
+          const candidates = talk[key].map(line => line.replace(/{{city}}/g, forecast.city)
+            .replace(/{{desc}}/g, desc).replace(/{{temp}}/g, String(temp)))
+          expect(candidates.every(line => !!line.trim() && !line.includes('{{'))).toBe(true)
+          expect(candidates).toContain(pickWeatherCareLine(talk, { ...forecast, temp }))
+        }
+      }
+    }
   })
 
   it('uses fresh local caches without another request', async () => {
