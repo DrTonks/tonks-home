@@ -76,7 +76,9 @@ async function tick() {
   if (!pool.length) return schedule(Math.max(1000, refreshAt - performance.now()))
   if (document.querySelector('[role="dialog"][data-state="open"]')) return schedule(1100)
   // One moving item per lane. Never queue a backlog behind a hovered item.
-  const laneCount = Math.max(1, Math.min(9, Math.floor((innerHeight * 0.39) / 42)))
+  // Keep the 42px lanes between the 6% start and the home title (200px above center).
+  const available = innerHeight * (0.5 - 0.06) - 200
+  const laneCount = Math.max(1, Math.min(9, Math.floor(available / 42)))
   const lanes = Array.from({ length: laneCount }, (_, i) => i).filter(
     (n) => !lines.value.some((v) => v.lane === n),
   )
@@ -194,22 +196,53 @@ onBeforeUnmount(() => {
   padding: 7px 0;
   border: none;
   background: transparent;
+  --halo: rgb(255 255 255 / 84%);
+  --mist: rgb(255 255 255 / 32%);
+  --glass: rgb(255 255 255 / 62%);
   color: #172e47;
-  text-shadow: none;
+  text-shadow:
+    -1px 0 2px var(--halo),
+    1px 0 2px var(--halo),
+    0 -1px 2px var(--halo),
+    0 1px 2px var(--halo);
   font-weight: 600;
   font-size: 16px;
   animation: pass linear both;
   white-space: nowrap;
   max-width: min(86vw, 610px);
+  isolation: isolate;
 }
 :global(.dark .drift .whisper) {
   --drift-author: hsl(var(--primary));
+  --halo: rgb(5 15 34 / 95%);
+  --mist: rgb(6 17 33 / 42%);
+  --glass: rgb(12 25 45 / 68%);
   color: #f6f8ff;
-  --halo: #061121f5;
-  text-shadow:
-    0 0 2px var(--halo),
-    0 0 5px var(--halo),
-    0 1px 8px var(--halo);
+}
+
+/* Feather both axes without blurring the moving wallpaper or enlarging the hit area. */
+.whisper::before,
+.whisper::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+}
+.whisper::before {
+  inset: -7px -28px;
+  background: linear-gradient(transparent, var(--mist) 38% 62%, transparent);
+  mask-image: linear-gradient(to right, transparent, black 32px calc(100% - 32px), transparent);
+}
+.whisper::after {
+  inset: 0 -12px;
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%), 0 3px 12px rgb(19 41 67 / 8%);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.whisper:is(:hover, :focus-visible)::after {
+  opacity: 1;
 }
 .face {
   background: #91acbf47;
