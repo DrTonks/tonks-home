@@ -15,7 +15,7 @@
 
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
   color: var(--ink);
   user-select: none;
   border: none;
@@ -59,6 +59,20 @@
   transform: translateX(-50%);
 }
 .second .idol { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .veil { transition: opacity .46s ease; }
+  .handoff .line { animation: none; }
+  .handoff .veil { opacity: .52; }
+  .handoff :deep(.stage-pet), .handoff .speaker, .handoff .line, .handoff .advance {
+    opacity: 0;
+    transition: opacity .28s ease;
+  }
+  .second .speaker { animation: speaker-in .42s ease-out both; }
+}
+@keyframes speaker-in {
+  from { opacity: 0; translate: 10px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
 /* Match the first smile pose with a small step and settle. Wait for the
    actor itself, so slow connections don't spend the entrance on a spinner. */
 .second .idol:not(.waiting) { animation: arrive .84s cubic-bezier(.22,.68,.38,1) both; }
@@ -170,9 +184,22 @@
   backdrop-filter: blur(9px);
   --avatar-mask: radial-gradient(circle at center, rgb(0 0 0 / var(--welcome-mask)) 54px, black 69px);
   mask-image: var(--avatar-mask);
-  transition: --welcome-mask .46s ease-out, opacity .26s ease-out;
+  transition: --welcome-mask .46s ease-out, opacity .26s ease-out, backdrop-filter .46s ease;
 }
 .welcome.spotlight::backdrop { --welcome-mask: 0; }
+.welcome.cards::backdrop { backdrop-filter: blur(1.5px); }
+.welcome.spotlight:not(.cards)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  box-shadow: 0 0 22px 4px #92dcff99, inset 0 0 0 2px #fff9;
+  pointer-events: none;
+}
 .welcome.guide-gesture::backdrop {
   mask-image: var(--avatar-mask), radial-gradient(circle at var(--hand-x) var(--hand-y), transparent 21px, black 34px);
   mask-composite: intersect;

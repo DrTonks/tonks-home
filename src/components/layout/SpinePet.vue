@@ -177,6 +177,7 @@ const songHello = computed(() => {
 })
 const memory = usePetMemory()
 const weather = useWeatherVisitor()
+const weatherCareText = computed(() => weather.pickWeatherCareLine(dialogue.weather_talk, forecast.value))
 const responder = usePetQuestionResponder('nichika', dialogue, bubble, getCenter)
 const recommendation = usePetRecommendation(() => question.value?.id, () => memory.getValue('user_name'),
   () => weather.getLocationData()?.city || null, respond)
@@ -912,7 +913,7 @@ onBeforeUnmount(() => {
       @answer-input="voice.stop" @reject="closeQuestion('reject')" @close="closeQuestion('ignore')">
       <template #voice><NichikaVoiceButton :voice="voice" /></template>
     </QuestionBubble>
-    <WeatherBubble :visible="!!forecast" :weather-data="forecast" :placement="placement"
+    <WeatherBubble :visible="!!forecast" :weather-data="forecast" :care-text="weatherCareText" :placement="placement"
       :vertical-offset="-H * .38" @close="forecast = null" />
     <MemoryNotebook :visible="notebook" @close="notebook = false" />
     <template v-if="!guest && admin.isLoggedIn">

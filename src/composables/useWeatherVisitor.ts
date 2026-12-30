@@ -291,9 +291,8 @@ export function useWeatherVisitor() {
   /** 只有"中性天气"才允许温度覆盖——雨/雪/雷暴等确定性天气保持自己的专属台词 */
   const NEUTRAL_ICONS = new Set<WeatherIcon>(['sunny', 'partly-cloudy', 'cloudy', 'fog'])
 
-  function pickWeatherLine(weatherTalk?: Record<string, string[]>): string | null {
-    if (!weatherTalk || !weatherData.value) return null
-    const w = weatherData.value
+  function pickWeatherLine(weatherTalk?: Record<string, string[]>, w: WeatherData | null = weatherData.value): string | null {
+    if (!weatherTalk || !w) return null
 
     const iconType = iconToWeatherType(w.icon)
     let type: string
@@ -304,7 +303,8 @@ export function useWeatherVisitor() {
     } else if (w.temp <= 5 && NEUTRAL_ICONS.has(w.icon) && weatherTalk['cold']) {
       type = 'cold'
     } else {
-      type = iconType
+      // More specific lines are optional. Older pets group showers and thunder under rain.
+      type = weatherTalk[w.icon]?.length ? w.icon : iconType
     }
 
     const lines = weatherTalk[type] || weatherTalk['default']
@@ -322,8 +322,8 @@ export function useWeatherVisitor() {
     return line.replace(/\{\{city\}\}/g, locationData.value.city)
   }
 
-  function pickWeatherCareLine(weatherTalk?: Record<string, string[]>): string {
-    return pickWeatherLine(weatherTalk) || ''
+  function pickWeatherCareLine(weatherTalk?: Record<string, string[]>, forecast?: WeatherData | null): string {
+    return pickWeatherLine(weatherTalk, forecast) || ''
   }
 
   return {

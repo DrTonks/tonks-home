@@ -228,6 +228,10 @@ const COLLAPSE_TOTAL = 700
 const isCollapsing = ref(false)
 const welcomeReady = ref(!shouldShowWelcome())
 const welcomeRequired = ref(false)
+// The tour can reveal the existing cards without opening the site, mounting
+// another pet, activating the controls or saving a new home_expanded value.
+const tourPreview = ref(false)
+const cardsVisible = computed(() => (isExpanded.value || tourPreview.value) && !rageShutdown.value)
 // Bound only the wait for the desktop dialog to mount. Skipping this visit
 // unmounts the async wrapper, so a late import cannot interrupt the visitor.
 let welcomeTimer = 0
@@ -235,6 +239,7 @@ function cancelWelcomeTimeout() {
   clearTimeout(welcomeTimer)
 }
 function releaseHome() {
+  tourPreview.value = false
   cancelWelcomeTimeout()
   welcomeReady.value = true
 }
@@ -445,6 +450,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="relative w-full min-h-dvh overflow-hidden bg-background isolate"
+    :class="{ 'welcome-active': !welcomeReady }"
     @mousedown="preventWallpaperSelection" @click="onWallpaperClick">
     <BackgroundLayer v-if="!isMobile"
       ref="backgroundLayerRef"
@@ -481,7 +487,7 @@ onBeforeUnmount(() => {
       <CRTShutdown :show="showCRT" />
     </Teleport>
 
-    <WelcomeDialog v-if="!isMobile && welcomeRequired && !welcomeReady" :avatar="desktopAvatar" @opened="cancelWelcomeTimeout" @ready="releaseHome" />
+    <WelcomeDialog v-if="!isMobile && welcomeRequired && !welcomeReady" :avatar="desktopAvatar" @preview-cards="tourPreview = $event" @opened="cancelWelcomeTimeout" @ready="releaseHome" />
     <Teleport to="body">
       <HomeDrift
         v-if="!isMobile && welcomeReady"
@@ -512,7 +518,7 @@ onBeforeUnmount(() => {
         </div>
         <!-- 名称：头像上方，大号发光（位置用 CSS class 定位，不用 inline style，否则 transition 无法覆盖） -->
         <Transition name="name-up">
-          <div v-if="!isExpanded" class="name-label absolute top-0 left-1/2 pointer-events-none select-none whitespace-nowrap">
+          <div v-if="!isExpanded && !tourPreview" class="name-label absolute top-0 left-1/2 pointer-events-none select-none whitespace-nowrap">
             <p class="font-script text-[66px] tracking-wider text-brand-sky-bright"
                style="text-shadow: 0 0 12px hsl(var(--color-sky) / 0.6), 0 0 30px hsl(var(--color-sky) / 0.35), 0 0 60px hsl(var(--color-sky) / 0.15), 0 2px 4px rgba(0,0,0,0.15);">
               {{ publicProfile.name }}
@@ -521,7 +527,7 @@ onBeforeUnmount(() => {
         </Transition>
         <!-- 简介：头像下方 -->
         <Transition name="intro-fade">
-          <div v-if="!isExpanded" class="bio-label absolute top-0 left-1/2 pointer-events-none select-none whitespace-nowrap">
+          <div v-if="!isExpanded && !tourPreview" class="bio-label absolute top-0 left-1/2 pointer-events-none select-none whitespace-nowrap">
             <p class="bio-copy text-[20px] tracking-wider text-brand-sky-deep" style="font-family: KaiTi, STKaiti, serif;">{{ publicProfile.tagline }}</p>
           </div>
         </Transition>
@@ -530,7 +536,7 @@ onBeforeUnmount(() => {
       <!-- 区域 0：左上（热力图 + 技术栈） -->
       <div class="region-anchor region-tl" data-pet-stop="code">
         <div
-          :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(0)]"
+          :class="['region-inner', { visible: cardsVisible, 'interaction-disabled': !cardsVisible || isCollapsing, 'shutting-down': rageShutdown }, regionCollapseClass(0)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 0ms"
@@ -545,7 +551,7 @@ onBeforeUnmount(() => {
       <!-- 区域 1：左下（日历 bento：左月视图 | 右 星期+节日+待办，等高） -->
       <div class="region-anchor region-bl" data-pet-stop="calendar">
         <div
-          :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(1)]"
+          :class="['region-inner', { visible: cardsVisible, 'interaction-disabled': !cardsVisible || isCollapsing, 'shutting-down': rageShutdown }, regionCollapseClass(1)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 150ms"
@@ -564,7 +570,7 @@ onBeforeUnmount(() => {
       <!-- 区域 2：中下（博客） -->
       <div class="region-anchor region-bc" data-pet-stop="blog">
         <div
-          :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(2)]"
+          :class="['region-inner', { visible: cardsVisible, 'interaction-disabled': !cardsVisible || isCollapsing, 'shutting-down': rageShutdown }, regionCollapseClass(2)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 300ms"
@@ -581,7 +587,7 @@ onBeforeUnmount(() => {
       <!-- 区域 3：右下（胶片 + 控制） -->
       <div class="region-anchor region-br" data-pet-stop="music">
         <div
-          :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(3)]"
+          :class="['region-inner', { visible: cardsVisible, 'interaction-disabled': !cardsVisible || isCollapsing, 'shutting-down': rageShutdown }, regionCollapseClass(3)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 450ms"
@@ -596,7 +602,7 @@ onBeforeUnmount(() => {
       <!-- 区域 4：右上（设备状态） -->
       <div class="region-anchor region-tr" data-pet-stop="status">
         <div
-          :class="['region-inner', { visible: isExpanded && !rageShutdown, 'interaction-disabled': !isExpanded || isCollapsing || rageShutdown, 'shutting-down': rageShutdown }, regionCollapseClass(4)]"
+          :class="['region-inner', { visible: cardsVisible, 'interaction-disabled': !cardsVisible || isCollapsing, 'shutting-down': rageShutdown }, regionCollapseClass(4)]"
           :inert="!isExpanded || isCollapsing || rageShutdown"
           :aria-hidden="!isExpanded || isCollapsing || rageShutdown"
           style="--shutdown-delay: 600ms"
@@ -621,7 +627,7 @@ onBeforeUnmount(() => {
     <!-- 提示文字 -->
     <Transition name="fade">
       <div
-        v-if="!isMobile && !isExpanded && !rageShutdown"
+        v-if="!isMobile && !isExpanded && !tourPreview && !rageShutdown"
         class="absolute bottom-[8%] left-1/2 -translate-x-1/2 text-[11px] text-muted-foreground/85 tracking-[0.2em] uppercase pointer-events-none z-30"
       >
         点击头像展开 · Click to expand
@@ -762,6 +768,20 @@ onBeforeUnmount(() => {
 .region-inner.interaction-disabled :deep(.card-3d) {
   opacity: 0;
   transition-delay: 0ms;
+}
+/* The modal keeps the cards inert. Reverse promptly when readers advance. */
+.welcome-active .region-inner:not(.visible) {
+  transition: transform .46s ease-in;
+}
+.welcome-active .region-inner:not(.visible) :deep(.card-3d) {
+  transition: opacity .34s ease-in;
+}
+.welcome-active .region-inner.visible {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-active .region-inner:not(.visible),
+  .welcome-active .region-inner:not(.visible) :deep(.card-3d) { transition: none; }
 }
 /* CRT 关机特效：父层负责收缩，卡片自身负责亮度与透明度，避免中断背景模糊。 */
 .region-inner.shutting-down {

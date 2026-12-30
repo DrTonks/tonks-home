@@ -6,6 +6,8 @@ import { setCookiePreference } from '@/lib/cookiePreference'
 import { syncExistingCommunityIdentity } from '@/lib/community-identity'
 import { syncFriendApplicationTokens } from '@/lib/friend-application-tracking'
 import { WELCOME_VERSION, hasWelcomeConsent, markWelcomeSeen, isWelcomePreview, shouldShowWelcome, resolveWelcome, loadWelcomeVoice } from '@/lib/welcomePolicy'
+import { extraMotions } from './pet/nichikaMotions'
+import { expressionAt, expressions, tourPhase } from './welcome/performance'
 import { makeCues } from './welcome/typewriter'
 import type { WelcomeWeather } from './welcome/weather'
 import ClickSparkles from './welcome/ClickSparkles.vue'
@@ -14,7 +16,7 @@ import type { WelcomeActor } from './welcome/actor'
 
 const WelcomePet = defineAsyncComponent(() => import('./welcome/WelcomePet.vue'))
 const props = defineProps<{ avatar?: HTMLElement }>()
-const emit = defineEmits<{ opened: []; ready: [] }>()
+const emit = defineEmits<{ opened: []; ready: []; previewCards: [visible: boolean] }>()
 const preview = isWelcomePreview()
 const stage = ref<HTMLDialogElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -34,13 +36,16 @@ const voiceHint = computed(() => withVoice.value && index.value === firstRecorde
 const choosing = computed(() => cue.value === 'cookies')
 const declined = computed(() => cue.value === 'declined')
 const fork = lines.findIndex(item => item.cue === 'cookies')
-const tour = lines.findIndex(item => item.cue === 'tour')
+const handoff = ref(false)
+let handoffTimer = 0
+const cards = ref(false)
 const leaving = ref(false)
 const left = ref(false)
 const spotlight = ref(false)
 const gestureHint = ref(false)
 let avatarSpin: Animation | undefined
-let guideTimer = 0
+let beats: ReturnType<typeof expressions> = []
+let expression: ReturnType<typeof expressionAt>
 function positionGesture() {
   const dialog = stage.value
   const target = dialog?.closest('main')?.querySelector('[data-welcome-gesture]')
@@ -51,35 +56,53 @@ function positionGesture() {
   gestureHint.value = true
 }
 
-// The two phrases in tour.mp3 start at ~0.8s and ~9.38s including its lead-in.
-// With no voice, or when manually revealing a line, follow the visible words.
-function guide(force = false) {
-  clearTimeout(guideTimer)
-  if (closing || disposed || document.hidden || cue.value !== 'tour' || gestureHint.value) return
-  const seconds = force || reduced.matches ? undefined : voice?.time()
-  const text = full.value.slice(0, end.value)
-  if (!spotlight.value && (seconds === undefined ? text.includes('头像') : seconds >= .8)) {
+function showCards(value: boolean) {
+  if (cards.value === value) return
+  cards.value = value
+  emit('previewCards', value)
+}
+
+function guide(seconds?: number) {
+  if (cue.value !== 'tour' || gestureHint.value) return
+  const phase = reduced.matches ? 3 : tourPhase(elapsed, seconds)
+  if (phase >= 1 && !spotlight.value) {
     spotlight.value = true
-    if (!reduced.matches) {
+    if (phase === 1) {
       avatarSpin = props.avatar?.animate([{ rotate: '0deg' }, { rotate: '-360deg' }],
         { duration: 1150, easing: 'cubic-bezier(.37,0,.63,1)' })
     }
   }
-  if (seconds === undefined ? text.includes('手势控制') : seconds >= 9.38) {
+  if (phase >= 2) showCards(true)
+  if (phase >= 3) {
     positionGesture()
     if (gestureHint.value) window.addEventListener('resize', positionGesture)
-  } else if (complete.value && seconds !== undefined) {
-    // The Chinese typewriter may finish well before the spoken Japanese.
-    guideTimer = window.setTimeout(guide, Math.max(40, Math.min(400, ((spotlight.value ? 9.38 : .8) - seconds) * 1000)))
   }
 }
 function clearGuide() {
-  clearTimeout(guideTimer)
+  clearTimeout(handoffTimer)
+  handoff.value = false
   window.removeEventListener('resize', positionGesture)
   gestureHint.value = false
+  spotlight.value = false
+  showCards(false)
   avatarSpin?.cancel()
   avatarSpin = undefined
 }
+
+// Keep the voice clock authoritative even after the Chinese text finishes.
+// A stalled download must not hide the tour for silent readers indefinitely.
+function perform() {
+  if (!nichika.value || closing || disposed || document.hidden) return
+  const seconds = voice?.playing() ? voice.time() ?? (elapsed < 1500 ? 0 : undefined) : undefined
+  guide(seconds)
+  if (!actor || reduced.matches) return
+  const beat = expressionAt(beats, full.value.slice(0, end.value), seconds)
+  if (!beat || expression === beat) return
+  expression = beat
+  actor.expression(beat.lip, beat.face)
+  if (beat.tilt) actor.tilt?.(beat.tilt, beat.tilt === 'curious' ? 1 : -1)
+}
+
 const sparkles = ref<InstanceType<typeof ClickSparkles>>()
 const full = ref('')
 const end = ref(0)
@@ -139,6 +162,7 @@ function toggleVoice() {
   if (closing || !voice || !clip.value) return
   voice.setMuted(!muted.value)
   if (!muted.value && !voice.playing()) speakLine()
+  updateMotion()
 }
 
 // A blog decision made in another tab must not cut the homepage tour short
@@ -161,7 +185,7 @@ function updateMotion() {
   actor?.play(active && nichika.value)
   start = 0
   voice?.visibility()
-  if (active && complete.value) guide()
+  if (active && complete.value) perform()
   if (active) frame = requestAnimationFrame(tick)
   if (reduced.matches && !closing && !disposed) {
     sprite.value = 'happy'
@@ -182,7 +206,12 @@ function reveal(manual = false) {
     })
   }
   finishFarewell()
-  if (cue.value === 'tour') guide(manual)
+  if (manual && cue.value === 'tour' && !voice?.playing()) {
+    // A fast reader may skip the spin without having to wait for the cards.
+    avatarSpin?.finish()
+    elapsed = Math.max(elapsed, 1570)
+  }
+  perform()
   if (declined.value && !declineTimer) {
     // Count visible time only. Audio is paused and browsers throttle background timers.
     let remaining = 7800
@@ -207,22 +236,31 @@ function tick(now: number) {
     while (cursor < cues.length && cues[cursor]!.time <= elapsed) {
       end.value = cues[cursor++]!.end
     }
-    if (cue.value === 'tour' && !complete.value) guide()
     if (complete.value) reveal()
-    else if (nichika.value) actor?.speaking(cursor > 0 && !cues[cursor - 1]!.pause)
+    else if (nichika.value) {
+      perform()
+      actor?.speaking(cursor > 0 && !cues[cursor - 1]!.pause)
+    }
   }
   if (!nichika.value && !leaving.value) {
     const blink = Math.abs(elapsed % 3900 - 2650)
     sprite.value = elapsed < 1300 ? 'happy' : blink < 78 ? 'blink'
       : blink < 115 ? 'almostClosed' : blink < 158 ? 'halfClosed' : 'idle'
-  } else if (complete.value) return
+  } else if (complete.value) {
+    perform()
+    if (!voice?.playing() && (cue.value !== 'tour' || gestureHint.value || elapsed > 4000)) return
+  }
   frame = requestAnimationFrame(tick)
 }
 
 function pose() {
   const current = line.value
   actor?.setVocalTrack(nichika.value ? voice?.mouth : undefined)
-  if ('pose' in current) actor?.pose(current.pose, current.lip)
+  if ('pose' in current) {
+    expression = beats[0]
+    actor?.tilt?.()
+    actor?.pose(current.pose, expression?.lip ?? current.lip, expression?.face)
+  }
   updateMotion()
 }
 
@@ -247,6 +285,7 @@ function changeLine(next: number) {
     full.value = weather.kind === 'unavailable' ? current.unavailable
       : current.text.replace('{weather}', weather.text)
   }
+  beats = expressions(current.cue, clip.value)
   end.value = 0
   speakLine()
   elapsed = cursor = 0
@@ -261,13 +300,17 @@ function changeLine(next: number) {
     }
     if (releaseActor && !paintFrame) paintFrame = requestAnimationFrame(allowActor)
   }
-  if (next <= tour) spotlight.value = false
   pose()
 }
 
 function advance() {
   if (closing || declined.value) return
   if (!complete.value) return reveal(true)
+  if (cue.value === 'farewell' && !reduced.matches && !handoff.value) {
+    handoff.value = true
+    handoffTimer = window.setTimeout(() => changeLine(index.value + 1), 460)
+    return
+  }
   if (!choosing.value) changeLine(index.value + 1)
 }
 function skip() {
@@ -317,7 +360,7 @@ async function prepare() {
   try {
     const { loadWelcomeActor } = await import('./welcome/actor.js')
     if (!canvas.value || closing || disposed) return
-    actor = await loadWelcomeActor(canvas.value, loading.signal, firstLinePainted)
+    actor = await loadWelcomeActor(canvas.value, loading.signal, firstLinePainted, undefined, extraMotions)
     if (closing || disposed) {
       actor.dispose()
       actor = undefined
@@ -388,7 +431,7 @@ onMounted(() => {
         muted.value = value
         if (value) {
           finishFarewell()
-          if (cue.value === 'tour') guide()
+          perform()
         }
       },
       playback(active) { voicePlaying.value = active },
@@ -429,12 +472,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="stage" class="welcome" :class="{ spotlight, 'guide-gesture': gestureHint }" aria-label="欢迎来访" @cancel.prevent="skip" @keydown="key">
+  <dialog ref="stage" class="welcome" :class="{ spotlight, handoff, cards, 'guide-gesture': gestureHint }" aria-label="欢迎来访" @cancel.prevent="skip" @keydown="key">
     <template v-if="visible">
       <div class="veil"></div>
-      <WelcomePet v-if="!left" :sprite="sprite" :leaving="leaving" @seat-ready="seatReady = $event" @left="left = true" />
+      <WelcomePet v-if="!left && !nichika" :sprite="sprite" :leaving="leaving" @seat-ready="seatReady = $event" @left="left = true" />
       <button v-if="!choosing && !declined" type="button" class="skip" @click="skip">
-        跳过 <ChevronsRight :size="17" />
+        跳过介绍 <ChevronsRight :size="17" />
       </button>
       <section class="scene" :class="{ second: nichika }">
         <div class="idol" :class="{ waiting: !live && !still }">

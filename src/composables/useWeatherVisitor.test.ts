@@ -1,3 +1,5 @@
+import nichika from '@/data/pet-dialogue-nichika.json'
+import type { WeatherData } from './useWeatherVisitor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 function createStorage() {
@@ -154,6 +156,32 @@ describe('useWeatherVisitor secure backend weather flow', () => {
     expect(visitor.getWeatherData()).toMatchObject({ city: '福州', desc: '晴' })
     expect(visitor.getFreshWeatherData()).toBeNull()
     expect(localStorage.getItem('pet_weather_cache')).not.toBeNull()
+  })
+
+  it('selects a remark for the displayed forecast even when the cached weather is different', async () => {
+    cacheLocation()
+    cacheWeather()
+    const { pickWeatherCareLine } = await loadWeatherVisitor()
+    const forecast: WeatherData = {
+      icon: 'cloudy', weatherCode: 4, city: '成都', desc: '多云', temp: 8,
+      tomorrow: { icon: 'sunny', tempMin: 3, tempMax: 13, desc: '晴', weatherCode: 0 },
+    }
+    const talk = { sunny: ['晴'], cloudy: ['{{city}} {{desc}} {{temp}}℃'], rain: ['雨'], cold: ['冷'], hot: ['热'] }
+    expect(pickWeatherCareLine(talk)).toBe('晴')
+    expect(pickWeatherCareLine(talk, null)).toBe('')
+    expect(pickWeatherCareLine(talk, forecast)).toBe('成都 多云 8℃')
+    expect(pickWeatherCareLine(talk, { ...forecast, temp: 5 })).toBe('冷')
+    expect(pickWeatherCareLine(talk, { ...forecast, temp: 30 })).toBe('热')
+    for (const icon of ['shower', 'thunder'] as const) {
+      const storm = { ...forecast, icon, temp: 31 }
+      expect(pickWeatherCareLine(talk, storm)).toBe('雨')
+      expect(nichika.weather_talk[icon]).toContain(pickWeatherCareLine(nichika.weather_talk, storm))
+    }
+    for (const icon of ['sunny', 'partly-cloudy', 'cloudy', 'rain', 'snow', 'fog'] as const) {
+      const line = pickWeatherCareLine(nichika.weather_talk, { ...forecast, icon })
+      expect(line).toBeTruthy()
+      expect(line).not.toContain('{{')
+    }
   })
 
   it('shares the welcome request with the pet and keeps a skipped-ahead page stable', async () => {
