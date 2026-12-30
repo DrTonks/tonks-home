@@ -5,14 +5,14 @@ import { lines, recordingFor } from './lines'
 it('reveals the avatar, cards and gesture in order for both clocks', () => {
   expect([0, 420, 1570, 3099, 3100].map(ms => tourPhase(ms))).toEqual([0, 1, 2, 2, 3])
   // A revealed subtitle must not outrun the Japanese audio.
-  expect([0, .8, 1.94, 1.95, 9.37, 9.38].map(t => tourPhase(9999, t))).toEqual([0, 1, 1, 2, 2, 3])
+  expect([0, .86, 3.42, 3.43, 10.23, 10.24].map(t => tourPhase(9999, t))).toEqual([0, 1, 1, 2, 2, 3])
 })
 
 it('tracks the recorded hello even when all the text is already visible', () => {
   const hello = lines.find(line => line.cue === 'hello')!.text
   const beats = expressions('hello')
   expect(expressionAt(beats, hello, 4)?.face).toBe('shy')
-  expect(expressionAt(beats, hello, 12)?.face).toBe('smile2')
+  expect(expressionAt(beats, hello, 12.4)?.face).toBe('smile2')
   expect(expressionAt(beats, hello)?.face).toBe('excite')
   expect(expressionAt(beats, '画风')?.face).toBe('shy')
 })
